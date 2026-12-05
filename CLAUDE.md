@@ -16,6 +16,7 @@ A collection of browser-playable games, published via a static landing page.
 | `drum-pro/`    | Drum Pro           | Vanilla HTML/CSS/JS + Web Audio |
 | `trim-forge/`  | Trim Forge         | Vanilla HTML/CSS/JS + Canvas |
 | `pixel-life/`  | Pixel Life         | Vanilla HTML/CSS/JS + Canvas |
+| `Knockout Party/` | Knockout Party  | Three.js, Rapier, TypeScript, Vite |
 
 ## Structure
 ```
@@ -30,6 +31,7 @@ Games/
 ├── drum-pro/           # Static site — open index.html directly
 ├── trim-forge/         # Minecraft armor trim previewer — open index.html directly
 ├── pixel-life/         # God simulator — open index.html directly
+├── Knockout Party/     # 3D physics party brawler — run `npm run dev` or `npm run build`
 └── CLAUDE.md
 ```
 
@@ -44,9 +46,10 @@ Games/
 - **Drum Pro**: Open `drum-pro/index.html` in a browser (no build step)
 - **Trim Forge**: Open `trim-forge/index.html` in a browser (no build step)
 - **Pixel Life**: Open `pixel-life/index.html` in a browser (no build step)
+- **Knockout Party**: `cd "Knockout Party" && npm install && npm run dev`
 
 ## Conventions
 - Each game is self-contained in its own directory with its own CLAUDE.md
 - The root `index.html` is a static landing page — no build tools, no dependencies
 - Keep the landing page lightweight and purely static HTML/CSS
-- **Music:** every game and the landing page has background music made live with Web Audio (`bgm.js`, one copy per game so each stays self-contained; Pixel Life uses its own `music.js`). Each page loads it with `<script src="bgm.js" data-style="...">`; styles: arcade (landing), march (Battle), cave (Dark Tunnels), tavern (Farkle), quest (Dragon Cave), bouncy (Emoji Battle), space (Ore-bit), lofi (Drum Pro, off by default), calm (Trim Forge), hoppy (The Jumping Cup). `data-pos` (tl/tr/bl/br) places the 🎵 toggle. Vite games keep it in `public/` and need a rebuild; Dark Tunnels adds it through `html/head_include` in `export_presets.cfg`.
+- **Music:** every game and the landing page has background music made live with Web Audio (`bgm.js`, one copy per game so each stays self-contained; Pixel Life uses its own `music.js`). Each page loads it with `<script src="bgm.js" data-style="...">`; styles: arcade (landing), march (Battle), cave (Dark Tunnels), tavern (Farkle), quest (Dragon Cave), bouncy (Emoji Battle), space (Ore-bit), lofi (Drum Pro, off by default), calm (Trim Forge), hoppy (The Jumping Cup), party (Knockout Party). `data-pos` (tl/tr/bl/br) places the 🎵 toggle. Vite games keep it in `public/` and need a rebuild; Dark Tunnels adds it through `html/head_include` in `export_presets.cfg`.

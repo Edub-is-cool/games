@@ -1,0 +1,689 @@
+// A fighter is an "active ragdoll": six physics bodies (body, head, two arms, two legs)
+// joined at the joints. Forces push it to stand upright, walk, swing its arms and legs.
+// When it gets knocked out those forces switch off and it goes limp.
+import * as THREE from 'three';
+import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { RAPIER, Physics, fighterGroups, GRAVITY, tag, BodyTag } from './physics';
+import { FighterInput, emptyInput } from './input';
+import { P, buildVisual, Hat, Face, Outfit, Visual } from './cosmetics';
+
+export type FighterKind = 'normal' | 'goon' | 'boss';
+export type { Hat, Face, Outfit };
+
+export interface FighterSpec {
+  name: string;
+  color: number;
+  team: number;
+  isBot: boolean;
+  deviceId?: string;
+  kind?: FighterKind;
+  hat?: Hat;
+  face?: Face;
+  outfit?: Outfit;
+}
+
+// Things the fighter needs from the match each step.
+export interface FighterContext {
+  physics: Physics;
+  fighters: Fighter[];
+  friendlyFire: boolean;
+  onHit(attacker: Fighter, target: Fighter, at: THREE.Vector3, power: number, ko: boolean): void;
+  onSwing(f: Fighter): void;
+}
+
+type V = { x: number; y: number; z: number };
+const v3 = (p: V) => new THREE.Vector3(p.x, p.y, p.z);
+const q4 = (q: { x: number; y: number; z: number; w: number }) => new THREE.Quaternion(q.x, q.y, q.z, q.w);
+const UP = new THREE.Vector3(0, 1, 0);
+
+interface Part { rb: RAPIER.RigidBody; mesh: THREE.Object3D; mass: number; radius: number; half: number; name: string; }
+
+interface Arm {
+  side: number;             // -1 left, +1 right
+  part: Part;
+  held: boolean;
+  holdT: number;
+  punchT: number;
+  hitIds: Set<number>;
+  spam: boolean;           // this punch came right after another one: it hits much softer
+  joint: RAPIER.ImpulseJoint | null;
+  grabbed: RAPIER.RigidBody | null;
+  grabCd: number;
+}
+
+let nextId = 0;
+
+export class Fighter {
+  id: number;
+  slot: number;
+  spec: FighterSpec;
+  name: string;
+  team: number;
+  color: number;
+  isBot: boolean;
+  kind: FighterKind;
+  s: number;              // size scale
+  power: number;          // damage multiplier
+  toughness: number;      // daze resistance
+  parts: Part[] = [];
+  body!: Part; head!: Part; legs: Part[] = [];
+  arms: Arm[] = [];
+  group = new THREE.Group();
+  label: CSS2DObject;
+  labelEl: HTMLDivElement;
+  input: FighterInput = emptyInput();
+  prev: FighterInput = emptyInput();
+  facing = new THREE.Vector3(0, 0, 1);
+  alive = true;          // still in the round
+  removed = false;
+  outTimer = 0;
+  daze = 0;
+  koT = 0;
+  staggerT = 0;
+  sinceHit = 99;
+  jumpCd = 0;
+  headbuttT = 0; headbuttCd = 0; headbuttHits = new Set<number>(); headbuttMomentum = 0;
+  kickT = 0; kickCd = 0; kickHits = new Set<number>();
+  grounded = false;
+  phase = 0;
+  grabbedBy = 0;
+  sincePunch = 9;   // seconds since the last punch (either hand)
+  throwPower = 1;   // bots throw weaker than people
+  throwAim = 0;     // random sideways error on throws (radians)
+  grip = 100;       // grip strength: drains while holding on; at 0 your hands let go
+  climbT = 0;       // time left on the current hand-over-hand climb pull
+  waterT = 0;       // seconds spent in the water (swim, then drown)
+  swimming = false; // set by ocean arenas each step
+  liftedT = 0;
+  lastHitBy: Fighter | null = null;
+  totalMass = 0;
+  private visual!: Visual;
+
+  constructor(public physics: Physics, scene: THREE.Scene, spec: FighterSpec, slot: number, pos: THREE.Vector3, yaw: number) {
+    this.id = nextId++;
+    this.slot = slot;
+    this.spec = spec;
+    this.name = spec.name;
+    this.team = spec.team;
+    this.color = spec.color;
+    this.isBot = spec.isBot;
+    this.kind = spec.kind ?? 'normal';
+    this.s = this.kind === 'boss' ? 1.55 : this.kind === 'goon' ? 0.95 : 1;
+    this.power = this.kind === 'boss' ? 1.8 : this.kind === 'goon' ? 0.8 : 1;
+    this.toughness = this.kind === 'boss' ? 3 : this.kind === 'goon' ? 0.9 : 1;
+    this.facing.set(Math.sin(yaw), 0, Math.cos(yaw));
+    this.build(pos, yaw);
+    this.buildMeshes();
+    scene.add(this.group);
+
+    this.labelEl = document.createElement('div');
+    this.labelEl.className = 'nametag';
+    this.labelEl.textContent = this.name;
+    this.labelEl.style.setProperty('--c', '#' + this.color.toString(16).padStart(6, '0'));
+    this.label = new CSS2DObject(this.labelEl);
+    this.label.position.set(0, 0.62 * this.s, 0);
+    this.head.mesh.add(this.label);
+    this.label.visible = false;
+  }
+
+  // ---------------- construction ----------------
+
+  private makePart(name: string, desc: RAPIER.ColliderDesc, pos: THREE.Vector3, rot: THREE.Quaternion, mass: number, radius: number, half: number): Part {
+    const w = this.physics.world;
+    const rb = w.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic()
+        .setTranslation(pos.x, pos.y, pos.z)
+        .setRotation(rot)
+        .setLinearDamping(0.15)
+        .setAngularDamping(name === 'body' ? 1.2 : 0.6)
+        .setCcdEnabled(name === 'body' || name === 'head'),
+    );
+    rb.userData = { kind: 'fighter', fighterId: this.id, part: name } satisfies BodyTag;
+    desc.setMass(mass).setFriction(name.startsWith('leg') ? 1.1 : 0.6).setRestitution(0.05).setCollisionGroups(fighterGroups(this.slot));
+    w.createCollider(desc, rb);
+    const p: Part = { rb, mesh: new THREE.Group(), mass, radius, half, name };
+    this.parts.push(p);
+    return p;
+  }
+
+  private build(feet: THREE.Vector3, yaw: number) {
+    const s = this.s, s3 = s * s * s;
+    const rot = new THREE.Quaternion().setFromAxisAngle(UP, yaw);
+    const at = (x: number, y: number, z: number) => new THREE.Vector3(x * s, y * s, z * s).applyQuaternion(rot).add(feet);
+
+    this.body = this.makePart('body', RAPIER.ColliderDesc.capsule(P.body.half * s, P.body.r * s), at(0, P.body.y, 0), rot, P.body.mass * s3, P.body.r * s, P.body.half * s);
+    this.head = this.makePart('head', RAPIER.ColliderDesc.ball(P.head.r * s), at(0, P.head.y, 0), rot, P.head.mass * s3, P.head.r * s, 0);
+    const armY = P.body.y + P.arm.sy - P.arm.top;
+    const aL = this.makePart('armL', RAPIER.ColliderDesc.capsule(P.arm.half * s, P.arm.r * s), at(-P.arm.sx - 0.05, armY, 0), rot, P.arm.mass * s3, P.arm.r * s, P.arm.half * s);
+    const aR = this.makePart('armR', RAPIER.ColliderDesc.capsule(P.arm.half * s, P.arm.r * s), at(P.arm.sx + 0.05, armY, 0), rot, P.arm.mass * s3, P.arm.r * s, P.arm.half * s);
+    const legY = P.body.y + P.leg.hy - P.leg.top;
+    const lL = this.makePart('legL', RAPIER.ColliderDesc.capsule(P.leg.half * s, P.leg.r * s), at(-P.leg.hx, legY, 0), rot, P.leg.mass * s3, P.leg.r * s, P.leg.half * s);
+    const lR = this.makePart('legR', RAPIER.ColliderDesc.capsule(P.leg.half * s, P.leg.r * s), at(P.leg.hx, legY, 0), rot, P.leg.mass * s3, P.leg.r * s, P.leg.half * s);
+    this.legs = [lL, lR];
+    this.totalMass = this.parts.reduce((a, p) => a + p.mass, 0);
+
+    const w = this.physics.world;
+    const join = (a: Part, b: Part, ax: number, ay: number, bx: number, by: number) => {
+      const j = w.createImpulseJoint(RAPIER.JointData.spherical({ x: ax * s, y: ay * s, z: 0 }, { x: bx * s, y: by * s, z: 0 }), a.rb, b.rb, true);
+      j.setContactsEnabled(false);
+    };
+    join(this.body, this.head, 0, P.head.neckBody, 0, P.head.neckHead);
+    join(this.body, aL, -P.arm.sx, P.arm.sy, 0, P.arm.top);
+    join(this.body, aR, P.arm.sx, P.arm.sy, 0, P.arm.top);
+    join(this.body, lL, -P.leg.hx, P.leg.hy, 0, P.leg.top);
+    join(this.body, lR, P.leg.hx, P.leg.hy, 0, P.leg.top);
+
+    for (const [part, side] of [[aL, -1], [aR, 1]] as [Part, number][]) {
+      this.arms.push({ side, part, held: false, holdT: 0, punchT: 0, hitIds: new Set(), spam: false, joint: null, grabbed: null, grabCd: 0 });
+    }
+  }
+
+  private buildMeshes() {
+    const sp = this.spec;
+    this.visual = buildVisual({ color: this.color, hat: sp.hat ?? 'none', face: sp.face ?? 'happy', outfit: sp.outfit ?? 'none', kind: this.kind }, this.s);
+    const v = this.visual;
+    const map: [Part, THREE.Group][] = [[this.body, v.body], [this.head, v.head], [this.arms[0].part, v.arms[0]], [this.arms[1].part, v.arms[1]], [this.legs[0], v.legs[0]], [this.legs[1], v.legs[1]]];
+    for (const [part, g] of map) { part.mesh = g; this.group.add(g); }
+    this.syncMeshes();
+  }
+
+  setColor(hex: number) {
+    this.color = hex;
+    this.visual.main.color.set(hex);
+    this.visual.light.color.set(new THREE.Color(hex).lerp(new THREE.Color(0xffffff), 0.4));
+    this.visual.hand.color.copy(this.visual.light.color);
+    this.labelEl.style.setProperty('--c', '#' + hex.toString(16).padStart(6, '0'));
+  }
+
+  // ---------------- helpers ----------------
+
+  // Once removed from the world the physics bodies are gone, so answer from the last known spot.
+  private lastPos = new THREE.Vector3();
+  private lastHead = new THREE.Vector3();
+  pos(): THREE.Vector3 { return this.removed ? this.lastPos.clone() : v3(this.body.rb.translation()); }
+  headPos(): THREE.Vector3 { return this.removed ? this.lastHead.clone() : v3(this.head.rb.translation()); }
+  vel(): THREE.Vector3 { return this.removed ? new THREE.Vector3() : v3(this.body.rb.linvel()); }
+  isKO() { return this.koT > 0; }
+  isHolding(): Fighter | null {
+    for (const a of this.arms) {
+      const t = a.grabbed && tag(a.grabbed);
+      if (t?.kind === 'fighter') {
+        const f = this.ctxFighters?.find((x) => x.id === t.fighterId);
+        if (f) return f;
+      }
+    }
+    return null;
+  }
+  holdingAnything() { return this.arms.some((a) => a.joint); }
+  holds(f: Fighter) { return this.arms.some((a) => a.grabbed && tag(a.grabbed)?.fighterId === f.id); }
+  owns(body: RAPIER.RigidBody) { return tag(body)?.fighterId === this.id; }
+
+  private ctxFighters: Fighter[] | null = null;
+
+  private worldPoint(part: Part, lx: number, ly: number, lz = 0): THREE.Vector3 {
+    return new THREE.Vector3(lx, ly, lz).applyQuaternion(q4(part.rb.rotation())).add(v3(part.rb.translation()));
+  }
+  handPos(a: Arm) { return this.worldPoint(a.part, 0, -P.arm.top * this.s); }
+  footPos(l: Part) { return this.worldPoint(l, 0, -P.leg.top * this.s); }
+
+  private pointVel(part: Part, p: THREE.Vector3) {
+    const c = v3(part.rb.translation());
+    const w = v3(part.rb.angvel());
+    return v3(part.rb.linvel()).add(w.cross(p.clone().sub(c)));
+  }
+
+  private push(part: Part, f: THREE.Vector3, dt: number, at?: THREE.Vector3) {
+    const imp = { x: f.x * dt, y: f.y * dt, z: f.z * dt };
+    if (at) part.rb.applyImpulseAtPoint(imp, at, true);
+    else part.rb.applyImpulse(imp, true);
+  }
+
+  applyImpulseAll(v: THREE.Vector3) {
+    for (const p of this.parts) p.rb.applyImpulse({ x: v.x * p.mass, y: v.y * p.mass, z: v.z * p.mass }, true);
+  }
+
+  // ---------------- per-step control ----------------
+
+  update(dt: number, ctx: FighterContext) {
+    if (!this.alive) return;
+    this.ctxFighters = ctx.fighters;
+    const inp = this.input, prev = this.prev;
+    const s = this.s, M = this.totalMass, g = -GRAVITY;
+    const rb = this.body.rb;
+
+    this.sinceHit += dt;
+    this.jumpCd -= dt; this.headbuttCd -= dt; this.kickCd -= dt; this.climbT -= dt; this.sincePunch += dt;
+    this.staggerT -= dt; this.liftedT -= dt;
+    if (this.koT > 0) {
+      this.koT -= dt;
+      if (this.koT <= 0) this.daze = 35;
+    }
+    if (this.sinceHit > 1.6) this.daze = Math.max(0, this.daze - 14 * dt);
+
+    const ko = this.koT > 0;
+    let strength = ko ? 0 : this.staggerT > 0 ? 0.35 : 1;
+    if (this.liftedT > 0 && !ko) strength *= 0.25;
+
+    // No button-mashing escape: to get free, grab whoever is holding you and knock them out.
+
+    const p = v3(rb.translation());
+    const v = v3(rb.linvel());
+    const q = q4(rb.rotation());
+    const up = UP.clone().applyQuaternion(q);
+
+    // --- ground check: ray down from the body center, ignoring ourselves ---
+    const standH = (inp.duck ? 0.72 : P.body.y) * s;
+    const ray = new RAPIER.Ray({ x: p.x, y: p.y, z: p.z }, { x: 0, y: -1, z: 0 });
+    const hit = this.physics.world.castRay(ray, standH + 0.6 * s, true, undefined, undefined, undefined, undefined,
+      (c) => !c.isSensor() && !this.owns(c.parent()!));
+    const toi = hit ? hit.timeOfImpact : 99;
+    this.grounded = toi < standH + 0.18 * s && up.y > 0.4;
+
+    // --- hover spring keeps the body at standing height (only when upright-ish) ---
+    if (strength > 0 && toi < standH + 0.45 * s && up.y > 0.2) {
+      const err = standH - toi;
+      let fy = M * g * 0.92 + (err * 90 - v.y * 11) * M;
+      fy = THREE.MathUtils.clamp(fy, 0, M * 70) * strength;
+      this.push(this.body, new THREE.Vector3(0, fy, 0), dt);
+    }
+
+    // --- movement ---
+    const move = new THREE.Vector3(inp.moveX, 0, -inp.moveY);
+    const moving = move.lengthSq() > 0.02 && strength > 0;
+    if (moving) this.facing.copy(move).normalize();
+    const carrying = this.isHolding() ? 0.8 : 1;
+    const speed = (inp.duck ? 1.6 : inp.sprint ? 4.3 : 3.0) * Math.sqrt(s) * carrying;
+    if (strength > 0) {
+      const want = moving ? move.clone().multiplyScalar(speed) : new THREE.Vector3();
+      const dv = want.sub(new THREE.Vector3(v.x, 0, v.z));
+      const accel = this.grounded ? 10 : 2.2;
+      const f = dv.multiplyScalar(accel * M);
+      f.clampLength(0, M * 26);
+      this.push(this.body, f.multiplyScalar(strength), dt);
+    }
+
+    // --- stay upright and turn to face where we're going ---
+    if (strength > 0) {
+      const lean = moving ? move.clone().normalize().multiplyScalar(inp.sprint ? 0.22 : 0.12) : new THREE.Vector3();
+      if (this.headbuttT > 0) lean.add(this.facing.clone().multiplyScalar(0.9));
+      const wantUp = UP.clone().add(lean).normalize();
+      const axis = up.clone().cross(wantUp);
+      const sinA = axis.length();
+      const angle = Math.atan2(sinA, up.dot(wantUp));
+      if (sinA > 1e-5) axis.divideScalar(sinA);
+      const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q).setY(0).normalize();
+      const yawErr = Math.atan2(fwd.clone().cross(this.facing).y, fwd.dot(this.facing));
+      const I = 0.45 * Math.pow(s, 5);
+      const w = v3(rb.angvel());
+      const tau = axis.multiplyScalar(angle * 60 * I).add(new THREE.Vector3(0, yawErr * 30 * I, 0)).sub(w.multiplyScalar(7 * I));
+      tau.multiplyScalar(strength);
+      rb.applyTorqueImpulse({ x: tau.x * dt, y: tau.y * dt, z: tau.z * dt }, true);
+    }
+
+    // --- head follows the body (a bit wobbly) ---
+    {
+      const qh = q4(this.head.rb.rotation());
+      const qe = q.clone().multiply(qh.clone().invert());
+      if (qe.w < 0) { qe.x *= -1; qe.y *= -1; qe.z *= -1; qe.w *= -1; }
+      const ang = 2 * Math.acos(Math.min(1, qe.w));
+      const ax = new THREE.Vector3(qe.x, qe.y, qe.z);
+      if (ax.lengthSq() > 1e-8) ax.normalize();
+      const Ih = 0.4 * this.head.mass * this.head.radius * this.head.radius;
+      const rel = v3(this.head.rb.angvel()).sub(v3(rb.angvel()));
+      const k = ko ? 0.15 : 1;
+      const t = ax.multiplyScalar(ang * 260 * Ih * k).sub(rel.multiplyScalar(14 * Ih));
+      this.head.rb.applyTorqueImpulse({ x: t.x * dt, y: t.y * dt, z: t.z * dt }, true);
+    }
+
+    // --- jump ---
+    if (inp.jump && !prev.jump && this.grounded && this.jumpCd <= 0 && strength > 0.5) {
+      rb.applyImpulse({ x: 0, y: M * 6.2 * Math.sqrt(s), z: 0 }, true);
+      this.jumpCd = 0.45;
+    }
+
+    // --- legs: simple walk cycle, or a kick ---
+    const hv = Math.hypot(v.x, v.z);
+    this.phase += dt * (1.2 + hv * 1.45); // slower, longer steps
+    if (inp.kick && !prev.kick && this.kickCd <= 0 && strength > 0.5) {
+      this.kickT = 0.3; this.kickCd = 0.75; this.kickHits.clear(); ctx.onSwing(this);
+    }
+    this.kickT -= dt;
+    const bodyRight = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    this.legs.forEach((leg, i) => {
+      if (strength <= 0) return;
+      const side = i === 0 ? -1 : 1;
+      const hip = p.clone().addScaledVector(bodyRight, side * P.leg.hx * s).addScaledVector(up, P.leg.hy * s);
+      const foot = this.footPos(leg);
+      let target: THREE.Vector3;
+      let k = 70, c = 7;
+      if (side === 1 && this.kickT > 0) {
+        target = hip.clone().addScaledVector(this.facing, 0.7 * s).addScaledVector(UP, 0.15 * s);
+        k = 700; c = 25;
+      } else if (!this.grounded) {
+        target = hip.clone().addScaledVector(UP, -0.42 * s).addScaledVector(this.facing, 0.1 * s);
+      } else {
+        const ph = this.phase + (side === 1 ? Math.PI : 0);
+        const stride = Math.min(1, hv / 3) * 0.42 * s;
+        target = hip.clone().addScaledVector(UP, -0.46 * s + Math.max(0, Math.cos(ph)) * 0.12 * s * Math.min(1, hv / 1.5))
+          .addScaledVector(this.facing, Math.sin(ph) * stride);
+      }
+      const fv = this.pointVel(leg, foot);
+      const f = target.sub(foot).multiplyScalar(k * leg.mass).sub(fv.multiplyScalar(c * leg.mass));
+      f.clampLength(0, leg.mass * 500);
+      this.push(leg, f.multiplyScalar(strength), dt, foot);
+      if (side === 1 && this.kickT > 0) this.checkHits(ctx, foot, 0.16 * s, fv, this.kickHits, 18, 'kick');
+    });
+
+    // --- headbutt ---
+    if (inp.headbutt && !prev.headbutt && this.headbuttCd <= 0 && strength > 0.5) {
+      this.headbuttT = 0.28; this.headbuttCd = 0.7; this.headbuttHits.clear();
+      this.headbuttMomentum = Math.max(0, v.x * this.facing.x + v.z * this.facing.z); // run into it for a harder hit
+      // Lunge the whole upper body forward, head first.
+      this.head.rb.applyImpulse(this.facing.clone().multiplyScalar(6 * this.head.mass * Math.sqrt(s)), true);
+      rb.applyImpulse(this.facing.clone().multiplyScalar(2.6 * this.body.mass), true);
+      ctx.onSwing(this);
+    }
+    this.headbuttT -= dt;
+    if (this.headbuttT > 0) {
+      const hp = this.headPos();
+      const hvv = v3(this.head.rb.linvel());
+      const target = this.isHolding();
+      const bonus = target && this.arms.every((a) => a.grabbed && tag(a.grabbed)?.fighterId === target.id) ? 2 : 1;
+      // The head is heavy and tied to the body, so it moves slower than a fist: count any solid contact.
+      const front = hp.clone().addScaledVector(this.facing, 0.25 * s); // just in front of the face, so bodies bumping first doesn't block it
+      this.checkHits(ctx, front, this.head.radius + 0.15 * s, hvv.lengthSq() > 1 ? hvv : this.facing.clone().multiplyScalar(4), this.headbuttHits, 45 * bonus, 'head', 0.8);
+    }
+
+    // --- arms: tap = punch, hold = reach and grab ---
+    const chest = p.clone().addScaledVector(up, 0.18 * s);
+    for (const a of this.arms) {
+      const pressed = (a.side < 0 ? inp.armL : inp.armR) && !ko;
+      const was = a.held;
+      a.held = pressed;
+      a.grabCd -= dt;
+      if (pressed && !was) {
+        a.punchT = 0.2; a.holdT = 0; a.hitIds.clear(); ctx.onSwing(this);
+        a.spam = this.sincePunch < 0.45; // mashing punches = weak punches
+        this.sincePunch = 0;
+      }
+      if (pressed) a.holdT += dt;
+      if (!pressed && was) this.release(a, inp.lift && strength > 0);
+      a.punchT -= dt;
+
+      const hand = this.handPos(a);
+      const hvel = this.pointVel(a.part, hand);
+      const shoulder = p.clone().addScaledVector(bodyRight, a.side * P.arm.sx * s).addScaledVector(up, P.arm.sy * s);
+      let target: THREE.Vector3 | null = null;
+      let k = 260, c = 20;
+      if (a.punchT > 0) {
+        target = shoulder.clone().addScaledVector(this.facing, 0.78 * s).addScaledVector(bodyRight, -a.side * 0.12 * s).addScaledVector(UP, 0.04 * s);
+        k = 950; c = 32;
+      } else if (pressed) {
+        if (inp.lift) target = shoulder.clone().addScaledVector(UP, 0.56 * s).addScaledVector(this.facing, 0.12 * s);
+        else if (a.joint) target = shoulder.clone().addScaledVector(this.facing, 0.42 * s).addScaledVector(UP, 0.05 * s);
+        else if (inp.jump && this.holdingAnything()) target = shoulder.clone().addScaledVector(UP, 0.7 * s).addScaledVector(this.facing, 0.35 * s); // reach higher to climb
+        else if (this.swimming) target = shoulder.clone().addScaledVector(this.facing, 0.45 * s).addScaledVector(UP, 0.5 * s); // reach up for a ledge
+        else {
+          target = shoulder.clone().addScaledVector(this.facing, 0.55 * s).addScaledVector(UP, 0.1 * s);
+          // Gentle auto-aim at the closest opponent in front.
+          const koPart = this.nearestKOPart(chest, 1.4 * s);
+          if (koPart) target.copy(v3(koPart.rb.translation())); // reach right for a knocked-out fighter
+          else {
+            const near = this.closestPartInFront(ctx, chest, 1.3 * s);
+            if (near) target.lerp(near, near.y < chest.y - 0.3 * s ? 0.9 : 0.6); // reach down for fighters on the floor
+          }
+        }
+      }
+      if (target && strength > 0) {
+        const f = target.sub(hand).multiplyScalar(k * a.part.mass).sub(hvel.clone().multiplyScalar(c * a.part.mass));
+        f.clampLength(0, a.part.mass * 650);
+        this.push(a.part, f.multiplyScalar(Math.max(strength, 0.3)), dt, hand);
+      }
+      if (a.punchT > 0 && strength > 0) this.checkHits(ctx, hand, 0.12 * s, hvel, a.hitIds, a.spam ? 2 : 9, 'punch');
+
+      // Grab whatever the hand touches.
+      if (pressed && !a.joint && a.holdT > 0.08 && a.grabCd <= 0 && strength > 0 && this.grip > 10) this.tryGrab(a, hand);
+
+    }
+
+    // --- lift: hold Y to carry what we're holding up over our head ---
+    // No lifting while someone is holding or lifting us (two fighters lifting each other would launch both).
+    if (inp.lift && strength > 0 && this.grabbedBy === 0 && this.liftedT <= 0) {
+      const held = this.arms.find((a) => a.joint && a.grabbed && a.grabbed.isDynamic())?.grabbed;
+      if (held) {
+        const t = tag(held);
+        const f = t?.kind === 'fighter' ? ctx.fighters.find((x) => x.id === t.fighterId) : undefined;
+        const target = f ? f.body.rb : held;
+        const mass = f ? f.totalMass : held.mass();
+        if (f) f.liftedT = 0.15;
+        // Measure from the floor, not our own body, so the held thing can't pull us up with it.
+        const baseY = toi < 50 ? p.y - toi + standH : p.y;
+        const goal = new THREE.Vector3(p.x, baseY + 1.15 * s, p.z).addScaledVector(this.facing, 0.1 * s);
+        const strong = THREE.MathUtils.clamp((M * 1.3) / mass, 0.25, 1); // a boss is hard to lift
+        const tp = v3(target.translation()), tv = v3(target.linvel());
+        const force = goal.sub(tp).multiplyScalar(32 * mass * strong).sub(tv.multiplyScalar(6 * mass)).add(new THREE.Vector3(0, mass * g * strong, 0));
+        force.clampLength(0, mass * 90);
+        target.applyImpulse({ x: force.x * dt, y: force.y * dt, z: force.z * dt }, true);
+        // Push back down on ourselves a little (the weight of what we're carrying).
+        rb.applyImpulse({ x: 0, y: -Math.max(0, force.y) * 0.3 * dt, z: 0 }, true);
+      }
+    }
+
+    // --- climb: hold jump while holding on to hang steady; swap hands (L, R, L, R) and each fresh grab pulls you up a step ---
+    const anchors = this.arms.filter((a) => a.joint).map((a) => this.handPos(a));
+    if (inp.jump && anchors.length && strength > 0) {
+      const grip = anchors.reduce((acc, x) => acc.add(x), new THREE.Vector3()).divideScalar(anchors.length);
+      const toGrip = grip.clone().sub(p).setY(0);
+      if (toGrip.lengthSq() > 0.0025) this.facing.copy(toGrip.normalize());
+      let f: THREE.Vector3;
+      if (this.climbT > 0 && p.y < grip.y + 0.6 * s) {
+        const top = grip.clone().addScaledVector(UP, 0.85 * s).addScaledVector(this.facing, 0.45 * s);
+        const step = p.clone().addScaledVector(UP, 0.75 * s).addScaledVector(this.facing, 0.2 * s);
+        const target = step.y < top.y ? step : top;
+        f = target.sub(p).multiplyScalar(24 * M).sub(v.clone().multiplyScalar(5 * M)).add(new THREE.Vector3(0, M * g, 0));
+        f.clampLength(0, M * 70);
+      } else {
+        // Just hanging on: hold our height so a climb step isn't lost.
+        f = new THREE.Vector3(0, M * g * 0.95, 0).sub(v.clone().multiplyScalar(3 * M));
+      }
+      this.push(this.body, f, dt);
+    }
+
+    // --- grip: you can't hold on forever ---
+    if (this.arms.some((a) => a.joint)) {
+      this.grip -= dt * (inp.lift ? 22 : 16);
+      if (this.grip <= 0) {
+        this.grip = 0;
+        for (const a of this.arms) { this.release(a, false); a.grabCd = 1.1; }
+      }
+    } else this.grip = Math.min(100, this.grip + dt * 30);
+
+    this.prev = { ...inp };
+  }
+
+  private closestPartInFront(ctx: FighterContext, from: THREE.Vector3, range: number): THREE.Vector3 | null {
+    let best: THREE.Vector3 | null = null, bestD = range;
+    for (const o of ctx.fighters) {
+      if (o === this || !o.alive) continue;
+      for (const part of [o.body, o.head]) {
+        const pp = v3(part.rb.translation());
+        const d = pp.distanceTo(from);
+        const flat = pp.clone().sub(from).setY(0);
+        if (d < bestD && (flat.length() < 0.35 * this.s || flat.normalize().dot(this.facing) > 0.3)) { bestD = d; best = pp; }
+      }
+    }
+    return best;
+  }
+
+  private checkHits(ctx: FighterContext, at: THREE.Vector3, r: number, vel: THREE.Vector3, already: Set<number>, base: number, kind: 'punch' | 'head' | 'kick', minSpeed = 3) {
+    const speed = vel.length();
+    if (speed < minSpeed) return;
+    for (const o of ctx.fighters) {
+      if (o === this || !o.alive || already.has(o.id)) continue;
+      for (const part of [o.head, o.body, ...o.legs]) {
+        const d = distToPart(at, part);
+        if (d < r + part.radius + 0.04) {
+          already.add(o.id);
+          const friendly = o.team === this.team && !ctx.friendlyFire;
+          // A headbutt's power comes from how fast you were moving into it: standing ≈ 2/3 of a KO, sprinting
+          // into someone's head (or holding them with both hands) = one-hit KO. Other hits scale with fist/foot speed.
+          const power = kind === 'head' ? THREE.MathUtils.clamp(0.9 + (this.headbuttMomentum / 4.3) * 0.6, 0.9, 1.5) : Math.min(1.5, Math.max(0.5, speed / 9));
+          const dir = vel.clone().normalize();
+          dir.y = Math.max(dir.y, 0.15);
+          // Knockback: enough to stagger and wobble, not enough to launch people across the map.
+          const kb = (kind === 'kick' ? 4 : kind === 'head' ? 3 : 2.3) * power * this.power * (friendly ? 0.4 : 1);
+          o.applyImpulseAll(dir.clone().normalize().multiplyScalar(kb * 0.28));
+          part.rb.applyImpulse(dir.multiplyScalar(kb * part.mass * 0.45), true);
+          let ko = false;
+          if (!friendly) {
+            const headMult = part === o.head ? (kind === 'head' ? 1.6 : 1.35) : 1;
+            ko = o.takeHit(base * power * headMult * this.power, this);
+          }
+          ctx.onHit(this, o, at.clone(), power * (kind === 'punch' ? 1 : 1.5), ko);
+          break;
+        }
+      }
+    }
+  }
+
+  // Returns true if this hit knocked the fighter out.
+  takeHit(amount: number, by: Fighter): boolean {
+    this.lastHitBy = by;
+    this.sinceHit = 0;
+    this.staggerT = 0.28;
+    if (this.koT > 0) { this.koT = Math.min(this.koT + 0.4, 5); return false; }
+    this.daze += amount / this.toughness;
+    if (this.daze >= 100) { this.knockOut(3.6); return true; }
+    return false;
+  }
+
+  knockOut(t: number) {
+    this.koT = t;
+    this.daze = 0;
+    for (const a of this.arms) this.release(a, false);
+  }
+
+  private tryGrab(a: Arm, hand: THREE.Vector3) {
+    // Climbing hand over hand: the free hand only grabs above the hand that's holding on.
+    if (this.input.jump) {
+      const other = this.arms.find((b) => b !== a && b.joint);
+      if (other && hand.y < this.handPos(other).y + 0.08 * this.s) return;
+    }
+    const w = this.physics.world;
+    const shape = new RAPIER.Ball(0.14 * this.s);
+    let found: RAPIER.Collider | null = null;
+    w.intersectionsWithShape(hand, { x: 0, y: 0, z: 0, w: 1 }, shape, (c) => { found = c; return false; },
+      undefined, undefined, undefined, undefined, (c) => !c.isSensor() && !!c.parent() && !this.owns(c.parent()!));
+    const c = found as RAPIER.Collider | null;
+    if (c) { this.attach(a, c.parent()!, hand); return; }
+    // Auto-grab: knocked-out fighters lying nearby are easy to pick up, no exact aim needed.
+    const ko = this.nearestKOPart(hand, 1.0 * this.s);
+    if (ko) {
+      const center = v3(ko.rb.translation());
+      const toHand = hand.clone().sub(center);
+      if (toHand.lengthSq() < 1e-6) toHand.set(0, 1, 0);
+      this.attach(a, ko.rb, center.addScaledVector(toHand.normalize(), ko.radius * 0.9));
+    }
+  }
+
+  // The closest body or head of a knocked-out opponent within `range` of `from`.
+  private nearestKOPart(from: THREE.Vector3, range: number): Part | null {
+    let best: Part | null = null, bestD = range;
+    for (const o of this.ctxFighters ?? []) {
+      if (o === this || !o.alive || o.removed || !o.isKO()) continue;
+      for (const part of [o.body, o.head]) {
+        const d = distToPart(from, part) - part.radius;
+        if (d < bestD) { bestD = d; best = part; }
+      }
+    }
+    return best;
+  }
+
+  // Join our hand to `other` at the world point `at`.
+  private attach(a: Arm, other: RAPIER.RigidBody, at: THREE.Vector3) {
+    const w = this.physics.world;
+    const ot = v3(other.translation());
+    const oq = q4(other.rotation());
+    const local = at.clone().sub(ot).applyQuaternion(oq.clone().invert());
+    const data = RAPIER.JointData.spherical({ x: 0, y: -P.arm.top * this.s, z: 0 }, { x: local.x, y: local.y, z: local.z });
+    a.joint = w.createImpulseJoint(data, a.part.rb, other, true);
+    a.grabbed = other;
+    if (this.input.jump && this.grip > 0) this.climbT = 0.4; // a fresh grab while holding jump = climb a step
+    const t = tag(other);
+    if (t?.kind === 'fighter') {
+      const f = this.ctxFighters?.find((x) => x.id === t.fighterId);
+      if (f) f.grabbedBy++;
+    }
+  }
+
+  release(a: Arm, throwIt: boolean) {
+    if (!a.joint) return;
+    const other = a.grabbed;
+    if (this.physics.world.getImpulseJoint(a.joint.handle)) this.physics.world.removeImpulseJoint(a.joint, true);
+    a.joint = null;
+    a.grabbed = null;
+    if (!other) return;
+    const t = tag(other);
+    const f = t?.kind === 'fighter' ? this.ctxFighters?.find((x) => x.id === t.fighterId) : undefined;
+    if (f) f.grabbedBy = Math.max(0, f.grabbedBy - 1);
+    // Throw only once the last hand lets go.
+    const stillHolding = this.arms.some((b) => b.grabbed === other || (f && b.grabbed && tag(b.grabbed)?.fighterId === f.id));
+    if (throwIt && !stillHolding && other.isDynamic()) {
+      const dir = this.facing.clone().applyAxisAngle(UP, (Math.random() - 0.5) * 2 * this.throwAim);
+      const vel = dir.multiplyScalar(10 * this.power ** 0.5 * this.throwPower).add(new THREE.Vector3(0, 5.5 * Math.sqrt(this.throwPower), 0));
+      if (f) f.applyImpulseAll(vel);
+      else other.applyImpulse({ x: vel.x * other.mass(), y: vel.y * other.mass(), z: vel.z * other.mass() }, true);
+    }
+  }
+
+  // Let go of anything belonging to `body` (used when it gets removed from the world).
+  dropBody(pred: (b: RAPIER.RigidBody) => boolean) {
+    for (const a of this.arms) if (a.grabbed && pred(a.grabbed)) this.release(a, false);
+  }
+  dropAll() { for (const a of this.arms) this.release(a, false); }
+  dropFighter(f: Fighter, cd = 0) {
+    for (const a of this.arms) if (a.grabbed && tag(a.grabbed)?.fighterId === f.id) { this.release(a, false); a.grabCd = cd; }
+  }
+
+  syncMeshes(dt = 0) {
+    if (this.removed) return;
+    this.lastPos.copy(v3(this.body.rb.translation()));
+    this.lastHead.copy(v3(this.head.rb.translation()));
+    // Hands flash red as grip runs out.
+    const low = this.grip < 35 && this.holdingAnything();
+    this.visual.hand.emissive.setHex(0xff2020);
+    this.visual.hand.emissiveIntensity = low ? (0.5 + 0.5 * Math.sin(performance.now() / 70)) * (1 - this.grip / 35) : 0;
+    if (this.visual?.spin) this.visual.spin.rotation.y += dt * (6 + this.vel().length() * 6);
+    for (const p of this.parts) {
+      const t = p.rb.translation(), r = p.rb.rotation();
+      p.mesh.position.set(t.x, t.y, t.z);
+      p.mesh.quaternion.set(r.x, r.y, r.z, r.w);
+    }
+  }
+
+  destroy(scene: THREE.Scene) {
+    if (this.removed) return;
+    this.removed = true;
+    this.dropAll();
+    this.head.mesh.remove(this.label);
+    this.labelEl.remove();
+    for (const p of this.parts) this.physics.world.removeRigidBody(p.rb);
+    scene.remove(this.group);
+    this.group.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) {
+        (o as THREE.Mesh).geometry.dispose();
+      }
+    });
+  }
+}
+
+function distToPart(pt: THREE.Vector3, part: Part): number {
+  const c = v3(part.rb.translation());
+  if (part.half === 0) return pt.distanceTo(c);
+  const axis = UP.clone().applyQuaternion(q4(part.rb.rotation()));
+  const a = c.clone().addScaledVector(axis, -part.half);
+  const b = c.clone().addScaledVector(axis, part.half);
+  const ab = b.clone().sub(a);
+  const t = THREE.MathUtils.clamp(pt.clone().sub(a).dot(ab) / ab.lengthSq(), 0, 1);
+  return pt.distanceTo(a.addScaledVector(ab, t));
+}

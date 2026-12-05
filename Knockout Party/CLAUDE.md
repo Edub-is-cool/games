@@ -1,0 +1,100 @@
+# Knockout Party
+
+## Overview
+A wobbly, physics-based **3D party brawler**. Up to 8 floppy fighters grab, punch, headbutt, lift and throw each other off arenas. The feel is the slapstick chaos of games like *Gang Beasts*.
+
+**Originality rule:** our own game in that genre. Same *kind* of mechanics and the same button layout (the user asked for that), but never Gang Beasts' name, characters, look, arenas or music.
+
+## Decisions (confirmed by the user)
+- **3D**, good graphics.
+- **Controls: Gang Beasts layout**, with the user's changes (Xbox names; Switch/PlayStation buttons in the same spot do the same thing):
+  - Left stick: move
+  - **A (Switch B)**: tap = jump. **Climbing:** hold on to something, hold this button, and swap L / R / L / R: each fresh grab pulls you up a step, hand over hand (the free hand only grabs above the other). Holding the button while holding on keeps you hanging steady.
+  - **B (hold)**: sprint. Still fairly slow, just faster than walking.
+  - **Y (hold)**: lift what you're holding (players *and* objects) over your head; let go of the arms to throw. With nothing held, raises the arms (reach for ledges).
+  - **LB / RB (Switch L / R)**: left / right arm. Tap = punch with that hand, hold = grab.
+  - **X**: headbutt · **RT (Switch ZR)**: kick · **left-stick click**: duck
+  - **LT (Switch ZL), hold**: show everyone's username over their head
+  - **Start (Switch +)**: pause and open a small menu
+- **Controllers:** USB and Bluetooth both work (once paired, the browser sees them the same). One controller per player; menus work with a controller alone.
+- **Controller type (Xbox / PlayStation / Switch):** each player can say which controller they're using. Auto-detected from the controller's name; change it on the lobby card (click the 🎮 line, or press View / Create / Switch −); saved per controller. Gameplay goes by button **position** on every controller, like Gang Beasts: on **Switch** that's **B jump/climb, A sprint, Y headbutt, X lift**. Menus on Switch use A = OK, B = back. Button names in the lobby and on the Controls screen (Xbox / PlayStation / Switch tabs) follow the chosen type.
+- **Max 8 fighters per match** (people + bots).
+- **Bots fill empty slots** in every mode; **how many is adjustable** in the lobby (0 up to the open slots), plus difficulty (easy / normal / hard).
+- **Modes:**
+  - **Brawl**: free-for-all, last one standing wins the round. **Rounds to win is adjustable** (1–10, default 3).
+  - **Crews**: teams. **4 team slots are always there "just in case"**; teams with nobody on them sit out. Last crew standing wins the round. Rounds to win adjustable.
+  - **Horde**: everyone teams up against waves of AI goons, with a boss every 5th wave. Fallen players come back at the next wave.
+- **Grip runs out:** you can't hold on forever. Grip drains while holding anything (faster while lifting); hands flash red when it's low, then let go; it refills when you let go.
+- **No button-mashing escape:** the only way out of someone's grip is to hold on to them and punch/headbutt them until they're knocked out (a knockout makes them let go). Bots do this too.
+- **Swimming:** falling in the ocean gives ~4.5 s of swimming (paddle with the stick, reach for the edge, climb out); then you tire and sink. Knocked-out fighters sink right away.
+- **Player names default to their color** ("Pink", "Teal"; in Crews the team: "Red", "Red 2") and follow color changes, unless the player types their own name.
+- **Headbutt** reaches about an arm's length in front of the face. Power comes from your run-up (`headbuttMomentum`): a standing headbutt to the head ≈ 2/3 of a knockout; **sprinting into someone's head, or headbutting while holding them with both hands, is a one-hit KO**. Body hits do less; bosses are tougher.
+- **Fighter colors:** players pick their own color **only in Brawl**, and **no two players can have the same color** there. In Crews everyone wears their team color, and in Horde every player is blue.
+- **Cosmetics:** clean shapes and lots of looks. Players pick a hat, face and outfit in the lobby. Hats sit above the eyes; shirts and overalls cover the light belly patch; the cape hangs down the back.
+- **Bigger maps** (about 1.5× the first version) and **easier bots** (they react slower, punch less often, sometimes hang back; easy bots don't sprint and hit softer).
+- **Slower walk animation** with longer steps.
+- **Less knockback** on punches, headbutts and kicks (about half the first version).
+- **Not every map is open:** ocean maps where you drown, and indoor maps with walls and one hazard (grinder, incinerator).
+- Two bots alone used to glitch (shoving into each other and hop-spamming, or lifting each other at once). Now bots stop and face when close, don't stuck-jump next to a fighter, and nobody can lift while being held or lifted.
+- **Online play** (built): host a room, share the 5-letter code, friends join from their own computers (several players per computer is fine). Max 8 fighters total, bots fill the rest.
+- **Gong** sound every time someone is out.
+- **Auto-grab knocked-out fighters:** holding an arm near someone lying knocked out reaches straight for them and snaps your hand on (within ~1 m of the hand), no exact aim needed (`nearestKOPart`).
+- **Punch spam is weak:** a punch thrown within 0.45 s of the previous one does 2 instead of 9 daze (`Arm.spam`). Timed punches and headbutts are the way to knock people out.
+- **Bots target human players first, always.** They only fight other bots when no human enemy is left in the round (exception: a bot being held fights back against whoever holds it, so it can get free).
+- **Bots do dumb, risky stunts** now and then (charge blindly, goof around at the edge, flail, run laps, chase with no edge safety). Chance per second by difficulty: easy 0.25, normal 0.11, hard 0.04 (`TUNING.dumb`, `Bot.antics`).
+- **No single bot dominates:** comeback balance (`Bot.setBoost`, set at each spawn from round wins: ahead = slower and weaker, behind = a little boost) and bots prefer targets who are ahead (`winsOf`). Brawl and Crews only.
+- **Bots throw weaker and less accurately** than people (`throwPower` / `throwAim` per difficulty), and sometimes let go too early.
+
+## Build Status
+- **Done (milestone 1):** local play for 1–8 (controllers + 2 keyboard layouts) with bots; Brawl, Crews and Horde; active-ragdoll fighters (punch, grab, lift, throw, climb, headbutt, kick, duck, knockouts, mash to break free); 3 arenas with hazards; lobby with adjustable rounds, bots, difficulty, arena and Crews bot teams; cosmetics with 3D previews; name tags on LT; pause menu on Start/+; results screen; graphics quality setting; sound effects; music.
+- **Done (milestone 2): online play.** See "Online" below.
+- **Next:** play-testing with real controllers and real friends online; tune lag smoothing if needed.
+- Ideas after that: more arenas and hazards, more cosmetics, a cosmetics save slot per player, emotes.
+
+## Online (how it works)
+- `net.ts`: PeerJS (WebRTC). The host's peer id is `knockout-party-room-<code>`; PeerJS's free public server only introduces players, then data goes peer to peer. `NetHost` / `NetClient`.
+- **Host runs everything.** Joined players send packed inputs every frame (`{t:'in', d:[[i, moveX, moveY, bits]...]}`); the match reads them through `Match.netInput` for fighters whose deviceId is `net:<peer>:<i>`.
+- The host sends a binary snapshot ~30×/s (`buildSnapshot` in `netview.ts`: every fighter's 6 parts + props) and events from the match via `Match.emit`: `round`, `spawn`, `fx` (particles), `snd`, `shake`, `banner`, `feed`, `hud`, plus `start` / `end` / `lobby` / `lobby-screen`.
+- `NetView` (joined players): builds the same arena locally (its moving parts follow the host's clock), draws fighters with `buildVisual`, and blends between snapshots ~90 ms in the past for smooth motion.
+- Lobby: the host's lobby shows the room code and online players (🌐). Joined players see an online lobby and change their own color/team, hat, face, outfit and name; the host picks settings and starts. Friends who join mid-match see the current round right away.
+- If the host leaves, joined players go back to the Online screen with a message. If a joined player leaves, their players are removed from the lobby (mid-match their fighters just stand still).
+
+## Tech Stack
+- **Three.js** (WebGL2) for rendering: physical materials, shadows, environment lighting, post-processing (ambient occlusion on high, bloom, SMAA), ink outlines (inverted hull), rounded-box geometry.
+- **Rapier** (`@dimforge/rapier3d-compat`, WASM inlined) for physics.
+- **Vite + TypeScript**, like `battle/` and `Dragon cave/`.
+- Gamepad API for controllers. Web Audio for sound effects; `public/bgm.js` (style `party`) for music.
+
+## Files (`src/`)
+- `main.ts`: boot, main loop; drops graphics to medium once if the frame rate stays low. `window.kp` is the UI object, for debugging.
+- `input.ts`: gamepads and keyboards → one `FighterInput` + menu edges per device. Keeps taps shorter than a frame. Controller layouts (`FACE`, `BUTTON_NAMES`), saved in localStorage `kp-pad-layouts`.
+- `physics.ts`: Rapier world, gravity −20, 60 Hz fixed step. **Collision groups:** bit 0 = world, bit `slot+1` = each fighter (so a fighter's own parts never collide). That's why there's a hard cap of 15 fighters at once (`MAX_FIGHTERS`).
+- `fighter.ts`: the active ragdoll. Six bodies (body, head, 2 arms, 2 legs) on spherical joints. A hover spring (ray down) holds standing height, torques keep it upright and turn it, forces swing arms and legs. Grabs are spherical joints from hand to whatever it touches. Daze meter → knockout (limp). Hold the jump button while holding on = climb force; holding Y = carry overhead (measured from the floor).
+- `cosmetics.ts`: body plan `P`, `buildVisual()` (egg body, faces, hats, outfits, sneakers) and `previewImage()` for the lobby cards.
+- `arenas.ts`: 7 arenas. Each has `edgeDist()` = distance to its deadly spot (bots use its slope to stay safe and to carry victims toward danger), and optional `outMsg()` for the kill feed.
+  - **Open:** Rooftop Rumble (26×18, drop off every edge), Conveyor Works (28×18, belt + crushing press), Windy Peak (radius 12.5, fan gusts every 10 s).
+  - **Ocean (swim, then drown):** Pier Pressure (pier, T-head, jetty, moored boat) and Raft Rumble (6 bobbing kinematic rafts). `makeOcean()` = waving water; fighters float and paddle for `SWIM_TIME` (4.5 s), then sink below `killY`; props float. `Fighter.swimming` stays true until standing on something again.
+  - **Indoor (walls all round, one hazard):** The Recycler (grinder pit with spiked rollers in the middle of the floor) and Furnace Room (incinerator in the back wall; hatch closed 4 s / open 6 s). `room()` builds tall back/side walls and a low front wall with an invisible tall collider so the camera can see in.
+- `ai.ts`: bots (tuning per difficulty in `TUNING`). `pathTo()` checks the straight line to the target: bots sprint-jump gaps up to ~2 m (Raft Rumble) and route through the arena center when a gap is too wide (never indoors). Bots: chase, punch, grab knocked-out fighters, carry them to the edge and throw; avoid edges; mash free when grabbed.
+- `game.ts`: `Match`: rounds/waves, spawning, eliminations (below `killY`), HUD, banner, kill feed, camera framing.
+- `ui.ts`: title, lobby, controls, settings, online (host/join, online lobby, joined-player menu), pause, results.
+- `net.ts`, `netview.ts`: online play (see Online).
+- `render.ts`: renderer, sky, lights, post-processing, camera, particles, material helpers.
+
+## Keyboard layouts
+- **WASD player:** WASD move · Space jump/climb · Left Shift sprint · Q / E (or left / right mouse) arms · R lift · F headbutt · C kick · Left Ctrl duck · Tab names · Esc pause. In the lobby: Space hat, F face, R outfit.
+- **Arrows player:** arrows move · / jump · Right Shift sprint · , / . arms · P lift · L headbutt · K kick · Right Ctrl duck · ' names · Backspace pause.
+
+## Development
+- `npm install && npm run dev` (Vite dev server).
+- `npm run build` → `dist/` (committed, like the other Vite games; the landing page links to `Knockout Party/dist/index.html`).
+- Bundle is ~5 MB (1.9 MB gzipped), mostly Rapier's inlined WASM.
+
+## Conventions (from the portfolio root CLAUDE.md)
+- Self-contained in this folder. Music via `public/bgm.js` with `data-style="party"`.
+- Add to the root `index.html` landing page and the root `CLAUDE.md` table.
+
+## Research sources (2026-12-05)
+- Controls: https://dexerto.com/guides/gang-beasts-control-guide-for-xbox-ps4-pc-1725828, https://progameguides.com/gang-beasts/gang-beasts-controls-for-pc-xbox-playstation
+- Modes, stages, reviews: https://en.wikipedia.org/wiki/Gang_Beasts, https://pcgamer.com/gang-beasts-review
+- Browser examples: https://www.crazygames.com/game/ragdoll-overdrive-jpt, https://itch.io/c/3450846/physics-fighting

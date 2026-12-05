@@ -1,0 +1,79 @@
+// Little synthesized sound effects (no audio files).
+let ctx: AudioContext | null = null;
+let master: GainNode | null = null;
+let muted = localStorage.getItem('kp-sfx') === 'off';
+
+let gestured = false;
+function ac() {
+  if (!ctx) {
+    ctx = new AudioContext();
+    master = ctx.createGain();
+    master.gain.value = 0.5;
+    master.connect(ctx.destination);
+  }
+  if (ctx.state === 'suspended') ctx.resume();
+  return ctx;
+}
+for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => { gestured = true; ac(); }, { once: true });
+
+export function setSfx(on: boolean) { muted = !on; localStorage.setItem('kp-sfx', on ? 'on' : 'off'); }
+export function sfxOn() { return !muted; }
+
+function tone(freq: number, dur: number, type: OscillatorType, vol: number, slide = 0) {
+  if (muted || !gestured) return;
+  const c = ac(), t = c.currentTime;
+  const o = c.createOscillator(), g = c.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq * slide), t + dur);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(master!);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+
+function noise(dur: number, vol: number, freq = 1200) {
+  if (muted || !gestured) return;
+  const c = ac(), t = c.currentTime;
+  const len = Math.floor(c.sampleRate * dur);
+  const buf = c.createBuffer(1, len, c.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const src = c.createBufferSource(); src.buffer = buf;
+  const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 0.8;
+  const g = c.createGain(); g.gain.value = vol;
+  src.connect(f).connect(g).connect(master!);
+  src.start(t);
+}
+
+// A big gong for when someone is out: inharmonic partials with a slow decay and a soft mallet hit.
+function gong() {
+  if (muted || !gestured) return;
+  const c = ac(), t = c.currentTime;
+  const partials = [[98, 0.5], [151, 0.35], [217, 0.28], [288, 0.2], [377, 0.14], [479, 0.08], [612, 0.05]];
+  for (const [f, v] of partials) {
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(f * 1.012, t);
+    o.frequency.exponentialRampToValueAtTime(f, t + 0.4); // a little pitch "bloom"
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(v * 0.6, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 2.6 + (600 - f) / 400);
+    o.connect(g).connect(master!);
+    o.start(t); o.stop(t + 4);
+  }
+  noise(0.06, 0.25, 500);
+}
+
+export const sfx = {
+  gong,
+  punch(power: number) { noise(0.09, 0.5 * power, 900); tone(160 + Math.random() * 40, 0.12, 'sine', 0.35 * power, 0.5); },
+  whoosh() { noise(0.12, 0.08, 2400); },
+  ko() { tone(880, 0.12, 'square', 0.12); setTimeout(() => tone(660, 0.12, 'square', 0.12), 90); setTimeout(() => tone(440, 0.25, 'square', 0.12, 0.6), 180); },
+  fall() { tone(700, 0.7, 'triangle', 0.15, 0.25); },
+  crush() { noise(0.3, 0.7, 300); tone(80, 0.3, 'sawtooth', 0.3, 0.5); },
+  beep(hi = false) { tone(hi ? 880 : 520, hi ? 0.35 : 0.15, 'square', 0.12); },
+  click() { tone(660, 0.05, 'square', 0.06); },
+  join() { tone(520, 0.08, 'square', 0.1); setTimeout(() => tone(780, 0.12, 'square', 0.1), 70); },
+  win() { [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, 0.22, 'square', 0.12), i * 120)); },
+};

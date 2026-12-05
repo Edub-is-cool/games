@@ -1,0 +1,301 @@
+// Computer players. Each bot fills in a FighterInput, just like a controller would.
+import * as THREE from 'three';
+import type { Fighter } from './fighter';
+import type { ArenaInstance } from './arenas';
+
+export type Difficulty = 'easy' | 'normal' | 'hard';
+
+// Bots hesitate, miss and wander so people can keep up with them.
+// power = damage dealt, sprint = whether they run, pause = chance per second to stop and hang back.
+const TUNING = {
+  easy:   { dumb: 0.25, throwPower: 0.55, throwAim: 0.7, react: 0.85, punchGap: 1.6, grabChance: 0.1, aim: 0.45, headbutt: 0, power: 0.6, sprint: false, pause: 0.5 },
+  normal: { dumb: 0.11, throwPower: 0.7, throwAim: 0.5, react: 0.5,  punchGap: 1.0, grabChance: 0.25, aim: 0.7, headbutt: 0.06, power: 0.8, sprint: true, pause: 0.3 },
+  hard:   { dumb: 0.04, throwPower: 0.85, throwAim: 0.3, react: 0.28, punchGap: 0.6, grabChance: 0.45, aim: 0.9, headbutt: 0.18, power: 1, sprint: true, pause: 0.12 },
+};
+
+type Antic = 'none' | 'yolo' | 'edgewalk' | 'flail' | 'charge' | 'lap';
+
+export class Bot {
+  target: Fighter | null = null;
+  think = 0;
+  punchT = 0;
+  stuckT = 0;
+  plan: 'chase' | 'grab' | 'carry' | 'recover' = 'chase';
+  planT = 0;
+  side = 0;
+  wander = new THREE.Vector3();
+
+  pauseT = 0;
+  close = false;
+  climbPhase = 0;
+  crossing = false;
+  boost = 1;                              // comeback balance: < 1 when ahead, > 1 when behind
+  winsOf: (f: Fighter) => number = () => 0; // round wins of a fighter's side (set by the match)
+  antic: Antic = 'none';
+  anticT = 0;
+  anticDir = new THREE.Vector3(1, 0, 0);
+  carryLimit = 1.5 + Math.random() * 3; // bots sometimes throw too early and miss
+
+  constructor(public f: Fighter, public diff: Difficulty) {
+    if (f.kind === 'normal') f.power *= TUNING[diff].power;
+    f.throwPower = TUNING[diff].throwPower;
+    f.throwAim = TUNING[diff].throwAim;
+  }
+
+  update(dt: number, fighters: Fighter[], arena: ArenaInstance) {
+    const f = this.f, inp = f.input, T = TUNING[this.diff];
+    inp.jump = false; inp.headbutt = false; inp.kick = false; inp.duck = false;
+    if (!f.alive) return;
+    // Forget a target that's out of the round (its physics bodies may already be gone).
+    if (this.target && (!this.target.alive || this.target.removed)) this.target = null;
+    const me = f.pos();
+
+    // Being held: grab the holder with one hand and punch / headbutt them until they're knocked out.
+    if (f.grabbedBy > 0 && !f.isKO()) {
+      const holder = fighters.find((o) => o !== f && o.alive && o.holds(f));
+      if (holder) {
+        this.target = holder;
+        const d = holder.pos().sub(me).setY(0);
+        if (d.lengthSq() > 1e-4) { d.normalize(); inp.moveX = d.x * 0.2; inp.moveY = -d.z * 0.2; }
+        inp.armL = true;   // hang on to them
+        inp.sprint = false; inp.lift = false;
+        this.punchT -= dt;
+        if (this.punchT <= 0) {
+          this.punchT = T.punchGap * 0.6 * (0.7 + Math.random() * 0.6);
+          if (Math.random() < T.headbutt * 2) { inp.headbutt = true; inp.armR = true; }
+          else inp.armR = !inp.armR;
+        }
+        return;
+      }
+    }
+    if (f.isKO()) { inp.armL = inp.armR = false; inp.moveX = inp.moveY = 0; return; }
+
+    // In the water: swim back toward the floor, reach for the edge, and climb out once holding on.
+    if (f.swimming) {
+      const dir = safeDir(arena, me);
+      inp.moveX = dir.x; inp.moveY = -dir.z;
+      // Hold jump and swap hands to climb out hand over hand: one hand always stays on
+      // while the other lets go and grabs again (L, R, L, R).
+      inp.jump = true;
+      if (f.holdingAnything()) {
+        this.punchT -= dt;
+        if (this.punchT <= 0) { this.punchT = 0.3; this.climbPhase = (this.climbPhase + 1) % 4; }
+        inp.armL = this.climbPhase !== 2;
+        inp.armR = this.climbPhase !== 0;
+      } else { inp.armL = inp.armR = true; }
+      inp.lift = false; inp.sprint = false;
+      return;
+    }
+
+    // Dumb, risky stunts now and then (more often on lower difficulties).
+    if (this.antics(dt, fighters, arena, T.dumb)) return;
+
+    // Never stay on a bot while a human enemy is still in the round.
+    if (this.target?.isBot && fighters.some((o) => !o.isBot && o.alive && !o.removed && o.team !== f.team)) this.think = 0;
+    this.think -= dt;
+    if (this.think <= 0) {
+      this.think = (T.react / this.boost) * (0.7 + Math.random() * 0.6);
+      this.pickTarget(fighters);
+    }
+    // Sometimes stop and hang back for a moment instead of attacking nonstop.
+    this.pauseT -= dt;
+    if (this.pauseT <= 0 && Math.random() < T.pause * dt) this.pauseT = 0.6 + Math.random() * 1.2;
+    this.close = false;
+    const edge = arena.edgeDist(me);
+    this.crossing = !!this.target && !f.isHolding() && pathTo(arena, me, this.target.pos()) === 'gap';
+    let goal: THREE.Vector3 | null = null;
+    let sprint = false;
+    const holding = f.isHolding();
+
+    if (holding) {
+      // Carry the victim toward the nearest edge, lift, then let go to throw.
+      this.plan = 'carry';
+      // Walk toward the danger (edge, water, grinder, fire): the opposite of the safe direction.
+      goal = me.clone().addScaledVector(safeDir(arena, me), -3);
+      inp.lift = true;
+      sprint = true;
+      this.planT += dt;
+      if (edge < 1.2 || this.planT > this.carryLimit) {
+        inp.armL = inp.armR = false; // release = throw (lift is held)
+        this.plan = 'chase'; this.planT = 0; this.carryLimit = 1.5 + Math.random() * 3;
+      } else { inp.armL = inp.armR = true; }
+    } else if (edge < 1.1 && !this.crossing && this.antic !== 'yolo') {
+      // Too close to the edge: get back toward the middle.
+      this.plan = 'recover';
+      goal = me.clone().addScaledVector(safeDir(arena, me), 3);
+      sprint = true;
+      inp.armL = inp.armR = false; inp.lift = false;
+    } else if (this.pauseT > 0) {
+      inp.armL = inp.armR = false; inp.lift = false;
+      goal = null; inp.moveX = 0; inp.moveY = 0;
+    } else if (this.target) {
+      inp.lift = false;
+      const tp = this.target.pos();
+      const d = Math.hypot(tp.x - me.x, tp.z - me.z);
+      goal = tp.clone();
+      // Circle a little so bots don't all stack in a line.
+      if (d > 3.5) goal.add(new THREE.Vector3(Math.cos(this.side) * 0.8, 0, Math.sin(this.side) * 0.8));
+      this.close = d < 1.15;
+      sprint = d > 4;
+      // Is there water/void between us and them? Jump short gaps; go round through the middle if it's too wide.
+      const path = pathTo(arena, me, tp);
+      if (path === 'blocked' && me.distanceTo(arena.center) > 2) goal = arena.center.clone();
+      if (path === 'gap') sprint = true;
+      const wantGrab = this.target.isKO() || this.plan === 'grab';
+      if (d < 1.5) {
+        if (wantGrab) {
+          inp.armL = inp.armR = true;
+          this.planT += dt;
+          if (this.planT > 2) { this.plan = 'chase'; this.planT = 0; }
+        } else {
+          this.punchT -= dt;
+          if (this.punchT <= 0) {
+            this.punchT = (T.punchGap / this.boost) * (0.7 + Math.random() * 0.6);
+            if (Math.random() < T.headbutt) inp.headbutt = true;
+            else if (Math.random() < 0.15) inp.kick = true;
+            else if (Math.random() < 0.5) inp.armL = !inp.armL; else inp.armR = !inp.armR;
+            if (Math.random() < T.grabChance * 0.2) { this.plan = 'grab'; this.planT = 0; }
+          } else if (this.punchT < T.punchGap * 0.5) { inp.armL = false; inp.armR = false; }
+        }
+      } else {
+        inp.armL = inp.armR = false;
+        if (this.plan === 'grab' && d > 3) this.plan = 'chase';
+      }
+    } else {
+      inp.armL = inp.armR = false; inp.lift = false;
+      if (this.wander.lengthSq() === 0 || Math.random() < dt * 0.3) {
+        this.wander.set((Math.random() - 0.5) * 6, 0, (Math.random() - 0.5) * 6).add(arena.center);
+      }
+      goal = this.wander;
+    }
+
+    if (goal) {
+      const dir = goal.clone().sub(me).setY(0);
+      const dist = dir.length();
+      if (this.close && this.plan !== 'carry' && this.plan !== 'recover') {
+        // Right next to the target: don't shove into it, just turn to face it (a tiny push only sets facing).
+        dir.normalize();
+        inp.moveX = dir.x * 0.18; inp.moveY = -dir.z * 0.18;
+      } else if (dist > 0.6) {
+        dir.normalize();
+        // Steer away from the edge when walking near it (unless carrying someone).
+        if (this.plan !== 'carry' && edge < 2.2 && !this.crossing && this.antic !== 'yolo') {
+          dir.lerp(safeDir(arena, me), (2.2 - edge) / 2.2).normalize();
+        }
+        const wobble = (1 - T.aim) * 0.6;
+        dir.x += (Math.random() - 0.5) * wobble; dir.z += (Math.random() - 0.5) * wobble;
+        dir.normalize();
+        inp.moveX = dir.x; inp.moveY = -dir.z;
+      } else { inp.moveX = 0; inp.moveY = 0; }
+    }
+    // Sprint-jump across a gap when we reach the edge.
+    if (this.crossing) { sprint = true; if (edge < 0.8 && f.grounded) inp.jump = true; }
+    inp.sprint = sprint && (T.sprint || this.crossing);
+
+    // Jump if we're trying to move but not getting anywhere (stuck on a box).
+    const v = f.vel();
+    const blockedByFighter = this.target && this.target.pos().distanceTo(me) < 2;
+    if (!blockedByFighter && (Math.abs(inp.moveX) + Math.abs(inp.moveY)) > 0.5 && Math.hypot(v.x, v.z) < 0.4) {
+      this.stuckT += dt;
+      if (this.stuckT > 0.8) { inp.jump = true; this.stuckT = 0; }
+    } else this.stuckT = 0;
+  }
+
+  // Returns true if a stunt is driving the bot this frame.
+  private antics(dt: number, fighters: Fighter[], arena: ArenaInstance, chance: number): boolean {
+    const f = this.f, inp = f.input, me = f.pos();
+    if (this.antic === 'none') {
+      if (f.isHolding() || Math.random() > chance * dt) return false;
+      const pick: Antic[] = ['yolo', 'edgewalk', 'flail', 'charge', 'lap'];
+      this.antic = pick[Math.floor(Math.random() * pick.length)];
+      this.anticT = 1.5 + Math.random() * 2;
+      this.anticDir.set(Math.random() - 0.5, 0, Math.random() - 0.5).normalize();
+    }
+    this.anticT -= dt;
+    if (this.anticT <= 0 || f.isHolding()) { this.antic = 'none'; return false; }
+    const go = (d: THREE.Vector3, run = false) => { inp.moveX = d.x; inp.moveY = -d.z; inp.sprint = run; };
+    const edge = arena.edgeDist(me);
+    switch (this.antic) {
+      case 'yolo': return false; // normal chasing, but with edge safety switched off (see update)
+      case 'edgewalk': {
+        // Wander right up to the danger and goof around there.
+        const out = safeDir(arena, me).multiplyScalar(-1);
+        if (edge > 0.5) go(out);
+        else { go(out.multiplyScalar(0.2)); if (Math.random() < dt * 2) inp.jump = true; inp.armL = Math.random() < 0.5; inp.armR = Math.random() < 0.5; }
+        return true;
+      }
+      case 'flail':
+        inp.moveX = inp.moveY = 0;
+        inp.armL = Math.sin(performance.now() / 90) > 0; inp.armR = !inp.armL;
+        if (Math.random() < dt * 1.5) inp.jump = true;
+        return true;
+      case 'charge':
+        // Sprint flat out in one direction, headbutting the air, edge or no edge.
+        go(this.anticDir, true);
+        if (Math.random() < dt * 1.2) inp.headbutt = true;
+        return true;
+      case 'lap': {
+        // Run a lap around the middle of the arena without looking.
+        const toC = arena.center.clone().sub(me).setY(0);
+        const side = new THREE.Vector3(-toC.z, 0, toC.x).normalize();
+        go(side.lerp(toC.normalize().multiplyScalar(-0.3), 0.3).normalize(), true);
+        if (Math.random() < dt * 0.8) inp.jump = true;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Comeback balance: bots ahead of the pack get a bit slower and weaker; bots behind get a little boost.
+  setBoost(b: number) {
+    const f = this.f, base = TUNING[this.diff];
+    this.boost = b;
+    f.power = (f.kind === 'normal' ? base.power : f.power) * b;
+    f.throwPower = base.throwPower * b;
+  }
+
+  private pickTarget(fighters: Fighter[]) {
+    const me = this.f.pos();
+    let best: Fighter | null = null, bestScore = Infinity;
+    // Human players always come first: only fight other bots when no human enemy is left.
+    const enemies = fighters.filter((o) => o !== this.f && o.alive && !o.removed && o.team !== this.f.team);
+    const humans = enemies.filter((o) => !o.isBot);
+    for (const o of humans.length ? humans : enemies) {
+      let score = o.pos().distanceTo(me);
+      score /= 1 + 0.3 * Math.max(0, this.winsOf(o) - this.winsOf(this.f)); // gang up on whoever's ahead
+      if (o.isKO()) score *= 0.6;
+      if (o === this.target) score *= 0.75; // stick with the current target a bit
+      if (score < bestScore) { bestScore = score; best = o; }
+    }
+    if (best !== this.target) this.side = Math.random() * Math.PI * 2;
+    this.target = best;
+  }
+}
+
+// Direction that gets farther from danger (the slope of the arena's danger distance).
+function safeDir(arena: ArenaInstance, p: THREE.Vector3): THREE.Vector3 {
+  const e = 0.4;
+  const gx = arena.edgeDist(p.clone().setX(p.x + e)) - arena.edgeDist(p.clone().setX(p.x - e));
+  const gz = arena.edgeDist(p.clone().setZ(p.z + e)) - arena.edgeDist(p.clone().setZ(p.z - e));
+  const d = new THREE.Vector3(gx, 0, gz);
+  if (d.lengthSq() < 1e-6) d.copy(arena.center).sub(p).setY(0);
+  if (d.lengthSq() < 1e-6) d.set(1, 0, 0);
+  return d.normalize();
+}
+
+// Walk the straight line toward `to`: 'clear' (all floor), 'gap' (a jumpable stretch of water/void,
+// up to ~2 m), or 'blocked' (too wide to jump).
+function pathTo(arena: ArenaInstance, from: THREE.Vector3, to: THREE.Vector3): 'clear' | 'gap' | 'blocked' {
+  if (arena.indoor) return 'clear'; // indoors the only "gap" is the hazard itself: never jump it
+  const dir = to.clone().sub(from).setY(0);
+  const dist = Math.min(dir.length(), 9);
+  if (dist < 0.5) return 'clear';
+  dir.normalize();
+  let gapStart = -1;
+  for (let k = 0.4; k <= dist; k += 0.3) {
+    const inside = arena.edgeDist(from.clone().addScaledVector(dir, k)) > 0.15;
+    if (!inside && gapStart < 0) gapStart = k;
+    if (inside && gapStart >= 0) return k - gapStart <= 2 ? 'gap' : 'blocked';
+  }
+  return gapStart < 0 ? 'clear' : 'blocked';
+}

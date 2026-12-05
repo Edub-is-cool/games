@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Knockout Party</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🥊</text></svg>" />
+</head>
+<body>
+  <div id="app"></div>
+  <div id="loading">Loading…</div>
+
+  <!-- in-game HUD -->
+  <div id="hud" class="hidden"></div>
+  <div id="banner"></div>
+  <div id="feed"></div>
+
+  <!-- title -->
+  <div id="scr-title" class="screen hidden">
+    <h1 class="logo"><span>KNOCKOUT</span><span>PARTY</span></h1>
+    <div class="menu">
+      <button class="ui-clickable" data-act="local">Local Play</button>
+      <button class="ui-clickable" data-act="online">Online Play</button>
+      <button class="ui-clickable" data-act="controls">Controls</button>
+      <button class="ui-clickable" data-act="settings">Settings</button>
+    </div>
+    <div class="hint">Controller, keyboard or mouse · USB and Bluetooth controllers both work</div>
+  </div>
+
+  <div id="scr-lobby" class="screen panel wide hidden"></div>
+
+  <div id="scr-online" class="screen panel hidden">
+    <h2>Online Play</h2>
+    <div class="menu">
+      <button class="ui-clickable" data-act="host">Host a game</button>
+      <div class="join-row">
+        <input id="join-code" class="ui-clickable" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false" />
+        <button class="ui-clickable" data-act="join">Join</button>
+      </div>
+      <button class="ui-clickable" data-act="back">◀ Back</button>
+    </div>
+    <p id="online-status" class="status"></p>
+    <p class="hint">Host a game to get a 5-letter room code, then share it. Friends type the code and press Join. The host's computer runs the match, so whoever has the best internet should host. Up to 8 fighters in total; computer players fill empty spots.</p>
+  </div>
+
+  <div id="scr-netlobby" class="screen panel wide hidden"></div>
+
+  <div id="scr-netpause" class="screen panel small hidden">
+    <h2>Menu</h2>
+    <div class="menu">
+      <button class="ui-clickable" data-act="net-resume">Resume</button>
+      <button class="ui-clickable" data-act="net-leave">Leave game</button>
+    </div>
+    <p class="hint">The match keeps going for everyone else.</p>
+  </div>
+
+  <div id="scr-controls" class="screen panel hidden">
+    <h2>Controls</h2>
+    <div id="controls-tabs" class="tabs"></div>
+    <table class="controls" id="controls-table"></table>
+    <p class="hint">Grabbed? There's no button-mashing out of it: grab them back and punch or headbutt them until they're knocked out, then they let go. Grab someone with both hands and headbutt for a big hit. Fell in the water? Swim back (and grab the edge to climb out) before you tire and sink.</p>
+    <div class="menu"><button class="ui-clickable" data-act="back">◀ Back</button></div>
+  </div>
+
+  <div id="scr-settings" class="screen panel hidden">
+    <h2>Settings</h2>
+    <div class="menu">
+      <button class="ui-clickable" id="set-quality" data-act="quality">Graphics</button>
+      <button class="ui-clickable" id="set-sound" data-act="sound">Sound</button>
+      <button class="ui-clickable" data-act="back">◀ Back</button>
+    </div>
+    <p class="hint">Music: use the 🎵 button in the corner.</p>
+  </div>
+
+  <div id="scr-results" class="screen panel hidden">
+    <h2 id="res-title"></h2>
+    <div id="res-lines"></div>
+    <p class="hint guest-only">Waiting for the host to start the next match…</p>
+    <div class="menu">
+      <button class="ui-clickable host-only" data-act="rematch">Rematch</button>
+      <button class="ui-clickable host-only" data-act="to-lobby">Back to lobby</button>
+      <button class="ui-clickable guest-only" data-act="net-leave">Leave game</button>
+    </div>
+  </div>
+
+  <div id="scr-pause" class="screen panel small hidden">
+    <h2>Paused</h2>
+    <div class="menu">
+      <button class="ui-clickable" data-act="resume">Resume</button>
+      <button class="ui-clickable" data-act="restart">Restart match</button>
+      <button class="ui-clickable" id="pause-quality" data-act="quality">Graphics</button>
+      <button class="ui-clickable" id="pause-sound" data-act="sound">Sound</button>
+      <button class="ui-clickable" data-act="to-lobby">Quit to lobby</button>
+      <button class="ui-clickable" data-act="to-title">Quit to title</button>
+    </div>
+  </div>
+
+  <script src="bgm.js" data-style="party" data-pos="br"></script>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

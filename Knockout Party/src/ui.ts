@@ -1,0 +1,765 @@
+// Menus: title, lobby (join, match settings, bots), pause, results, controls, settings.
+// Everything works with a controller alone, a keyboard, or the mouse.
+import { allDevices, Device, setLayout, PAD_LAYOUTS, LAYOUT_NAMES, BUTTON_NAMES, PadLayout } from './input';
+import { Match, MatchConfig, Mode, RosterEntry, TEAM_COLORS, TEAM_NAMES, esc } from './game';
+import { Renderer, Quality } from './render';
+import { ARENAS } from './arenas';
+import type { Difficulty } from './ai';
+import { HATS, FACES, OUTFITS, HAT_NAMES, FACE_NAMES, OUTFIT_NAMES, Hat, Face, Outfit, previewImage } from './cosmetics';
+import { sfx, setSfx, sfxOn } from './sfx';
+import { NetHost, NetClient, Msg, packInput } from './net';
+import { NetView, buildSnapshot } from './netview';
+
+const COLOR_NAMES: Record<number, string> = {
+  0xff5d73: 'Pink', 0xff9f43: 'Orange', 0xffd23f: 'Yellow', 0x7bd389: 'Mint', 0x2ec4b6: 'Teal', 0x4dabf7: 'Blue',
+  0x7c6cff: 'Indigo', 0xc77dff: 'Purple', 0xff7eb6: 'Rose', 0xf8f9fa: 'White', 0x8d6e63: 'Brown', 0x37d67a: 'Green',
+};
+const PALETTE = [0xff5d73, 0xff9f43, 0xffd23f, 0x7bd389, 0x2ec4b6, 0x4dabf7, 0x7c6cff, 0xc77dff, 0xff7eb6, 0xf8f9fa, 0x8d6e63, 0x37d67a];
+const BOT_NAMES = ['Bonkers', 'Wobbles', 'Noodle', 'Biscuit', 'Pudding', 'Turbo', 'Mochi', 'Gizmo'];
+const MAX = 8;
+
+interface LobbyPlayer { deviceId: string; remote?: string; name: string; custom: boolean; color: number; team: number; hat: Hat; face: Face; outfit: Outfit; row: number; }
+
+// Each computer player always gets the same look.
+const BOT_LOOKS: { hat: Hat; face: Face; outfit: Outfit }[] = [
+  { hat: 'cowboy', face: 'grin', outfit: 'scarf' }, { hat: 'propeller', face: 'surprised', outfit: 'overalls' },
+  { hat: 'chef', face: 'happy', outfit: 'bowtie' }, { hat: 'viking', face: 'angry', outfit: 'belt' },
+  { hat: 'flower', face: 'sleepy', outfit: 'stripes' }, { hat: 'tophat', face: 'cool', outfit: 'cape' },
+  { hat: 'headphones', face: 'grin', outfit: 'none' }, { hat: 'beanie', face: 'happy', outfit: 'stripes' },
+];
+const cycle = <T,>(list: T[], v: T, dir = 1) => list[(list.indexOf(v) + dir + list.length) % list.length];
+
+type Screen = 'title' | 'lobby' | 'controls' | 'settings' | 'online' | 'game' | 'results' | 'netlobby';
+
+// A simple focus list for a menu panel.
+class FocusList {
+  i = 0;
+  constructor(public root: HTMLElement) {}
+  items() { return [...this.root.querySelectorAll<HTMLElement>('[data-act]')].filter((e) => !e.classList.contains('disabled')); }
+  draw() {
+    const it = this.items();
+    this.i = Math.max(0, Math.min(this.i, it.length - 1));
+    it.forEach((e, k) => e.classList.toggle('focus', k === this.i));
+  }
+  handle(d: Device, act: (name: string, el: HTMLElement) => void) {
+    const it = this.items();
+    if (!it.length) return;
+    if (d.menu.down) { this.i = (this.i + 1) % it.length; sfx.click(); }
+    if (d.menu.up) { this.i = (this.i - 1 + it.length) % it.length; sfx.click(); }
+    if (d.menu.confirm) { const el = it[this.i]; if (el) act(el.dataset.act!, el); }
+    this.draw();
+  }
+}
+
+export class UI {
+  screen: Screen = 'title';
+  match: Match | null = null;
+  demo: Match | null = null;
+  cfg: MatchConfig = {
+    mode: (localStorage.getItem('kp-mode') as Mode) || 'brawl',
+    roundsToWin: Number(localStorage.getItem('kp-rounds') || 3),
+    difficulty: (localStorage.getItem('kp-diff') as Difficulty) || 'normal',
+    arena: localStorage.getItem('kp-arena') || 'random',
+  };
+  bots = Number(localStorage.getItem('kp-bots') ?? 3);
+  crewTeams = Number(localStorage.getItem('kp-crewteams') || 2);
+  botTeamOverride: number[] = [];
+  players: LobbyPlayer[] = [];
+  lastRoster: RosterEntry[] = [];
+  private el = (id: string) => document.getElementById(id)!;
+  private panels: Record<string, HTMLElement> = {};
+  private focus: Record<string, FocusList> = {};
+  private pauseFocus: FocusList;
+  private resultsFocus: FocusList;
+  private pausedBy = '';
+  // Online
+  net: NetHost | null = null;        // we're hosting
+  client: NetClient | null = null;   // we joined someone else's game
+  view: NetView | null = null;       // what a joined player sees during a match
+  private snapT = 0;
+  private clientLocal = new Map<string, number>(); // our device -> player index in the host's game
+  private clientNext = 0;
+  private clientLobby: any = null;
+  private netPaused = false;
+  controlsLayout: PadLayout = 'xbox';
+
+  constructor(public r: Renderer) {
+    for (const id of ['title', 'lobby', 'controls', 'settings', 'online', 'results', 'pause', 'netlobby', 'netpause']) {
+      this.panels[id] = this.el('scr-' + id);
+      this.focus[id] = new FocusList(this.panels[id]);
+    }
+    this.pauseFocus = this.focus.pause;
+    this.resultsFocus = this.focus.results;
+    document.addEventListener('click', (e) => {
+      const el = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
+      if (!el || el.classList.contains('disabled')) return;
+      this.action(el.dataset.act!, el, null);
+    });
+    document.addEventListener('mouseover', (e) => {
+      const el = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
+      if (!el) return;
+      for (const f of Object.values(this.focus)) {
+        const idx = f.items().indexOf(el);
+        if (idx >= 0) { f.i = idx; f.draw(); }
+      }
+    });
+    this.startDemo();
+    this.show('title');
+  }
+
+  // ---------------- screens ----------------
+
+  show(s: Screen) {
+    this.screen = s;
+    for (const [id, p] of Object.entries(this.panels)) if (id !== 'pause' && id !== 'netpause') p.classList.toggle('hidden', id !== s);
+    this.panels.pause.classList.add('hidden');
+    this.panels.netpause.classList.add('hidden');
+    document.body.classList.toggle('guest', !!this.client);
+    document.body.classList.toggle('in-game', s === 'game');
+    if (s === 'lobby') this.renderLobby();
+    if (s === 'netlobby') this.renderNetLobby();
+    if (s === 'settings') this.renderSettings();
+    if (s === 'controls') this.renderControls();
+    this.focus[s]?.draw();
+  }
+
+  private startDemo() {
+    if (this.demo) return;
+    const roster: RosterEntry[] = BOT_NAMES.slice(0, 5).map((n, i) => ({ name: n, color: PALETTE[(i * 5) % PALETTE.length], team: i, isBot: true, ...BOT_LOOKS[i] }));
+    this.demo = new Match(this.r, { mode: 'brawl', roundsToWin: 99, difficulty: 'normal', arena: 'random', demo: true }, roster, () => {});
+  }
+  private stopDemo() { this.demo?.dispose(); this.demo = null; }
+
+  update(dt: number) {
+    const devs = allDevices();
+    if (this.client) { this.clientUpdate(dt, devs); return; }
+    if (this.net && this.match && (this.screen === 'game' || this.screen === 'results') && this.net.count()) {
+      this.snapT += dt;
+      if (this.snapT >= 1 / 30) { this.snapT = 0; this.net.broadcast(buildSnapshot(this.match)); }
+    }
+    if (this.screen === 'game' && this.match) {
+      if (!this.match.paused) {
+        for (const d of devs) if (d.pause && (this.isJoined(d.id) || d.id === 'kb1')) { this.openPause(d.id); break; }
+      } else {
+        for (const d of devs) {
+          if (d.pause || (d.menu.back && d.id === this.pausedBy)) { this.closePause(); break; }
+          this.pauseFocus.handle(d, (a, el) => this.action(a, el, d));
+        }
+      }
+      this.match.update(dt);
+      return;
+    }
+    if (this.screen === 'results') {
+      for (const d of devs) this.resultsFocus.handle(d, (a, el) => this.action(a, el, d));
+      this.match?.update(dt);
+      return;
+    }
+    this.demo?.update(dt);
+    if (this.screen === 'lobby') { this.lobbyInput(devs); return; }
+    for (const d of devs) {
+      if (d.menu.back && this.screen !== 'title') { this.show('title'); sfx.click(); return; }
+      this.focus[this.screen]?.handle(d, (a, el) => this.action(a, el, d));
+    }
+  }
+
+  private action(act: string, el: HTMLElement, d: Device | null) {
+    sfx.click();
+    switch (act) {
+      case 'local': this.show('lobby'); break;
+      case 'online': this.show('online'); break;
+      case 'host': this.hostGame(); break;
+      case 'join': this.joinGame(); break;
+      case 'net-resume': this.netPaused = false; this.panels.netpause.classList.add('hidden'); break;
+      case 'net-leave': this.leaveOnline('You left the game.'); break;
+      case 'controls': this.show('controls'); break;
+      case 'settings': this.show('settings'); break;
+      case 'back': if (this.screen === 'lobby' && this.net) this.stopHosting(); this.show('title'); break;
+      case 'quality': {
+        const order: Quality[] = ['low', 'medium', 'high'];
+        const q = order[(order.indexOf(this.r.quality) + 1) % 3];
+        this.r.applyQuality(q); localStorage.setItem('kp-quality', q);
+        this.renderSettings(); this.renderPause(); break;
+      }
+      case 'sound': setSfx(!sfxOn()); this.renderSettings(); this.renderPause(); break;
+      // lobby
+      case 'set': this.changeSetting(el.dataset.key!, Number(el.dataset.dir || 1)); break;
+      case 'bot-team': this.cycleBotTeam(Number(el.dataset.i)); break;
+      case 'start': this.startMatch(); break;
+      case 'me': {
+        const p = this.players.find((x) => x.deviceId === el.dataset.dev);
+        if (p) this.changeMine(p, 1);
+        break;
+      }
+      case 'hat': case 'face': case 'outfit': {
+        const p = this.players.find((x) => x.deviceId === el.dataset.dev);
+        if (p) this.cycleLook(p, act, Number(el.dataset.dir || 1));
+        break;
+      }
+      case 'leave': this.leave(el.dataset.dev!); break;
+      case 'layout': {
+        const dev = allDevices().find((x) => x.id === el.dataset.dev);
+        if (dev?.layout) { setLayout(dev, cycle(PAD_LAYOUTS, dev.layout)); this.renderLobby(); }
+        break;
+      }
+      case 'ctl-layout': this.controlsLayout = el.dataset.l as PadLayout; this.renderControls(); break;
+      // pause
+      case 'resume': this.closePause(); break;
+      case 'restart': this.closePause(); this.startMatch(this.lastRoster); break;
+      case 'to-lobby': this.endGame(); this.net?.broadcast({ t: 'lobby-screen' }); this.show('lobby'); break;
+      case 'to-title': this.endGame(); this.stopHosting(); this.show('title'); break;
+      // results
+      case 'rematch': this.startMatch(this.lastRoster); break;
+    }
+  }
+
+  // ---------------- lobby ----------------
+
+  private isJoined(id: string) { return this.players.some((p) => p.deviceId === id); }
+
+  private rows(): string[] {
+    const r = ['me', 'mode'];
+    if (this.cfg.mode !== 'horde') r.push('rounds');
+    r.push('bots', 'difficulty', 'arena');
+    if (this.cfg.mode === 'crews') r.push('teams');
+    r.push('start');
+    return r;
+  }
+
+  private lobbyInput(devs: Device[]) {
+    let dirty = false;
+    for (const d of devs) {
+      const p = this.players.find((x) => x.deviceId === d.id);
+      if (!p) {
+        if (d.anyPressed && !d.menu.back && this.players.length < MAX) { this.join(d); dirty = true; }
+        else if (d.menu.back && this.players.length === 0) { this.stopHosting(); this.show('title'); return; }
+        continue;
+      }
+      const rows = this.rows();
+      p.row = Math.min(p.row, rows.length - 1);
+      if (d.menu.back) { this.leave(d.id); return; }
+      if (d.menu.start) { this.startMatch(); return; }
+      if (d.menu.down) { p.row = (p.row + 1) % rows.length; dirty = true; sfx.click(); }
+      if (d.menu.up) { p.row = (p.row - 1 + rows.length) % rows.length; dirty = true; sfx.click(); }
+      const row = rows[p.row];
+      const dir = d.menu.right ? 1 : d.menu.left ? -1 : 0;
+      if (dir) {
+        sfx.click();
+        if (row === 'me') this.changeMine(p, dir);
+        else if (row !== 'start') this.changeSetting(row, dir);
+        dirty = true;
+      }
+      if (d.select && d.layout) { setLayout(d, cycle(PAD_LAYOUTS, d.layout)); sfx.click(); dirty = true; }
+      if (d.menu.x) { this.cycleLook(p, 'face', 1, false); sfx.click(); dirty = true; }
+      if (d.menu.y) { this.cycleLook(p, 'outfit', 1, false); sfx.click(); dirty = true; }
+      if (d.menu.confirm) {
+        if (row === 'start') { this.startMatch(); return; }
+        if (row === 'me') { this.cycleLook(p, 'hat', 1, false); sfx.click(); dirty = true; }
+        else { this.changeSetting(row, 1); dirty = true; }
+      }
+    }
+    if (dirty) this.renderLobby();
+  }
+
+  private join(d: Device) { this.addPlayer(d.id); }
+
+  private addPlayer(deviceId: string, remote?: string) {
+    const used = new Set(this.players.map((p) => p.color));
+    const color = PALETTE.find((c) => !used.has(c)) ?? PALETTE[0];
+    const teamCounts = [0, 1, 2, 3].map((t) => this.players.filter((p) => p.team === t).length);
+    const team = teamCounts.indexOf(Math.min(...teamCounts.slice(0, Math.max(2, this.crewTeams))));
+    const n = this.players.length;
+    this.players.push({ deviceId, remote, name: '', custom: false, color, team, hat: HATS[n % HATS.length], face: FACES[n % FACES.length], outfit: OUTFITS[(n * 3) % OUTFITS.length], row: 0 });
+    this.bots = Math.min(this.bots, MAX - this.players.length);
+    sfx.join();
+  }
+
+  private leave(id: string) {
+    this.players = this.players.filter((p) => p.deviceId !== id);
+    this.renderLobby();
+  }
+
+  private changeMine(p: LobbyPlayer, dir: number) {
+    if (this.cfg.mode === 'brawl') {
+      // Skip colors other players already have: no two players share a color in Brawl.
+      const taken = new Set(this.players.filter((o) => o !== p).map((o) => o.color));
+      let c = p.color;
+      for (let i = 0; i < PALETTE.length; i++) { c = cycle(PALETTE, c, dir); if (!taken.has(c)) break; }
+      p.color = c;
+    } else if (this.cfg.mode === 'crews') {
+      p.team = (p.team + dir + 4) % 4;
+    }
+    this.renderLobby();
+  }
+
+  private cycleLook(p: LobbyPlayer, what: string, dir: number, render = true) {
+    if (what === 'hat') p.hat = cycle(HATS, p.hat, dir);
+    if (what === 'face') p.face = cycle(FACES, p.face, dir);
+    if (what === 'outfit') p.outfit = cycle(OUTFITS, p.outfit, dir);
+    if (render) this.renderLobby();
+  }
+
+  private changeSetting(key: string, dir: number) {
+    const cyc = <T,>(list: T[], v: T) => list[(list.indexOf(v) + dir + list.length) % list.length];
+    if (key === 'mode') this.cfg.mode = cyc<Mode>(['brawl', 'crews', 'horde'], this.cfg.mode);
+    if (key === 'rounds') this.cfg.roundsToWin = Math.max(1, Math.min(10, this.cfg.roundsToWin + dir));
+    if (key === 'bots') this.bots = Math.max(0, Math.min(MAX - this.players.length, this.bots + dir));
+    if (key === 'difficulty') this.cfg.difficulty = cyc<Difficulty>(['easy', 'normal', 'hard'], this.cfg.difficulty);
+    if (key === 'arena') this.cfg.arena = cyc(['random', ...ARENAS.map((a) => a.id)], this.cfg.arena);
+    if (key === 'teams') { this.crewTeams = Math.max(2, Math.min(4, ((this.crewTeams - 2 + dir + 3) % 3) + 2)); this.botTeamOverride = []; }
+    localStorage.setItem('kp-mode', this.cfg.mode);
+    localStorage.setItem('kp-rounds', String(this.cfg.roundsToWin));
+    localStorage.setItem('kp-bots', String(this.bots));
+    localStorage.setItem('kp-diff', this.cfg.difficulty);
+    localStorage.setItem('kp-arena', this.cfg.arena);
+    localStorage.setItem('kp-crewteams', String(this.crewTeams));
+    this.renderLobby();
+  }
+
+  private cycleBotTeam(i: number) {
+    const teams = this.botTeams();
+    this.botTeamOverride[i] = (teams[i] + 1) % 4;
+    this.renderLobby();
+  }
+
+  // Bot teams in Crews: manual picks first, then fill whichever team is smallest.
+  private botTeams(): number[] {
+    const counts = [0, 0, 0, 0];
+    for (const p of this.players) counts[p.team]++;
+    const allowed = new Set<number>();
+    for (let t = 0; t < this.crewTeams; t++) allowed.add(t);
+    for (const p of this.players) allowed.add(p.team);
+    const out: number[] = [];
+    for (let i = 0; i < this.bots; i++) if (this.botTeamOverride[i] !== undefined) counts[this.botTeamOverride[i]]++;
+    for (let i = 0; i < this.bots; i++) {
+      if (this.botTeamOverride[i] !== undefined) { out.push(this.botTeamOverride[i]); continue; }
+      let best = -1;
+      for (const t of allowed) if (best < 0 || counts[t] < counts[best]) best = t;
+      counts[best]++;
+      out.push(best);
+    }
+    return out;
+  }
+
+  private buildRoster(): RosterEntry[] {
+    const roster: RosterEntry[] = this.players.map((p) => ({ name: this.nameOf(p), color: p.color, team: p.team, isBot: false, deviceId: p.deviceId, hat: p.hat, face: p.face, outfit: p.outfit }));
+    const used = new Set(roster.map((e) => e.color));
+    const bt = this.botTeams();
+    for (let i = 0; i < this.bots; i++) {
+      const color = PALETTE.find((c) => !used.has(c)) ?? PALETTE[i];
+      used.add(color);
+      roster.push({ name: BOT_NAMES[i], color, team: bt[i], isBot: true, ...BOT_LOOKS[i] });
+    }
+    if (this.cfg.mode === 'brawl') roster.forEach((e, i) => (e.team = i));
+    if (this.cfg.mode === 'horde') roster.forEach((e) => (e.team = 0));
+    return roster;
+  }
+
+  private startProblem(): string {
+    if (!this.players.length) return this.net ? 'Waiting for players: share the room code, or press a button to join here too' : 'Press a button on a controller (or Space) to join';
+    const total = this.players.length + this.bots;
+    if (this.cfg.mode !== 'horde' && total < 2) return 'Add a computer player or another player';
+    if (this.cfg.mode === 'crews') {
+      const teams = new Set(this.buildRoster().map((e) => e.team));
+      if (teams.size < 2) return 'Crews needs at least 2 teams with someone on them';
+    }
+    return '';
+  }
+
+  private startMatch(roster?: RosterEntry[]) {
+    if (!roster) {
+      const problem = this.startProblem();
+      if (problem) { this.renderLobby(problem); return; }
+      // Keep typed names.
+      this.panels.lobby.querySelectorAll<HTMLInputElement>('input[data-dev]').forEach((inp) => {
+        const p = this.players.find((x) => x.deviceId === inp.dataset.dev);
+        if (p) this.takeTyped(p, inp.value, inp.dataset.auto);
+      });
+      roster = this.buildRoster();
+    }
+    this.lastRoster = roster;
+    this.endGame();
+    this.stopDemo();
+    const net = this.net;
+    net?.broadcast({ t: 'start' });
+    this.match = new Match(this.r, { ...this.cfg }, roster, (res) => { net?.broadcast({ t: 'end', title: res.title, lines: res.lines }); this.showResults(res.title, res.lines); },
+      net ? { emit: (ev) => net.broadcast(ev), netInput: (id) => net.inputs.get(id) } : undefined);
+    this.show('game');
+  }
+
+  private endGame() {
+    this.match?.dispose();
+    this.match = null;
+    this.startDemo();
+  }
+
+  private showResults(title: string, lines: string[]) {
+    this.el('res-title').textContent = title;
+    this.el('res-lines').innerHTML = lines.map((l) => `<div>${esc(l)}</div>`).join('');
+    sfx.win();
+    this.show('results');
+  }
+
+  private renderLobby(problem = '') {
+    if (this.screen !== 'lobby') return;
+    // Keep anything typed into the name boxes before redrawing.
+    this.panels.lobby.querySelectorAll<HTMLInputElement>('input[data-dev]').forEach((inp) => {
+      const p = this.players.find((x) => x.deviceId === inp.dataset.dev);
+      if (p) this.takeTyped(p, inp.value, inp.dataset.auto);
+    });
+    const rows = this.rows();
+    const cursorsOn = (row: string) => this.players.filter((p) => !p.remote && rows[p.row] === row)
+      .map((p) => `<span class="cursor" style="--c:${hex(p.color)}">P${this.players.indexOf(p) + 1}</span>`).join('');
+    const arenaName = this.cfg.arena === 'random' ? 'Random' : ARENAS.find((a) => a.id === this.cfg.arena)?.name;
+    const modeDesc = { brawl: 'Everyone for themselves. Last one standing wins the round.', crews: 'Up to 4 teams. Last crew standing wins the round.', horde: 'Team up against waves of goons. A boss every 5th wave.' }[this.cfg.mode];
+    const setting = (key: string, label: string, value: string) => `
+      <div class="row" data-row="${key}">
+        <span class="lbl">${label}</span>
+        <span class="val"><button class="arrow ui-clickable" data-act="set" data-key="${key}" data-dir="-1">◀</button>
+        <b>${value}</b><button class="arrow ui-clickable" data-act="set" data-key="${key}" data-dir="1">▶</button></span>
+        <span class="cursors">${cursorsOn(key)}</span>
+      </div>`;
+    let html = `<h2>Lobby</h2>`;
+    if (this.net) html += `<div class="room">Room code<b>${this.net.code}</b>· ${this.net.count()} online · share the code so friends can join</div>`;
+    html += `<div class="lobby-grid"><div class="settings">`;
+    html += `<div class="row" data-row="me"><span class="lbl">Your fighter</span><span class="val small">${
+      (this.cfg.mode === 'brawl' ? '◀ ▶ color' : this.cfg.mode === 'crews' ? '◀ ▶ team' : 'Everyone is blue') + ' · A hat · X face · Y outfit'}</span><span class="cursors">${cursorsOn('me')}</span></div>`;
+    html += setting('mode', 'Mode', { brawl: 'Brawl', crews: 'Crews', horde: 'Horde' }[this.cfg.mode]);
+    html += `<div class="mode-desc">${modeDesc}</div>`;
+    if (this.cfg.mode !== 'horde') html += setting('rounds', 'Rounds to win', String(this.cfg.roundsToWin));
+    html += setting('bots', 'Computer players', `${this.bots}`);
+    html += setting('difficulty', 'Bot difficulty', this.cfg.difficulty[0].toUpperCase() + this.cfg.difficulty.slice(1));
+    html += setting('arena', 'Arena', arenaName ?? 'Random');
+    if (this.cfg.mode === 'crews') html += setting('teams', 'Fill bots into', `${this.crewTeams} teams`);
+    html += `<div class="row start-row" data-row="start"><button class="big ui-clickable" data-act="start">Start match</button><span class="cursors">${cursorsOn('start')}</span></div>`;
+    const prob = problem || this.startProblem();
+    html += `<div class="problem">${esc(prob)}</div>`;
+    html += `<div class="hint">Press a button on a controller (USB or Bluetooth) or Space / Slash on the keyboard to join · Using a Switch or PlayStation controller? Press −, Create or View (or click the 🎮 line on your card) to switch · B / Esc to leave · Start or + to begin · Keyboard looks: Space hat, F face, R outfit</div>`;
+    html += `</div><div class="cards">`;
+    const bt = this.cfg.mode === 'crews' ? this.botTeams() : [];
+    this.players.forEach((p, i) => {
+      const color = this.cfg.mode === 'crews' ? TEAM_COLORS[p.team] : this.cfg.mode === 'horde' ? 0x3d8bff : p.color;
+      const teamLine = this.cfg.mode === 'crews' ? `<div class="team" style="color:${hex(TEAM_COLORS[p.team])}">${TEAM_NAMES[p.team]} Crew</div>` : '';
+      const img = previewImage({ color, hat: p.hat, face: p.face, outfit: p.outfit });
+      const keys = this.lookKeys(p.deviceId);
+      html += `<div class="card" style="--c:${hex(color)}">
+        <img class="avatar ui-clickable" data-act="me" data-dev="${p.deviceId}" src="${img}" alt="" />
+        <input class="name ui-clickable" data-dev="${p.deviceId}" value="${esc(this.nameOf(p))}" data-auto="${esc(p.custom ? '' : this.nameOf(p))}" maxlength="16" />
+        ${teamLine}${this.deviceLine(p.deviceId, i)}
+        <div class="looks">
+          <button class="look ui-clickable" data-act="hat" data-dev="${p.deviceId}"><kbd>${keys.hat}</kbd>${HAT_NAMES[p.hat]}</button>
+          <button class="look ui-clickable" data-act="face" data-dev="${p.deviceId}"><kbd>${keys.face}</kbd>${FACE_NAMES[p.face]}</button>
+          <button class="look ui-clickable" data-act="outfit" data-dev="${p.deviceId}"><kbd>${keys.outfit}</kbd>${OUTFIT_NAMES[p.outfit]}</button>
+        </div>
+        <button class="tiny ui-clickable" data-act="leave" data-dev="${p.deviceId}">Leave</button>
+      </div>`;
+    });
+    const usedColors = new Set(this.players.map((p) => p.color));
+    const free = PALETTE.filter((c) => !usedColors.has(c));
+    for (let i = 0; i < this.bots; i++) {
+      const color = this.cfg.mode === 'crews' ? TEAM_COLORS[bt[i]] : this.cfg.mode === 'horde' ? 0x3d8bff : free[i] ?? PALETTE[i];
+      const teamLine = this.cfg.mode === 'crews' ? `<button class="team tiny ui-clickable" data-act="bot-team" data-i="${i}" style="color:${hex(TEAM_COLORS[bt[i]])}">${TEAM_NAMES[bt[i]]} Crew ⟳</button>` : '';
+      const img = previewImage({ color, ...BOT_LOOKS[i] });
+      html += `<div class="card bot" style="--c:${hex(color)}"><img class="avatar" src="${img}" alt="" />
+        <div class="name">${BOT_NAMES[i]}</div>${teamLine}<div class="dev">Computer · ${this.cfg.difficulty}</div></div>`;
+    }
+    for (let i = this.players.length + this.bots; i < MAX; i++) html += `<div class="card empty"><div class="join">Press any button<br/>to join</div></div>`;
+    html += `</div></div><button class="ui-clickable back-btn" data-act="back">◀ Back</button>`;
+    const focused = (document.activeElement as HTMLInputElement | null)?.dataset?.dev;
+    this.panels.lobby.innerHTML = html;
+    if (focused) this.panels.lobby.querySelector<HTMLInputElement>(`input[data-dev="${focused}"]`)?.focus();
+    for (const p of this.players) {
+      if (!p.remote) this.panels.lobby.querySelector(`[data-row="${rows[p.row]}"]`)?.classList.add('active');
+    }
+    this.net?.broadcast({ t: 'lobby', s: this.lobbyState() });
+  }
+
+  // A player's name: what they typed, or else their color ("Pink"; in Crews the team: "Red", "Red 2").
+  nameOf(p: LobbyPlayer): string {
+    if (p.custom && p.name.trim()) return p.name;
+    if (this.cfg.mode === 'crews') {
+      const mates = this.players.filter((o) => o.team === p.team && !(o.custom && o.name.trim()));
+      const i = mates.indexOf(p);
+      return TEAM_NAMES[p.team] + (i > 0 ? ' ' + (i + 1) : '');
+    }
+    return COLOR_NAMES[p.color] ?? 'Player';
+  }
+
+  // `auto` is the color name the box was showing; if it's unchanged, the name keeps following the color.
+  private takeTyped(p: LobbyPlayer, value: string, auto?: string) {
+    const v = value.trim().slice(0, 16);
+    if (!v) { p.custom = false; return; }
+    if (v === auto || v === this.nameOf(p)) return;
+    p.name = v; p.custom = true;
+  }
+
+  // Which buttons change hat / face / outfit for this device.
+  private lookKeys(devId: string) {
+    const dev = allDevices().find((d) => d.id === devId);
+    if (dev?.layout) { const n = BUTTON_NAMES[dev.layout]; return { hat: n.confirm, face: n.headbutt, outfit: n.lift }; }
+    return devId === 'kb2' ? { hat: '/', face: 'L', outfit: 'P' } : { hat: '␣', face: 'F', outfit: 'R' };
+  }
+
+  // "P1 · Keyboard" or a button to pick the controller type (Xbox / PlayStation / Switch).
+  private deviceLine(devId: string, i: number) {
+    const dev = allDevices().find((d) => d.id === devId);
+    const pl = this.players.find((p) => p.deviceId === devId);
+    if (pl?.remote) return `<div class="dev">P${i + 1} · 🌐 ${esc(pl.remote)}</div>`;
+    if (!dev?.layout) return `<div class="dev">P${i + 1} · ${esc(dev?.label ?? devId)}</div>`;
+    const sel = BUTTON_NAMES[dev.layout].select;
+    return `<button class="layout-btn ui-clickable" data-act="layout" data-dev="${devId}" title="Change controller type">P${i + 1} · 🎮 ${LAYOUT_NAMES[dev.layout]} <span>(${sel} to change)</span></button>`;
+  }
+
+  private renderControls() {
+    const L = this.controlsLayout, n = BUTTON_NAMES[L];
+    const tabs = PAD_LAYOUTS.map((l) => `<button class="tab ui-clickable${l === L ? ' on' : ''}" data-act="ctl-layout" data-l="${l}">${LAYOUT_NAMES[l]}</button>`).join('');
+    const rows: [string, string, string, string][] = [
+      ['Move', 'Left stick', 'W A S D', 'Arrow keys'],
+      ['Jump', `${n.jump} (tap)`, 'Space', '/'],
+      ['Climb', `Hold on, hold ${n.jump}, swap ${n.armL} / ${n.armR}`, 'Hold on, hold Space, swap Q / E', 'Hold on, hold /, swap , / .'],
+      ['Grip', "Runs out if you hold on too long (hands flash red)", '', ''],
+      ['Sprint', `Hold ${n.sprint}`, 'Left Shift', 'Right Shift'],
+      ['Left arm: punch / grab', `${n.armL} (tap / hold)`, 'Q or left mouse', ','],
+      ['Right arm: punch / grab', `${n.armR} (tap / hold)`, 'E or right mouse', '.'],
+      ["Lift (what you're holding)", `Hold ${n.lift}`, 'R', 'P'],
+      ['Throw', `Hold ${n.lift}, then let go of the arms`, 'Hold R, let go', 'Hold P, let go'],
+      ['Headbutt', n.headbutt, 'F', 'L'],
+      ['Kick', n.kick, 'C', 'K'],
+      ['Duck', n.duck, 'Left Ctrl', 'Right Ctrl'],
+      ['Show names', `Hold ${n.names}`, 'Tab', "'"],
+      ['Pause', n.pause, 'Esc', 'Backspace'],
+    ];
+    this.el('controls-tabs').innerHTML = tabs;
+    this.el('controls-table').innerHTML = `<tr><th></th><th>${LAYOUT_NAMES[L]} controller</th><th>Keyboard (WASD)</th><th>Keyboard (arrows)</th></tr>` +
+      rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('');
+  }
+
+  // ---------------- online: hosting ----------------
+
+  private status(text: string) { this.el('online-status').textContent = text; }
+
+  private async hostGame() {
+    if (this.net || this.client) return;
+    this.status('Starting a room…');
+    const net = new NetHost();
+    try { await net.start(); } catch (e: any) { this.status(e.message); return; }
+    this.net = net;
+    net.onJoin = (peer) => {
+      sfx.join();
+      net.send(peer, { t: 'lobby', s: this.lobbyState() });
+      if (this.match && (this.screen === 'game' || this.screen === 'results')) this.syncLateJoiner(peer);
+      this.renderLobby();
+    };
+    net.onLeave = (peer) => {
+      this.players = this.players.filter((p) => !p.deviceId.startsWith(`net:${peer}:`));
+      this.renderLobby();
+    };
+    net.onError = (text) => this.renderLobby(text);
+    net.onMessage = (peer, m) => this.hostMessage(peer, m);
+    this.status('');
+    this.show('lobby');
+  }
+
+  private stopHosting() {
+    if (!this.net) return;
+    this.net.close();
+    this.net = null;
+    this.players = this.players.filter((p) => !p.remote);
+  }
+
+  // A friend joined while a match is running: show them the current round right away.
+  private syncLateJoiner(peer: string) {
+    const m = this.match!, net = this.net!;
+    net.send(peer, { t: 'start' });
+    net.send(peer, { t: 'round', arena: m.arenaDef.id });
+    for (const f of m.fighters) if (!f.removed) net.send(peer, { t: 'spawn', id: f.id, spec: { ...f.spec, deviceId: undefined, color: f.color } });
+  }
+
+  private hostMessage(peer: string, m: Msg) {
+    const key = (i: number) => `net:${peer}:${i}`;
+    if (m.t === 'join') {
+      if (this.screen !== 'lobby' || this.players.length >= MAX || this.players.some((p) => p.deviceId === key(m.i))) return;
+      this.addPlayer(key(m.i), `Online · ${String(m.label ?? 'player').slice(0, 30)}`);
+    } else if (m.t === 'leave') {
+      this.players = this.players.filter((p) => p.deviceId !== key(m.i));
+    } else if (m.t === 'cmd') {
+      const p = this.players.find((x) => x.deviceId === key(m.i));
+      if (!p || this.screen !== 'lobby') return;
+      const dir = m.dir === -1 ? -1 : 1;
+      if (m.c === 'mine') this.changeMine(p, dir);
+      else if (m.c === 'hat' || m.c === 'face' || m.c === 'outfit') this.cycleLook(p, m.c, dir, false);
+    } else if (m.t === 'name') {
+      const p = this.players.find((x) => x.deviceId === key(m.i));
+      if (p) this.takeTyped(p, String(m.name ?? ''), this.nameOf(p));
+    } else return;
+    this.renderLobby();
+  }
+
+  private lobbyState() {
+    const bt = this.cfg.mode === 'crews' ? this.botTeams() : [];
+    const used = new Set(this.players.map((p) => p.color));
+    const free = PALETTE.filter((c) => !used.has(c));
+    const shown = (p: LobbyPlayer) => (this.cfg.mode === 'crews' ? TEAM_COLORS[p.team] : this.cfg.mode === 'horde' ? 0x3d8bff : p.color);
+    return {
+      code: this.net?.code, mode: this.cfg.mode, rounds: this.cfg.roundsToWin, difficulty: this.cfg.difficulty,
+      arena: this.cfg.arena === 'random' ? 'Random' : ARENAS.find((a) => a.id === this.cfg.arena)?.name,
+      problem: this.startProblem(),
+      players: this.players.map((p) => ({ key: p.deviceId, name: this.nameOf(p), color: shown(p), team: p.team, hat: p.hat, face: p.face, outfit: p.outfit,
+        label: p.remote ? p.remote.replace(/^Online · /, '') : (allDevices().find((d) => d.id === p.deviceId)?.label ?? 'Host') + ' (host)' })),
+      bots: Array.from({ length: this.bots }, (_, i) => ({ name: BOT_NAMES[i], color: this.cfg.mode === 'crews' ? TEAM_COLORS[bt[i]] : this.cfg.mode === 'horde' ? 0x3d8bff : free[i] ?? PALETTE[i], team: bt[i] ?? 0, ...BOT_LOOKS[i] })),
+    };
+  }
+
+  // ---------------- online: joining someone's game ----------------
+
+  private async joinGame() {
+    if (this.net || this.client) return;
+    const code = (this.el('join-code') as HTMLInputElement).value.trim().toUpperCase();
+    if (code.length !== 5) { this.status('Type the 5-letter room code first.'); return; }
+    this.status('Connecting…');
+    const c = new NetClient();
+    try { await c.join(code); } catch (e: any) { c.close(); this.status(e.message); return; }
+    this.client = c;
+    this.clientLocal.clear(); this.clientNext = 0; this.clientLobby = null;
+    c.onMessage = (m) => this.clientMessage(m);
+    c.onSnapshot = (buf) => this.view?.onSnapshot(buf);
+    c.onClose = (why) => this.leaveOnline(why);
+    this.status('');
+    this.show('netlobby');
+  }
+
+  private leaveOnline(why: string) {
+    this.view?.dispose(); this.view = null;
+    this.client?.close(); this.client = null;
+    this.netPaused = false;
+    this.startDemo();
+    this.show('online');
+    this.status(why);
+  }
+
+  private clientMessage(m: Msg) {
+    switch (m.t) {
+      case 'lobby': this.clientLobby = m.s; if (this.screen === 'netlobby') this.renderNetLobby(); break;
+      case 'start':
+        this.view?.dispose();
+        this.stopDemo();
+        this.view = new NetView(this.r);
+        this.show('game');
+        break;
+      case 'end':
+        this.el('res-title').textContent = m.title;
+        this.el('res-lines').innerHTML = (m.lines as string[]).map((l) => `<div>${esc(l)}</div>`).join('');
+        sfx.win();
+        this.show('results');
+        break;
+      case 'lobby-screen':
+        this.view?.dispose(); this.view = null;
+        this.startDemo();
+        this.show('netlobby');
+        break;
+      default: this.view?.onMessage(m);
+    }
+  }
+
+  private clientUpdate(dt: number, devs: Device[]) {
+    const c = this.client!;
+    if (this.screen === 'game' || this.screen === 'results') {
+      // Send our players' buttons to the host every frame.
+      const d: number[][] = [];
+      for (const [id, i] of this.clientLocal) {
+        const dev = devs.find((x) => x.id === id);
+        if (dev) d.push(packInput(i, this.netPaused ? { moveX: 0, moveY: 0, jump: false, sprint: false, lift: false, armL: false, armR: false, headbutt: false, kick: false, duck: false } : dev.input));
+      }
+      if (d.length) c.send({ t: 'in', d });
+      for (const dev of devs) {
+        if (dev.pause && (this.clientLocal.has(dev.id) || dev.id === 'kb1')) {
+          this.netPaused = !this.netPaused;
+          this.panels.netpause.classList.toggle('hidden', !this.netPaused);
+          this.focus.netpause.i = 0; this.focus.netpause.draw();
+        } else if (this.netPaused) this.focus.netpause.handle(dev, (a, el) => this.action(a, el, dev));
+        if (this.screen === 'results') this.resultsFocus.handle(dev, (a, el) => this.action(a, el, dev));
+      }
+      this.view?.update(dt);
+      return;
+    }
+    this.demo?.update(dt);
+    if (this.screen !== 'netlobby') return;
+    for (const dev of devs) {
+      const i = this.clientLocal.get(dev.id);
+      if (i === undefined) {
+        if (dev.anyPressed && !dev.menu.back) {
+          const n = this.clientNext++;
+          this.clientLocal.set(dev.id, n);
+          c.send({ t: 'join', i: n, label: dev.label });
+          sfx.join();
+        } else if (dev.menu.back && this.clientLocal.size === 0) { this.leaveOnline(''); return; }
+        continue;
+      }
+      if (dev.menu.back) { c.send({ t: 'leave', i }); this.clientLocal.delete(dev.id); continue; }
+      const dir = dev.menu.right ? 1 : dev.menu.left ? -1 : 0;
+      if (dir) c.send({ t: 'cmd', i, c: 'mine', dir });
+      if (dev.menu.confirm) c.send({ t: 'cmd', i, c: 'hat', dir: 1 });
+      if (dev.menu.x) c.send({ t: 'cmd', i, c: 'face', dir: 1 });
+      if (dev.menu.y) c.send({ t: 'cmd', i, c: 'outfit', dir: 1 });
+      if (dir || dev.menu.confirm || dev.menu.x || dev.menu.y) sfx.click();
+    }
+  }
+
+  private renderNetLobby() {
+    const st = this.clientLobby, c = this.client;
+    const el = this.panels.netlobby;
+    if (!st || !c) { el.innerHTML = `<h2>Joining…</h2>`; return; }
+    const mine = new Set([...this.clientLocal.values()].map((i) => `net:${c.peer.id}:${i}`));
+    const modeName = { brawl: 'Brawl', crews: 'Crews', horde: 'Horde' }[st.mode as Mode];
+    let html = `<h2>Online lobby</h2><div class="room">Room code<b>${esc(st.code ?? c.code)}</b>· the host picks the settings and starts the match</div>`;
+    html += `<div class="netinfo">${modeName}${st.mode !== 'horde' ? ` · first to ${st.rounds}` : ''} · ${st.bots.length} computer players (${st.difficulty}) · Arena: ${esc(st.arena ?? 'Random')}</div>`;
+    html += `<div class="cards wide-cards">`;
+    st.players.forEach((p: any, i: number) => {
+      const isMine = mine.has(p.key);
+      const idx = isMine ? Number(p.key.split(':').pop()) : -1;
+      html += `<div class="card${isMine ? ' mine' : ''}" style="--c:#${p.color.toString(16).padStart(6, '0')}">
+        <img class="avatar" src="${previewImage({ color: p.color, hat: p.hat, face: p.face, outfit: p.outfit })}" alt="" />
+        ${isMine ? `<input class="name ui-clickable" data-netname="${idx}" value="${esc(p.name)}" maxlength="16" />` : `<div class="name">${esc(p.name)}</div>`}
+        <div class="dev">P${i + 1} · ${esc(p.label)}${isMine ? ' · you' : ''}</div>
+        ${isMine ? `<div class="looks small-looks">${HAT_NAMES[p.hat as Hat]} · ${FACE_NAMES[p.face as Face]} · ${OUTFIT_NAMES[p.outfit as Outfit]}</div>` : ''}
+      </div>`;
+    });
+    for (const b of st.bots) html += `<div class="card bot" style="--c:#${b.color.toString(16).padStart(6, '0')}"><img class="avatar" src="${previewImage({ color: b.color, hat: b.hat, face: b.face, outfit: b.outfit })}" alt="" /><div class="name">${esc(b.name)}</div><div class="dev">Computer</div></div>`;
+    html += `</div>`;
+    html += `<div class="problem">${esc(st.problem ?? '')}</div>`;
+    html += `<div class="hint">${this.clientLocal.size ? 'Your fighter: ◀ ▶ color/team · A hat · X face · Y outfit (keyboard: Space / F / R) · B leave' : 'Press a button on your controller (or Space) to join the match'} · More people on this computer can join too.</div>`;
+    html += `<button class="ui-clickable back-btn" data-act="net-leave">◀ Leave</button>`;
+    el.innerHTML = html;
+    el.querySelectorAll<HTMLInputElement>('input[data-netname]').forEach((inp) => {
+      inp.addEventListener('change', () => c.send({ t: 'name', i: Number(inp.dataset.netname), name: inp.value }));
+    });
+  }
+
+  // ---------------- pause ----------------
+
+  private openPause(by: string) {
+    if (!this.match) return;
+    this.match.paused = true;
+    this.pausedBy = by;
+    this.renderPause();
+    this.panels.pause.classList.remove('hidden');
+    this.pauseFocus.i = 0;
+    this.pauseFocus.draw();
+    sfx.click();
+  }
+  private closePause() {
+    if (this.match) this.match.paused = false;
+    this.panels.pause.classList.add('hidden');
+  }
+  private renderPause() {
+    const q = this.el('pause-quality'); if (q) q.textContent = `Graphics: ${cap(this.r.quality)}`;
+    const s = this.el('pause-sound'); if (s) s.textContent = `Sound effects: ${sfxOn() ? 'On' : 'Off'}`;
+  }
+
+  private renderSettings() {
+    this.el('set-quality').textContent = `Graphics: ${cap(this.r.quality)}`;
+    this.el('set-sound').textContent = `Sound effects: ${sfxOn() ? 'On' : 'Off'}`;
+  }
+}
+
+function hex(c: number) { return '#' + c.toString(16).padStart(6, '0'); }
+function cap(s: string) { return s[0].toUpperCase() + s.slice(1); }

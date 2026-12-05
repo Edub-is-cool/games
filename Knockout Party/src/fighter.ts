@@ -95,6 +95,7 @@ export class Fighter {
   grounded = false;
   phase = 0;
   grabbedBy = 0;
+  superHeadbutt = false; // easter egg
   sincePunch = 9;   // seconds since the last punch (either hand)
   throwPower = 1;   // bots throw weaker than people
   throwAim = 0;     // random sideways error on throws (radians)
@@ -119,6 +120,8 @@ export class Fighter {
     this.s = this.kind === 'boss' ? 1.55 : this.kind === 'goon' ? 0.95 : 1;
     this.power = this.kind === 'boss' ? 1.8 : this.kind === 'goon' ? 0.8 : 1;
     this.toughness = this.kind === 'boss' ? 3 : this.kind === 'goon' ? 0.9 : 1;
+    // Easter egg: a player named "Da (fake) Queen" has a super headbutt.
+    this.superHeadbutt = !spec.isBot && spec.name.trim().toLowerCase() === 'da (fake) queen';
     this.facing.set(Math.sin(yaw), 0, Math.cos(yaw));
     this.build(pos, yaw);
     this.buildMeshes();
@@ -426,7 +429,7 @@ export class Fighter {
         const bonus = target && this.arms.every((a) => a.grabbed && tag(a.grabbed)?.fighterId === target.id) ? 2 : 1;
         // The head is heavy and tied to the body, so it moves slower than a fist: count any solid contact.
         const front = hp.clone().addScaledVector(this.facing, 0.25 * s); // just in front of the face, so bodies bumping first doesn't block it
-        this.checkHits(ctx, front, this.head.radius + 0.15 * s, hvv.lengthSq() > 1 ? hvv : this.facing.clone().multiplyScalar(4), this.headbuttHits, 45 * bonus, 'head', 0.8);
+        this.checkHits(ctx, front, this.head.radius + 0.15 * s, hvv.lengthSq() > 1 ? hvv : this.facing.clone().multiplyScalar(4), this.headbuttHits, this.superHeadbutt ? 1000 : 45 * bonus, 'head', 0.8);
       }
       if (this.hbT >= HB_END) this.hbT = -1;
     }
@@ -574,7 +577,7 @@ export class Fighter {
           const dir = vel.clone().normalize();
           dir.y = Math.max(dir.y, 0.15);
           // Knockback: enough to stagger and wobble, not enough to launch people across the map.
-          const kb = (kind === 'kick' ? 4 : kind === 'head' ? 3 : 2.3) * power * this.power * (friendly ? 0.4 : 1);
+          const kb = (kind === 'kick' ? 4 : kind === 'head' ? (this.superHeadbutt ? 9 : 3) : 2.3) * power * this.power * (friendly ? 0.4 : 1);
           o.applyImpulseAll(dir.clone().normalize().multiplyScalar(kb * 0.28));
           part.rb.applyImpulse(dir.multiplyScalar(kb * part.mass * 0.45), true);
           let ko = false;
@@ -582,7 +585,7 @@ export class Fighter {
             const headMult = part === o.head ? (kind === 'head' ? 1.6 : 1.35) : 1;
             ko = o.takeHit(base * power * headMult * this.power, this);
           }
-          ctx.onHit(this, o, at.clone(), power * (kind === 'punch' ? 1 : 1.5), ko);
+          ctx.onHit(this, o, at.clone(), power * (kind === 'punch' ? 1 : 1.5) * (kind === 'head' && this.superHeadbutt ? 3 : 1), ko);
           break;
         }
       }

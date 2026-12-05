@@ -70,8 +70,8 @@ export class Bot {
     }
     if (f.isKO()) { inp.armL = inp.armR = false; inp.moveX = inp.moveY = 0; return; }
 
-    // In the water: swim back toward the floor, reach for the edge, and climb out once holding on.
-    if (f.swimming) {
+    // In the water (or down on the subway tracks): head for the edge, reach for it, and climb out once holding on.
+    if (f.swimming || (arena.climbOut && me.y < -0.4 && arena.edgeDist(me) < 0.5)) {
       const dir = safeDir(arena, me);
       inp.moveX = dir.x; inp.moveY = -dir.z;
       // Hold jump and swap hands to climb out hand over hand: one hand always stays on
@@ -101,6 +101,8 @@ export class Bot {
     this.pauseT -= dt;
     if (this.pauseT <= 0 && Math.random() < T.pause * dt) this.pauseT = 0.6 + Math.random() * 1.2;
     this.close = false;
+    // Don't follow someone down onto the subway tracks: wait on the platform for them instead.
+    if (arena.climbOut && this.target && this.target.pos().y < -0.5 && me.y > -0.3) this.target = null;
     const edge = arena.edgeDist(me);
     this.crossing = !!this.target && !f.isHolding() && pathTo(arena, me, this.target.pos()) === 'gap';
     let goal: THREE.Vector3 | null = null;

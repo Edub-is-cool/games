@@ -67,6 +67,8 @@ function gong() {
 
 export const sfx = {
   gong,
+  horn() { tone(220, 0.9, 'sawtooth', 0.12); tone(277, 0.9, 'sawtooth', 0.1); tone(330, 0.9, 'square', 0.06); },
+  chomp() { noise(0.12, 0.6, 400); tone(140, 0.18, 'sawtooth', 0.25, 0.5); setTimeout(() => { noise(0.1, 0.5, 350); tone(110, 0.2, 'sawtooth', 0.22, 0.5); }, 150); },
   punch(power: number) { noise(0.09, 0.5 * power, 900); tone(160 + Math.random() * 40, 0.12, 'sine', 0.35 * power, 0.5); },
   whoosh() { noise(0.12, 0.08, 2400); },
   ko() { tone(880, 0.12, 'square', 0.12); setTimeout(() => tone(660, 0.12, 'square', 0.12), 90); setTimeout(() => tone(440, 0.25, 'square', 0.12, 0.6), 180); },

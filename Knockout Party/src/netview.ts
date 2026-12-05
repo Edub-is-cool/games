@@ -20,7 +20,8 @@ import type { Msg } from './net';
 export function buildSnapshot(m: Match): ArrayBuffer {
   const fighters = m.fighters.filter((f) => !f.removed);
   const props = m.arena.props;
-  const out = new Float32Array(3 + fighters.length * 44 + props.length * 7);
+  const movers = m.arena.movers ?? [];
+  const out = new Float32Array(4 + fighters.length * 44 + props.length * 7 + movers.length * 7);
   let o = 0;
   out[o++] = m.simT;
   out[o++] = fighters.length;
@@ -39,10 +40,15 @@ export function buildSnapshot(m: Match): ArrayBuffer {
     out[o++] = t.x; out[o++] = t.y; out[o++] = t.z;
     out[o++] = q.x; out[o++] = q.y; out[o++] = q.z; out[o++] = q.w;
   }
+  out[o++] = movers.length;
+  for (const mv of movers) {
+    out[o++] = mv.position.x; out[o++] = mv.position.y; out[o++] = mv.position.z;
+    out[o++] = mv.quaternion.x; out[o++] = mv.quaternion.y; out[o++] = mv.quaternion.z; out[o++] = mv.quaternion.w;
+  }
   return out.buffer;
 }
 
-interface Snap { at: number; simT: number; fighters: Map<number, { flags: number; parts: Float32Array }>; props: Float32Array[]; }
+interface Snap { at: number; simT: number; fighters: Map<number, { flags: number; parts: Float32Array }>; props: Float32Array[]; movers: Float32Array[]; }
 
 function parse(buf: ArrayBuffer): Snap {
   const d = new Float32Array(buf);
@@ -58,7 +64,10 @@ function parse(buf: ArrayBuffer): Snap {
   const np = d[o++];
   const props: Float32Array[] = [];
   for (let i = 0; i < np; i++) { props.push(d.slice(o, o + 7)); o += 7; }
-  return { at: performance.now(), simT, fighters, props };
+  const nm = o < d.length ? d[o++] : 0;
+  const movers: Float32Array[] = [];
+  for (let i = 0; i < nm; i++) { movers.push(d.slice(o, o + 7)); o += 7; }
+  return { at: performance.now(), simT, fighters, props, movers };
 }
 
 class FighterView {
@@ -105,7 +114,7 @@ export class NetView {
   simT = 0;
   private qa = new THREE.Quaternion();
   private qb = new THREE.Quaternion();
-  private noFx = { shake() {}, hazardHit() {}, announce() {}, splash() {}, burst() {}, eliminate() {} };
+  private noFx = { shake() {}, hazardHit() {}, announce() {}, splash() {}, burst() {}, eliminate() {}, roundTime: () => 0, sound() {} };
 
   constructor(public r: Renderer) {
     this.particles = new Particles(r.scene);
@@ -192,6 +201,18 @@ export class NetView {
     }
     // Moving parts of the arena (press, hatch, rafts, fans, water) follow the host's clock.
     this.arena.update(dt, this.simT, [], this.noFx);
+    // Sharks go where the host says (after the arena's own update so ours aren't overwritten).
+    const mv = this.arena.movers ?? [];
+    if (a && b) {
+      const k = b.at > a.at ? THREE.MathUtils.clamp((renderAt - a.at) / (b.at - a.at), 0, 1) : 1;
+      mv.forEach((m, i) => {
+        const A = a.movers[i], B = b.movers[i] ?? A;
+        if (!A) return;
+        m.position.set(A[0] + (B[0] - A[0]) * k, A[1] + (B[1] - A[1]) * k, A[2] + (B[2] - A[2]) * k);
+        this.qa.set(A[3], A[4], A[5], A[6]); this.qb.set(B[3], B[4], B[5], B[6]);
+        m.quaternion.slerpQuaternions(this.qa, this.qb, k);
+      });
+    }
     this.physics.step();
     this.particles.update(dt);
     const show = namesHeld();

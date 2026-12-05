@@ -29,6 +29,7 @@ export interface FighterContext {
   friendlyFire: boolean;
   onHit(attacker: Fighter, target: Fighter, at: THREE.Vector3, power: number, ko: boolean): void;
   onSwing(f: Fighter): void;
+  onFallKO(f: Fighter, at: THREE.Vector3): void;
 }
 
 type V = { x: number; y: number; z: number };
@@ -36,7 +37,7 @@ const v3 = (p: V) => new THREE.Vector3(p.x, p.y, p.z);
 const q4 = (q: { x: number; y: number; z: number; w: number }) => new THREE.Quaternion(q.x, q.y, q.z, q.w);
 const UP = new THREE.Vector3(0, 1, 0);
 // Headbutt timing (seconds): wind-up, strike (hits count), and the whole move including recovery.
-const HB_WIND = 0.2, HB_STRIKE = 0.24, HB_END = 0.8;
+const HB_WIND = 0.35, HB_STRIKE = 0.3, HB_END = 1.25;
 
 interface Part { rb: RAPIER.RigidBody; mesh: THREE.Object3D; mass: number; radius: number; half: number; name: string; }
 
@@ -81,7 +82,10 @@ export class Fighter {
   outTimer = 0;
   daze = 0;
   koT = 0;
-  koCount = 0;      // knockouts so far this round
+  koCount = 0;
+  falling = false;  // in the air (for fall knockouts)
+  peakY = 0;        // highest body height since leaving the ground
+  fallSafeT = 3;    // no fall knockouts right after spawning (Horde drops fighters in from the sky)      // knockouts so far this round
   staggerT = 0;
   sinceHit = 99;
   jumpCd = 0;
@@ -258,7 +262,7 @@ export class Fighter {
     const rb = this.body.rb;
 
     this.sinceHit += dt;
-    this.jumpCd -= dt; this.headbuttCd -= dt; this.kickCd -= dt; this.climbT -= dt; this.sincePunch += dt;
+    this.jumpCd -= dt; this.headbuttCd -= dt; this.kickCd -= dt; this.climbT -= dt; this.sincePunch += dt; this.fallSafeT -= dt;
     this.staggerT -= dt; this.liftedT -= dt;
     if (this.koT > 0) {
       this.koT -= dt;
@@ -278,15 +282,30 @@ export class Fighter {
     const up = UP.clone().applyQuaternion(q);
 
     // --- ground check: ray down from the body center, ignoring ourselves ---
-    const standH = (inp.duck ? 0.72 : P.body.y) * s;
+    const standH = P.body.y * s;
+    const lying = inp.duck && !ko; // lie down flat (and crawl slowly)
     const ray = new RAPIER.Ray({ x: p.x, y: p.y, z: p.z }, { x: 0, y: -1, z: 0 });
     const hit = this.physics.world.castRay(ray, standH + 0.6 * s, true, undefined, undefined, undefined, undefined,
       (c) => !c.isSensor() && !this.owns(c.parent()!));
     const toi = hit ? hit.timeOfImpact : 99;
     this.grounded = toi < standH + 0.18 * s && up.y > 0.4;
 
+    // --- falling from higher than your own height knocks you out when you land (water doesn't count) ---
+    const airborne = toi > standH + 0.35 * s;
+    if (this.swimming || !airborne) {
+      if (this.falling && !this.swimming && toi < 50) {
+        const drop = this.peakY - (p.y - toi + standH); // how far above standing height we were
+        if (drop > 1.8 * s && !ko && this.fallSafeT <= 0) { this.knockOut(2.5); ctx.onFallKO(this, p.clone()); }
+      }
+      this.falling = false;
+      this.peakY = p.y;
+    } else {
+      this.falling = true;
+      this.peakY = Math.max(this.peakY, p.y);
+    }
+
     // --- hover spring keeps the body at standing height (only when upright-ish) ---
-    if (strength > 0 && toi < standH + 0.45 * s && up.y > 0.2) {
+    if (strength > 0 && !lying && toi < standH + 0.45 * s && up.y > 0.2) {
       const err = standH - toi;
       let fy = M * g * 0.92 + (err * 90 - v.y * 11) * M;
       fy = THREE.MathUtils.clamp(fy, 0, M * 70) * strength;
@@ -298,11 +317,11 @@ export class Fighter {
     const moving = move.lengthSq() > 0.02 && strength > 0;
     if (moving) this.facing.copy(move).normalize();
     const carrying = this.isHolding() ? 0.8 : 1;
-    const speed = (inp.duck ? 1.6 : inp.sprint ? 4.3 : 3.0) * Math.sqrt(s) * carrying * (this.hbT >= HB_WIND + HB_STRIKE ? 0.45 : 1);
+    const speed = (lying ? 1.0 : inp.sprint ? 4.3 : 3.0) * Math.sqrt(s) * carrying * (this.hbT >= HB_WIND + HB_STRIKE ? 0.45 : 1);
     if (strength > 0) {
       const want = moving ? move.clone().multiplyScalar(speed) : new THREE.Vector3();
       const dv = want.sub(new THREE.Vector3(v.x, 0, v.z));
-      const accel = this.grounded ? 10 : 2.2;
+      const accel = this.grounded || lying ? 10 : 2.2;
       const f = dv.multiplyScalar(accel * M);
       f.clampLength(0, M * 26);
       this.push(this.body, f.multiplyScalar(strength), dt);
@@ -316,7 +335,7 @@ export class Fighter {
         const k = this.hbT < HB_WIND ? -0.6 : this.hbT < HB_WIND + HB_STRIKE ? 1.1 : 0.4;
         lean.add(this.facing.clone().multiplyScalar(k));
       }
-      const wantUp = UP.clone().add(lean).normalize();
+      const wantUp = lying ? this.facing.clone().multiplyScalar(-1).add(new THREE.Vector3(0, 0.15, 0)).normalize() : UP.clone().add(lean).normalize(); // lying: belly down, head forward
       const axis = up.clone().cross(wantUp);
       const sinA = axis.length();
       const angle = Math.atan2(sinA, up.dot(wantUp));
@@ -346,7 +365,7 @@ export class Fighter {
     }
 
     // --- jump ---
-    if (inp.jump && !prev.jump && this.grounded && this.jumpCd <= 0 && strength > 0.5) {
+    if (inp.jump && !prev.jump && this.grounded && !lying && this.jumpCd <= 0 && strength > 0.5) {
       rb.applyImpulse({ x: 0, y: M * 6.2 * Math.sqrt(s), z: 0 }, true);
       this.jumpCd = 0.45;
     }
@@ -360,7 +379,7 @@ export class Fighter {
     this.kickT -= dt;
     const bodyRight = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
     this.legs.forEach((leg, i) => {
-      if (strength <= 0) return;
+      if (strength <= 0 || lying) return;
       const side = i === 0 ? -1 : 1;
       const hip = p.clone().addScaledVector(bodyRight, side * P.leg.hx * s).addScaledVector(up, P.leg.hy * s);
       const foot = this.footPos(leg);
@@ -505,8 +524,10 @@ export class Fighter {
         f = target.sub(p).multiplyScalar(24 * M).sub(v.clone().multiplyScalar(5 * M)).add(new THREE.Vector3(0, M * g, 0));
         f.clampLength(0, M * 70);
       } else {
-        // Just hanging on: hold our height so a climb step isn't lost.
-        f = new THREE.Vector3(0, M * g * 0.95, 0).sub(v.clone().multiplyScalar(3 * M));
+        // Holding jump while holding on: pull yourself up slowly (swapping hands climbs faster).
+        const below = p.y < grip.y + 0.6 * s;
+        const wantVy = below ? 0.9 : 0;
+        f = new THREE.Vector3(0, M * g + (wantVy - v.y) * 6 * M, 0).add(below ? this.facing.clone().multiplyScalar(0) : this.facing.clone().multiplyScalar(4 * M)).sub(new THREE.Vector3(v.x, 0, v.z).multiplyScalar(3 * M));
       }
       this.push(this.body, f, dt);
     }
@@ -608,7 +629,19 @@ export class Fighter {
       const toHand = hand.clone().sub(center);
       if (toHand.lengthSq() < 1e-6) toHand.set(0, 1, 0);
       this.attach(a, ko.rb, center.addScaledVector(toHand.normalize(), ko.radius * 0.9));
+      return;
     }
+    // Grab assist: snap onto whatever is just in front of the hand. Fighters first, then objects and walls.
+    const near = (want: (c: RAPIER.Collider) => boolean) => {
+      const pr = w.projectPoint(hand, true, undefined, undefined, undefined, undefined,
+        (c) => !c.isSensor() && !!c.parent() && !this.owns(c.parent()!) && want(c));
+      if (!pr) return null;
+      const pt = v3(pr.point);
+      if (pt.distanceTo(hand) > 0.45 * this.s || !this.inFront(pt, this.pos())) return null;
+      return { body: pr.collider.parent()!, pt };
+    };
+    const hit = near((c) => tag(c.parent()!)?.kind === 'fighter') ?? near((c) => tag(c.parent()!)?.kind !== 'fighter');
+    if (hit) this.attach(a, hit.body, hit.pt);
   }
 
   // Is `pt` in front of us (within about 70° either side of where we face)?

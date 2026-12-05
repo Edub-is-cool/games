@@ -184,6 +184,7 @@ export class Match {
     }
     if (boss) this.spawn({ name: 'Big Boss Brute', color: 0x7a3cc2, team: 1, isBot: true, kind: 'boss', hat: 'crown', face: 'goon' }, this.arena.center.clone().add(new THREE.Vector3(0, 0, -1)), -1, 7);
     this.setPhase('countdown');
+    this.roundT = 0; // each Horde wave counts as a fresh round for the hungry sharks
     this.renderHud();
     this.snd('beep', true);
   }
@@ -234,9 +235,11 @@ export class Match {
         shake: (n) => this.shake(n),
         hazardHit: (f, at) => { this.particles.burst(at, 0xffffff, 14, 5); this.snd('crush'); this.shake(0.6); this.log(`${f.name} got squashed!`); },
         announce: (t) => { if (!this.cfg.demo) this.toast(t); },
+        roundTime: () => this.roundT,
+        sound: (name) => this.snd(name as keyof typeof sfx),
         splash: (at, big) => { this.particles.burst(at, 0xdff4ff, big ? 16 : 6, big ? 5 : 2.5, 'puff'); },
         burst: (at, color, n) => this.particles.burst(at, color, n, 4),
-        eliminate: (f, how) => { this.eliminate(f, how); if (how === 'burn' || how === 'grind') { this.snd('crush'); this.shake(0.5); } },
+        eliminate: (f, how) => { this.eliminate(f, how); if (how === 'burn' || how === 'grind' || how === 'acid' || how === 'train') { this.snd('crush'); this.shake(0.5); } if (how === 'shark') { this.snd('chomp'); this.shake(0.4); } },
       });
       this.physics.step();
     }
@@ -260,6 +263,12 @@ export class Match {
         this.snd('punch', Math.min(1.2, power));
         if (ko) { this.snd('ko'); this.shake(0.5); if (!this.cfg.demo) this.log(`${a.name} knocked out ${t.name}!`); }
         else if (power > 1.1) this.shake(0.15);
+      },
+      onFallKO: (f, at) => {
+        this.particles.burst(at, 0xffe14d, 14, 4);
+        this.particles.burst(at.clone().setY(at.y - 0.6), 0xd8d0c0, 8, 2.5, 'puff');
+        this.snd('ko'); this.shake(0.35);
+        if (!this.cfg.demo) this.log(`${f.name} hit the ground hard!`);
       },
       onSwing: () => { if (!this.cfg.demo && Math.random() < 0.5) this.snd('whoosh'); },
     };

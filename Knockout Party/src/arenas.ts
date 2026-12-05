@@ -16,7 +16,9 @@ export interface ArenaInstance {
   props: Prop[];
   edgeDist(p: THREE.Vector3): number;     // distance to the nearest deadly spot (edge, water, pit, fire); < 0 means in it
   outMsg?(victim: string, by: string | null, how?: string): string; // kill-feed text for this arena
+  movers?: THREE.Object3D[]; // things the host moves that online players need to see in the same place (sharks)
   indoor?: boolean;
+  climbOut?: boolean; // bots that end up below the floor (subway tracks) climb back up
   update(dt: number, t: number, fighters: Fighter[], fx: ArenaFx): void;
   dispose(): void;
 }
@@ -28,6 +30,8 @@ export interface ArenaFx {
   splash(at: THREE.Vector3, big: boolean): void;
   burst(at: THREE.Vector3, color: number, n: number): void;
   eliminate(f: Fighter, how: string): void;
+  roundTime(): number; // seconds into the current round (or Horde wave)
+  sound(name: string): void;
 }
 
 export interface ArenaDef {
@@ -50,9 +54,9 @@ class Builder {
   add<T extends THREE.Object3D>(o: T): T { this.scene.add(o); this.objects.push(o); return o; }
 
   // A static box: collider on the world body plus a mesh.
-  box(x: number, y: number, z: number, w: number, h: number, d: number, mat: THREE.Material, opts: { rotY?: number; outline?: boolean; collide?: boolean; friction?: number } = {}) {
+  box(x: number, y: number, z: number, w: number, h: number, d: number, mat: THREE.Material, opts: { rotY?: number; outline?: boolean; collide?: boolean; friction?: number; square?: boolean } = {}) {
     // Rounded edges everywhere for a clean, toy-like look (skip the giant backdrop blocks).
-    const big = Math.max(w, h, d) > 30;
+    const big = Math.max(w, h, d) > 30 || !!opts.square;
     const geo = big ? new THREE.BoxGeometry(w, h, d) : new RoundedBoxGeometry(w, h, d, 3, Math.min(0.12, Math.min(w, h, d) * 0.25));
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set(x, y, z);
@@ -254,33 +258,50 @@ const rooftop: ArenaDef = {
 // ---------------- 2. Conveyor Works ----------------
 
 const conveyor: ArenaDef = {
-  id: 'conveyor', name: 'Conveyor Works', hazard: 'Conveyor belts and a crushing press',
-  sky: [0x2c3e66, 0xff9e6b, 0xe89a78],
+  id: 'conveyor', name: 'Conveyor Works', hazard: 'A conveyor belt and a crushing press, heading into a pit of acid',
+  sky: [0x2a2f38, 0x48524e, 0x343c3a],
   build(physics, scene) {
     const b = new Builder(physics, scene);
     const W = 28, D = 18;
-    const floorTex = patternTexture('#7f8997', '#77818f', 16, 0.015, 'checker');
-    floorTex.repeat.set(3, 2);
-    const steel = toyMaterial(0xffffff, { map: floorTex, metalness: 0.35, roughness: 0.55, clearcoat: 0.1 });
-    // Two side decks with a belt between them; belts run toward the open +x edge.
-    b.box(0, -0.5, -5.5, W, 1, 7, steel);
-    b.box(0, -0.5, 5.5, W, 1, 7, steel);
+    const acid: Rect = { x: 11.5, z: 0, w: 5, d: 8 }; // the belt runs into this
+    floorWithHoles(b, W, D, [acid], patternTexture('#7f8997', '#77818f', 16, 0.015, 'checker'));
+    room(b, W, D, toyMaterial(0x5d6670, { roughness: 0.85, clearcoat: 0 }), toyMaterial(0xf2a541));
+    // The belt: a strip down the middle of the floor that carries everything toward the acid.
+    const beltEnd = acid.x - acid.w / 2;
+    const beltLen = beltEnd + W / 2;
     const beltTex = patternTexture('#2a2d33', '#3a3e46', 10, 0.05, 'planks');
-    beltTex.repeat.set(9, 1);
-    const belt = b.box(0, -0.45, 0, W, 0.9, 4, toyMaterial(0xffffff, { map: beltTex, roughness: 0.9, clearcoat: 0 }), { friction: 1.2 });
-    // Hazard stripes along the belt.
-    const stripeTex = patternTexture('#ffcc00', '#222222', 16, 0.02, 'checker'); stripeTex.repeat.set(12, 0.25);
+    beltTex.repeat.set(beltLen / 3, 1);
+    b.box(-W / 2 + beltLen / 2, 0.02, 0, beltLen, 0.04, 4, toyMaterial(0xffffff, { map: beltTex, roughness: 0.9, clearcoat: 0 }), { collide: false, square: true });
+    const stripeTex = patternTexture('#ffcc00', '#222222', 16, 0.02, 'checker'); stripeTex.repeat.set(beltLen / 2.4, 0.25);
     const stripe = toyMaterial(0xffffff, { map: stripeTex });
-    b.box(0, 0.02, -2.05, W, 0.06, 0.12, stripe, { collide: false });
-    b.box(0, 0.02, 2.05, W, 0.06, 0.12, stripe, { collide: false });
+    b.box(-W / 2 + beltLen / 2, 0.05, -2.05, beltLen, 0.06, 0.12, stripe, { collide: false, square: true });
+    b.box(-W / 2 + beltLen / 2, 0.05, 2.05, beltLen, 0.06, 0.12, stripe, { collide: false, square: true });
+    // The acid pit: glowing green goo with bubbles, and hazard stripes round the rim.
+    const pitWall = toyMaterial(0x2b302d, { clearcoat: 0 });
+    b.box(acid.x, -1.5, acid.z - acid.d / 2 - 0.1, acid.w, 3, 0.2, pitWall, { collide: false });
+    b.box(acid.x, -1.5, acid.z + acid.d / 2 + 0.1, acid.w, 3, 0.2, pitWall, { collide: false });
+    b.box(acid.x - acid.w / 2 - 0.1, -1.5, acid.z, 0.2, 3, acid.d, pitWall, { collide: false });
+    const goo = new THREE.Mesh(new THREE.PlaneGeometry(acid.w, acid.d, 20, 30), new THREE.MeshPhysicalMaterial({ color: 0x7dff3a, emissive: 0x3cff00, emissiveIntensity: 0.9, roughness: 0.2, clearcoat: 1, transparent: true, opacity: 0.92 }));
+    goo.rotation.x = -Math.PI / 2; goo.position.set(acid.x, -1.1, acid.z); b.add(goo);
+    const gooPos = goo.geometry.attributes.position as THREE.BufferAttribute;
+    const gooBase = Float32Array.from(gooPos.array as Float32Array);
+    const acidLight = new THREE.PointLight(0x6dff2a, 22, 10, 1.6); acidLight.position.set(acid.x, 0.5, acid.z); b.add(acidLight);
+    const rimTex = patternTexture('#ffcc00', '#222222', 12, 0.01, 'checker'); rimTex.repeat.set(5, 0.3);
+    const rim = toyMaterial(0xffffff, { map: rimTex });
+    b.box(acid.x, 0.03, acid.z - acid.d / 2 - 0.2, acid.w + 0.8, 0.05, 0.4, rim, { collide: false });
+    b.box(acid.x, 0.03, acid.z + acid.d / 2 + 0.2, acid.w + 0.8, 0.05, 0.4, rim, { collide: false });
+    b.box(acid.x - acid.w / 2 - 0.2, 0.03, acid.z + 2.4, 0.4, 0.05, 3.2, rim, { collide: false });
+    b.box(acid.x - acid.w / 2 - 0.2, 0.03, acid.z - 2.4, 0.4, 0.05, 3.2, rim, { collide: false });
+    const sign = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.9, 0.12, 2, 0.06), toyMaterial(0x7dff3a, { emissive: 0x2a8a00 }));
+    sign.position.set(acid.x, 3, D / 2 - 0.4 - D + 0.6); b.add(sign);
     // Machinery to climb on.
     const mach = toyMaterial(0xf2a541, { metalness: 0.2 });
     b.box(-9, 0.7, -6.5, 2, 1.4, 1.4, mach, { outline: true });
     b.box(-3, 0.45, 7, 1.4, 0.9, 1.4, toyMaterial(0x58b368), { outline: true });
     b.box(-12.5, 1.2, 6, 1.2, 2.4, 2.6, toyMaterial(0x5c7cfa), { outline: true });
-    b.box(6, 0.7, -6.8, 1.6, 1.4, 1.6, toyMaterial(0x58b368), { outline: true });
+    b.box(5, 0.7, -6.8, 1.6, 1.4, 1.6, toyMaterial(0x58b368), { outline: true });
     // The press: a heavy block that slams down on the belt.
-    const pressX = 4;
+    const pressX = 3;
     const frame = toyMaterial(0x4b4f58, { metalness: 0.5, roughness: 0.4 });
     b.box(pressX, 2.6, -2.3, 0.4, 5.2, 0.4, frame, { outline: true });
     b.box(pressX, 5.3, -0.6, 0.6, 0.4, 3.8, frame, { outline: true, collide: false });
@@ -289,29 +310,46 @@ const conveyor: ArenaDef = {
     headMesh.position.set(pressX, 4.4, 0);
     const press = b.kinematic(headMesh, RAPIER.ColliderDesc.cuboid(1.1, 0.5, 1.8));
     const warn = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 3.6), new THREE.MeshBasicMaterial({ color: 0xff3030, transparent: true, opacity: 0, depthWrite: false }));
-    warn.rotation.x = -Math.PI / 2; warn.position.set(pressX, 0.04, 0); b.add(warn);
+    warn.rotation.x = -Math.PI / 2; warn.position.set(pressX, 0.07, 0); b.add(warn);
+    const lamp = new THREE.PointLight(0xffe2b0, 25, 22, 1.6); lamp.position.set(-3, 4, 1); b.add(lamp);
     // Props.
-    b.crate(-6, 0.5, -5); b.crate(9, 0.5, 6.5); b.crate(1, 0.5, 5); b.barrel(-4, 0.6, 0, 0xe0533b); b.barrel(0, 0.6, -6.5);
-    // Factory backdrop.
-    const wall = toyMaterial(0x6b5a55, { roughness: 0.9, clearcoat: 0 });
-    b.box(0, 2, -12, 56, 14, 1, wall, { collide: false });
-    for (let i = -3; i <= 3; i++) {
-      const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 1, 12, 16), toyMaterial(0x8c7b75));
-      stack.position.set(i * 8, 6, -14); b.add(stack);
-    }
-    const pit = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: 0x1b1d22 }));
-    pit.rotation.x = -Math.PI / 2; pit.position.y = -30; b.add(pit);
+    b.crate(-6, 0.5, -5); b.crate(7, 0.5, 6.5); b.crate(1, 0.5, 5); b.barrel(-4, 0.6, 0, 0xe0533b); b.barrel(0, 0.6, -6.5);
+    const edgeDist = (p: THREE.Vector3) => rectDist(p, acid);
+    const spawns = [...ringSpawns(30, 6, 0.1, -3), ...ringSpawns(20, 8, 0.1, -3)].filter((p) => edgeDist(p) > 2 && Math.abs(p.x) < W / 2 - 1 && Math.abs(p.z) < D / 2 - 1 && Math.abs(p.z) > 2.3).slice(0, 15);
     let pressY = 4.4;
+    let bubbleT = 0;
     return {
-      id: 'conveyor', name: 'Conveyor Works', killY: -7, center: new THREE.Vector3(-1, 0, 0), props: b.props,
-      spawns: ringSpawns(15, 6.5, 0.1, -2),
-      edgeDist: (p) => rectEdgeDist(p, [{ x: 0, z: 0, w: W, d: D }]),
+      id: 'conveyor', name: 'Conveyor Works', killY: -6, center: new THREE.Vector3(-2, 0, 0), props: b.props, indoor: true,
+      spawns, edgeDist,
+      outMsg: (v, by) => (by ? `${by} dunked ${v} in the acid!` : `${v} rode the belt into the acid!`),
       update(dt, t, fighters, fx) {
         beltTex.offset.x -= dt * 0.5;
-        (belt.material as THREE.MeshPhysicalMaterial).needsUpdate = false;
-        // Belt: drag anything resting on it toward +x.
-        pushZone(fighters, b.props, (p) => (Math.abs(p.z) < 2 && p.y < 1.4 && p.y > -0.5 ? 1 : 0),
+        // Belt: drag anything resting on it toward the acid.
+        pushZone(fighters, b.props, (p) => (Math.abs(p.z) < 2 && p.x < beltEnd && p.y < 1.4 && p.y > -0.5 ? 1 : 0),
           (_p, v) => new THREE.Vector3((2.4 - v.x) * 6, 0, 0), dt);
+        // Bubbling goo.
+        for (let i = 0; i < gooPos.count; i++) {
+          const x = gooBase[i * 3], y = gooBase[i * 3 + 1];
+          gooPos.setZ(i, Math.sin(x * 2.1 + t * 2.4) * 0.05 + Math.cos(y * 1.7 + t * 1.9) * 0.05);
+        }
+        gooPos.needsUpdate = true;
+        bubbleT -= dt;
+        if (bubbleT <= 0) { bubbleT = 0.25; fx.burst(new THREE.Vector3(acid.x + (Math.random() - 0.5) * acid.w, -1, acid.z + (Math.random() - 0.5) * acid.d), 0x9dff5a, 2); }
+        acidLight.intensity = 20 + Math.sin(t * 3) * 4;
+        // Anyone who falls in the acid is out.
+        for (const f of fighters) {
+          if (!f.alive || f.removed) continue;
+          const p = f.pos();
+          if (Math.abs(p.x - acid.x) < acid.w / 2 && Math.abs(p.z - acid.z) < acid.d / 2 && p.y < -0.5) {
+            fx.burst(new THREE.Vector3(p.x, -0.8, p.z), 0x7dff3a, 22);
+            fx.splash(new THREE.Vector3(p.x, -0.9, p.z), true);
+            fx.eliminate(f, 'acid');
+          }
+        }
+        for (const pr of b.props) {
+          const tp = pr.rb.translation();
+          if (tp.y < -0.8) { fx.burst(new THREE.Vector3(tp.x, -0.8, tp.z), 0x7dff3a, 8); pr.rb.setTranslation({ x: -10, y: 3, z: 5 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); }
+        }
         // Press cycle (7 s): wait, warn, slam, hold, rise.
         const c = t % 7;
         let target = 4.4;
@@ -376,11 +414,18 @@ const peak: ArenaDef = {
     // Props.
     b.crate(3, 0.5, -1.5); b.crate(-2, 0.5, -6); b.ball(-1.5, 0.6, 4.5, 0x4fc3f7); b.barrel(6.5, 0.6, -4, 0x7cb342); b.barrel(-7, 0.6, 1, 0xe0533b);
     // Scenery: pine trees and far mountains.
+    // Snowy pine trees standing on the platform (solid trunks you can hide behind or bump into).
     const pine = toyMaterial(0x2f7d4a, { clearcoat: 0 });
-    for (let i = 0; i < 40; i++) {
-      const a = Math.random() * Math.PI * 2, r = 20 + Math.random() * 30;
-      const tree = new THREE.Mesh(new THREE.ConeGeometry(1.2, 4, 8), pine);
-      tree.position.set(Math.cos(a) * r, -16 - Math.random() * 6, Math.sin(a) * r); b.add(tree);
+    const snow = toyMaterial(0xf4f8ff, { clearcoat: 0 });
+    const trunkMat = toyMaterial(0x7a5234, { roughness: 0.9, clearcoat: 0 });
+    for (const [x, z, sc] of [[-7, 6, 1], [6, 7.5, 0.9], [8.5, -5.5, 1.1], [-3, -8.5, 0.85], [10, 2, 0.8]] as [number, number, number][]) {
+      b.cylinder(x, 0.6 * sc, z, 0.22 * sc, 1.2 * sc, trunkMat, 10);
+      for (let k = 0; k < 3; k++) {
+        const cone = new THREE.Mesh(new THREE.ConeGeometry((1.3 - k * 0.32) * sc, 1.5 * sc, 10), pine);
+        cone.position.set(x, (1.6 + k * 0.85) * sc, z); cone.castShadow = true; withOutline(cone, 0.03); b.add(cone);
+        const cap = new THREE.Mesh(new THREE.ConeGeometry((0.75 - k * 0.2) * sc, 0.6 * sc, 10), snow);
+        cap.position.set(x, (2.15 + k * 0.85) * sc, z); b.add(cap);
+      }
     }
     for (let i = 0; i < 9; i++) {
       const a = (i / 9) * Math.PI * 2;
@@ -414,6 +459,177 @@ const peak: ArenaDef = {
 // ---------------- shared: ocean water you can drown in ----------------
 
 const SWIM_TIME = 4.5; // seconds you can swim before you tire and sink
+
+// ---------- sharks: circle out in the water, then go for anyone who's been swimming a while ----------
+
+function makeShark() {
+  const g = new THREE.Group();
+  const grey = toyMaterial(0x7d8b99, { roughness: 0.45 });
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.5, 24, 16), grey);
+  body.scale.set(0.75, 0.6, 2.2); body.castShadow = true; withOutline(body, 0.03); g.add(body);
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.46, 20, 12), toyMaterial(0xe8edf2));
+  belly.scale.set(0.68, 0.45, 2); belly.position.y = -0.1; g.add(belly);
+  const fin = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.75, 3), grey);
+  fin.scale.z = 0.25; fin.position.set(0, 0.55, -0.15); fin.rotation.x = -0.35; withOutline(fin, 0.025); g.add(fin);
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.7, 3), grey);
+  tail.scale.x = 0.25; tail.rotation.x = Math.PI / 2; tail.position.set(0, 0.1, -1.25); g.add(tail);
+  for (const sx of [-1, 1]) {
+    const side = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.55, 3), grey);
+    side.scale.z = 0.3; side.rotation.set(0, 0, sx * 1.9); side.position.set(sx * 0.4, -0.15, 0.3); g.add(side);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: 0x111111 }));
+    eye.position.set(sx * 0.3, 0.08, 0.85); g.add(eye);
+  }
+  return g;
+}
+
+interface Shark {
+  mesh: THREE.Group; angle: number; radius: number; speed: number; target: Fighter | null; rest: number; heading: number;
+  // Leaping onto land (when a round drags on): swim to a launch spot, arc through the air, then slide back.
+  leap: { victim: Fighter; from: THREE.Vector3; to: THREE.Vector3; t: number; phase: 'approach' | 'air' | 'back' } | null;
+  leapCd: number;
+}
+const FRENZY_AT = 60; // seconds into a round before the sharks start leaping onto land
+
+function makeSharks(b: Builder, count: number, waterY: number, center: THREE.Vector3, radius: number, edgeDist: (p: THREE.Vector3) => number,
+  opts: { frenzyAt?: number; onLeap?: (at: THREE.Vector3) => void; leapGap?: number } = {}) {
+  const frenzyAt = opts.frenzyAt ?? FRENZY_AT;
+  const list: Shark[] = [];
+  for (let i = 0; i < count; i++) {
+    const mesh = makeShark();
+    b.add(mesh);
+    list.push({ mesh, angle: (i / count) * Math.PI * 2, radius: radius + (i % 2) * 2.5, speed: 2.2 + i * 0.25, target: null, rest: 0, heading: 0, leap: null, leapCd: 2 + i * 1.5 });
+  }
+  const y = waterY - 0.3; // fin sticks out above the water
+  let warned = false;
+  // From a spot on land, walk outward until we're 1.5 m out in the water: where a shark launches from.
+  const launchSpot = (p: THREE.Vector3) => {
+    const q = p.clone().setY(0);
+    for (let i = 0; i < 40 && edgeDist(q) > -1.5; i++) {
+      const e = 0.4;
+      const g = new THREE.Vector3(edgeDist(q.clone().setX(q.x + e)) - edgeDist(q.clone().setX(q.x - e)), 0, edgeDist(q.clone().setZ(q.z + e)) - edgeDist(q.clone().setZ(q.z - e)));
+      if (g.lengthSq() < 1e-6) g.copy(q).sub(center).setY(0);
+      q.addScaledVector(g.normalize(), -0.4);
+    }
+    return q.setY(y);
+  };
+  const turnTo = (sh: Shark, dx: number, dz: number, rate: number) => {
+    const want = Math.atan2(dx, dz);
+    let dh = want - sh.heading;
+    while (dh > Math.PI) dh -= Math.PI * 2;
+    while (dh < -Math.PI) dh += Math.PI * 2;
+    sh.heading += THREE.MathUtils.clamp(dh, -rate, rate);
+  };
+  for (const sh of list) sh.mesh.position.set(center.x + Math.cos(sh.angle) * sh.radius, y, center.z + Math.sin(sh.angle) * sh.radius);
+  return {
+    meshes: list.map((s) => s.mesh),
+    update(dt: number, t: number, fighters: Fighter[], fx: ArenaFx) {
+      const rt = fx.roundTime();
+      const frenzy = rt > frenzyAt;
+      if (!frenzy) warned = false;
+      else if (!warned && fighters.length) { warned = true; fx.announce('🦈 The sharks are getting hungry!'); }
+      for (const sh of list) {
+        sh.rest -= dt;
+        sh.leapCd -= dt;
+        const pos = sh.mesh.position;
+        // Hungry sharks: pick someone standing near the water and leap at them.
+        if (frenzy && !sh.leap && sh.leapCd <= 0 && !sh.target) {
+          const reach = 2 + (rt - frenzyAt) / 15; // reaches farther onto land the longer it goes on
+          let best: Fighter | null = null, bestD = Infinity;
+          for (const f of fighters) {
+            if (!f.alive || f.removed || f.swimming || list.some((o) => o.leap?.victim === f)) continue;
+            const e = edgeDist(f.pos());
+            if (e < reach && e < bestD) { bestD = e; best = f; }
+          }
+          if (best) sh.leap = { victim: best, from: launchSpot(best.pos()), to: new THREE.Vector3(), t: 0, phase: 'approach' };
+          sh.leapCd = Math.max(2.5, 8 - (rt - frenzyAt) / 10) * (opts.leapGap ?? 1);
+        }
+        if (sh.leap) {
+          const L = sh.leap;
+          if (L.phase === 'approach') {
+            // Swim fast to the launch spot under the victim.
+            const to = L.from.clone().sub(pos).setY(0);
+            turnTo(sh, to.x, to.z, 4 * dt);
+            const step = Math.min(to.length(), 6 * dt);
+            pos.x += Math.sin(sh.heading) * step; pos.z += Math.cos(sh.heading) * step; pos.y = y;
+            sh.mesh.rotation.set(0, sh.heading, 0);
+            if (to.length() < 0.3 || !L.victim.alive) {
+              if (!L.victim.alive || L.victim.removed) { sh.leap = null; continue; }
+              L.from.copy(pos);
+              const vp = L.victim.pos();
+              L.to.set(vp.x, 0, vp.z).addScaledVector(vp.clone().sub(pos).setY(0).normalize(), 0.6);
+              L.phase = 'air'; L.t = 0;
+              fx.splash(new THREE.Vector3(pos.x, waterY + 0.1, pos.z), true);
+            }
+            continue;
+          }
+          // Arc from the water onto land (and back again).
+          L.t += dt / (L.phase === 'air' ? 0.75 : 0.6);
+          const k = Math.min(1, L.t);
+          const a = L.phase === 'air' ? L.from : L.to, c = L.phase === 'air' ? L.to : L.from;
+          const height = L.phase === 'air' ? 2.2 : 1.2;
+          const prev = pos.clone();
+          pos.set(a.x + (c.x - a.x) * k, a.y + (c.y - a.y) * k + Math.sin(k * Math.PI) * height + (L.phase === 'air' ? 0.8 * k : 0.8 * (1 - k)), a.z + (c.z - a.z) * k);
+          const vel = pos.clone().sub(prev);
+          sh.heading = Math.atan2(c.x - a.x, c.z - a.z);
+          sh.mesh.rotation.set(-Math.atan2(vel.y, Math.hypot(vel.x, vel.z) + 1e-4), sh.heading, 0, 'YXZ');
+          if (L.phase === 'air' && L.victim.alive && !L.victim.removed && L.victim.pos().distanceTo(pos) < 1.3) {
+            const at = L.victim.pos();
+            fx.burst(at, 0xffffff, 12);
+            fx.eliminate(L.victim, 'shark');
+          }
+          if (k >= 1) {
+            if (L.phase === 'air') { L.phase = 'back'; L.t = 0; opts.onLeap?.(pos.clone()); }
+            else { fx.splash(new THREE.Vector3(pos.x, waterY + 0.1, pos.z), true); sh.leap = null; sh.rest = 1.5; pos.y = y; }
+          }
+          continue;
+        }
+        // Pick a victim: someone who's been in the water for a moment and isn't already taken.
+        if (sh.target && (!sh.target.alive || sh.target.removed || !sh.target.swimming)) sh.target = null;
+        if (!sh.target && sh.rest <= 0) {
+          let best: Fighter | null = null, bestD = Infinity;
+          for (const f of fighters) {
+            if (!f.alive || f.removed || !f.swimming || f.waterT < 1 || list.some((o) => o !== sh && o.target === f)) continue;
+            const d = f.pos().distanceTo(pos);
+            if (d < bestD) { bestD = d; best = f; }
+          }
+          sh.target = best;
+        }
+        let goal: THREE.Vector3, speed: number;
+        if (sh.target) {
+          goal = sh.target.pos();
+          speed = 3.4;
+        } else {
+          sh.angle += (sh.speed / sh.radius) * dt;
+          goal = new THREE.Vector3(center.x + Math.cos(sh.angle) * sh.radius, y, center.z + Math.sin(sh.angle) * sh.radius);
+          speed = sh.speed * 1.4;
+        }
+        const to = goal.clone().sub(pos).setY(0);
+        const dist = to.length();
+        if (dist > 0.01) {
+          // Turn smoothly toward the goal, then swim forward.
+          const want = Math.atan2(to.x, to.z);
+          let dh = want - sh.heading;
+          while (dh > Math.PI) dh -= Math.PI * 2;
+          while (dh < -Math.PI) dh += Math.PI * 2;
+          sh.heading += THREE.MathUtils.clamp(dh, -3 * dt, 3 * dt);
+          const step = Math.min(dist, speed * dt);
+          pos.x += Math.sin(sh.heading) * step;
+          pos.z += Math.cos(sh.heading) * step;
+        }
+        pos.y = y + Math.sin(t * 2 + sh.angle) * 0.05;
+        sh.mesh.rotation.set(0, sh.heading, Math.sin(t * 6 + sh.angle) * 0.06);
+        // Bite!
+        if (sh.target && dist < 0.9) {
+          const at = sh.target.pos();
+          fx.splash(new THREE.Vector3(at.x, waterY + 0.1, at.z), true);
+          fx.eliminate(sh.target, 'shark');
+          sh.target = null;
+          sh.rest = 2;
+        }
+      }
+    },
+  };
+}
 
 function makeOcean(b: Builder, waterY: number) {
   const geo = new THREE.PlaneGeometry(160, 160, 64, 64);
@@ -480,7 +696,8 @@ function makeOcean(b: Builder, waterY: number) {
   };
 }
 
-function wetMsg(victim: string, by: string | null) {
+function wetMsg(victim: string, by: string | null, how?: string) {
+  if (how === 'shark') return by ? `${by} fed ${victim} to the sharks!` : `${victim} got eaten by a shark!`;
   return by ? `${by} dunked ${victim} in the ocean!` : `${victim} fell in and drowned!`;
 }
 
@@ -515,7 +732,7 @@ function flameMesh() {
 // ---------------- 4. Pier Pressure (ocean) ----------------
 
 const pier: ArenaDef = {
-  id: 'pier', name: 'Pier Pressure', hazard: 'Fall in the ocean: swim back fast or you drown',
+  id: 'pier', name: 'Pier Pressure', hazard: 'Fall in the ocean: swim back fast before you drown or the sharks get you',
   sky: [0x3d9bff, 0xd7f1ff, 0xcfeaff],
   build(physics, scene) {
     const b = new Builder(physics, scene);
@@ -559,12 +776,14 @@ const pier: ArenaDef = {
       r.position.set(Math.cos(a) * d, waterY, Math.sin(a) * d); b.add(r);
     }
     const ocean = makeOcean(b, waterY);
+    const sharks = makeSharks(b, 2, waterY, new THREE.Vector3(0, 0, 0), 15, (p) => rectEdgeDist(p, rects));
     return {
+      movers: sharks.meshes,
       id: 'pier', name: 'Pier Pressure', killY: waterY - 3, center: new THREE.Vector3(1, 0, 0), props: b.props,
       spawns: [[-12, 1], [-8, 1.5], [-4, -1], [0, 1], [3, -1.5], [7, 0], [9, 4], [9, -4], [11, 1.5], [-6, 6], [-2, 1.8], [5, 1.5], [-10, -1.8], [10, -2], [8, 2]].map(([x, z]) => new THREE.Vector3(x, 0.1, z)),
       edgeDist: (p) => rectEdgeDist(p, rects),
-      outMsg: (v, by) => wetMsg(v, by),
-      update(dt, t, fighters, fx) { ocean.update(dt, t, fighters, b.props, fx); },
+      outMsg: (v, by, how) => wetMsg(v, by, how),
+      update(dt, t, fighters, fx) { ocean.update(dt, t, fighters, b.props, fx); sharks.update(dt, t, fighters, fx); },
       dispose: () => b.dispose(),
     };
   },
@@ -573,7 +792,7 @@ const pier: ArenaDef = {
 // ---------------- 5. Raft Rumble (ocean) ----------------
 
 const rafts: ArenaDef = {
-  id: 'rafts', name: 'Raft Rumble', hazard: 'Bobbing rafts over deep water',
+  id: 'rafts', name: 'Raft Rumble', hazard: 'Bobbing rafts over shark-filled water',
   sky: [0x2f86e8, 0xfff0d6, 0xffe6c8],
   build(physics, scene) {
     const b = new Builder(physics, scene);
@@ -604,13 +823,16 @@ const rafts: ArenaDef = {
     b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cylinder(1.5, 0.2).setTranslation(0.8, 1.5, -0.8).setCollisionGroups(worldGroups()), bodies[0].rb));
     b.crate(list[1].x, 0.6, list[1].z); b.barrel(list[3].x, 0.7, list[3].z, 0xe0533b); b.ball(list[4].x, 0.7, list[4].z, 0xff5d73);
     const ocean = makeOcean(b, waterY);
+    const sharks = makeSharks(b, 3, waterY, new THREE.Vector3(0, 0, 0), 13, (p) => Math.max(...list.map((r) => r.r - Math.hypot(p.x - r.x, p.z - r.z))));
     const spawns: THREE.Vector3[] = [];
     list.forEach((r, i) => { const n = i === 0 ? 5 : 2; for (let k = 0; k < n; k++) { const a = (k / n) * Math.PI * 2 + i; spawns.push(new THREE.Vector3(r.x + Math.cos(a) * r.r * 0.5, 0.4, r.z + Math.sin(a) * r.r * 0.5)); } });
     return {
+      movers: sharks.meshes,
       id: 'rafts', name: 'Raft Rumble', killY: waterY - 3, center: new THREE.Vector3(0, 0, 0), props: b.props, spawns,
       edgeDist: (p) => Math.max(...list.map((r) => r.r - Math.hypot(p.x - r.x, p.z - r.z))),
-      outMsg: (v, by) => wetMsg(v, by),
+      outMsg: (v, by, how) => wetMsg(v, by, how),
       update(dt, t, fighters, fx) {
+        sharks.update(dt, t, fighters, fx);
         for (const r of bodies) {
           const y = Math.sin(t * 1.1 + r.ph) * 0.22;
           const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.sin(t * 0.9 + r.ph) * 0.05, 0, Math.cos(t * 0.8 + r.ph) * 0.05));
@@ -627,73 +849,105 @@ const rafts: ArenaDef = {
 
 // ---------------- 6. The Recycler (indoor, grinder pit) ----------------
 
+type Rect = { x: number; z: number; w: number; d: number };
+
+// A floor slab with rectangular holes cut out of it, built from as few boxes as possible.
+function floorWithHoles(b: Builder, W: number, D: number, holes: Rect[], tex: THREE.Texture) {
+  const xs = [...new Set([-W / 2, W / 2, ...holes.flatMap((h) => [h.x - h.w / 2, h.x + h.w / 2])])].sort((a, c) => a - c);
+  const zs = [...new Set([-D / 2, D / 2, ...holes.flatMap((h) => [h.z - h.d / 2, h.z + h.d / 2])])].sort((a, c) => a - c);
+  const inHole = (x: number, z: number) => holes.some((h) => Math.abs(x - h.x) < h.w / 2 && Math.abs(z - h.z) < h.d / 2);
+  for (let j = 0; j < zs.length - 1; j++) {
+    const z0 = zs[j], z1 = zs[j + 1], zc = (z0 + z1) / 2;
+    let start: number | null = null;
+    for (let i = 0; i <= xs.length - 1; i++) {
+      const solid = i < xs.length - 1 && !inHole((xs[i] + xs[i + 1]) / 2, zc);
+      if (solid && start === null) start = xs[i];
+      if (!solid && start !== null) {
+        const x1 = xs[i];
+        // Each piece gets its own copy of the texture, scaled so tiles stay the same size everywhere.
+        const t = tex.clone(); t.needsUpdate = true; t.repeat.set((x1 - start) / 7, (z1 - z0) / 7); t.offset.set(start / 7, z0 / 7);
+        b.box((start + x1) / 2, -0.5, zc, x1 - start, 1, z1 - z0, toyMaterial(0xffffff, { map: t, roughness: 0.75, clearcoat: 0.05 }), { square: true });
+        start = null;
+      }
+    }
+  }
+}
+
+function rectDist(p: THREE.Vector3, r: Rect) {
+  const dx = Math.abs(p.x - r.x) - r.w / 2, dz = Math.abs(p.z - r.z) - r.d / 2;
+  return dx > 0 || dz > 0 ? Math.hypot(Math.max(dx, 0), Math.max(dz, 0)) : Math.max(dx, dz);
+}
+
 const recycler: ArenaDef = {
-  id: 'recycler', name: 'The Recycler', hazard: 'A grinder pit in the middle of the floor',
+  id: 'recycler', name: 'The Recycler', hazard: 'Three grinder pits in the floor',
   sky: [0x2b2f3a, 0x4a5060, 0x3a3f4c],
   build(physics, scene) {
     const b = new Builder(physics, scene);
     const W = 22, D = 15;
-    const pit = { x: 0, z: 0, w: 4.4, d: 2.6 };
-    const floorTex = patternTexture('#8a9099', '#80868f', 14, 0.015, 'tiles'); floorTex.repeat.set(3, 2);
-    const floor = toyMaterial(0xffffff, { map: floorTex, roughness: 0.75, clearcoat: 0.05 });
-    // Floor in four pieces around the hole.
-    b.box(0, -0.5, (-D / 2 + (pit.z - pit.d / 2)) / 2, W, 1, (pit.z - pit.d / 2) + D / 2, floor);
-    b.box(0, -0.5, (D / 2 + (pit.z + pit.d / 2)) / 2, W, 1, D / 2 - (pit.z + pit.d / 2), floor);
-    b.box((-W / 2 + (pit.x - pit.w / 2)) / 2, -0.5, 0, (pit.x - pit.w / 2) + W / 2, 1, pit.d, floor);
-    b.box((W / 2 + (pit.x + pit.w / 2)) / 2, -0.5, 0, W / 2 - (pit.x + pit.w / 2), 1, pit.d, floor);
+    const pits: Rect[] = [
+      { x: 0, z: 0, w: 4.4, d: 2.6 },
+      { x: -7, z: -3.6, w: 3.2, d: 2.2 },
+      { x: 7, z: 2.8, w: 3.2, d: 2.2 },
+    ];
+    floorWithHoles(b, W, D, pits, patternTexture('#8a9099', '#80868f', 14, 0.015, 'tiles'));
     room(b, W, D, toyMaterial(0x6c7a89, { roughness: 0.85, clearcoat: 0 }), toyMaterial(0xf2a541));
-    // Hazard stripes around the pit, and the pit walls.
     const stripeTex = patternTexture('#ffcc00', '#222222', 12, 0.01, 'checker'); stripeTex.repeat.set(4, 0.3);
     const stripe = toyMaterial(0xffffff, { map: stripeTex });
-    b.box(0, 0.02, -pit.d / 2 - 0.15, pit.w + 0.6, 0.05, 0.3, stripe, { collide: false });
-    b.box(0, 0.02, pit.d / 2 + 0.15, pit.w + 0.6, 0.05, 0.3, stripe, { collide: false });
-    b.box(-pit.w / 2 - 0.15, 0.02, 0, 0.3, 0.05, pit.d, stripe, { collide: false });
-    b.box(pit.w / 2 + 0.15, 0.02, 0, 0.3, 0.05, pit.d, stripe, { collide: false });
     const dark = toyMaterial(0x2a2d33, { clearcoat: 0 });
-    b.box(0, -2, -pit.d / 2 - 0.1, pit.w, 3, 0.2, dark, { collide: false });
-    b.box(0, -2, pit.d / 2 + 0.1, pit.w, 3, 0.2, dark, { collide: false });
-    // Two spiked rollers spinning toward each other.
-    const rollers: THREE.Group[] = [];
-    for (const sz of [-1, 1]) {
-      const g = new THREE.Group(); g.position.set(0, -1.0, sz * 0.62);
-      const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, pit.w - 0.2, 24), toyMaterial(0x9aa3ad, { metalness: 0.7, roughness: 0.3 }));
-      drum.rotation.z = Math.PI / 2; g.add(drum);
-      for (let i = 0; i < 40; i++) {
-        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.28, 6), toyMaterial(0xd0d4da, { metalness: 0.8, roughness: 0.25 }));
-        const a = (i % 8) / 8 * Math.PI * 2, x = -pit.w / 2 + 0.4 + Math.floor(i / 8) * ((pit.w - 0.8) / 4);
-        spike.position.set(x, Math.cos(a) * 0.62, Math.sin(a) * 0.62); spike.rotation.x = a; g.add(spike);
+    const drumMat = toyMaterial(0x9aa3ad, { metalness: 0.7, roughness: 0.3 });
+    const spikeMat = toyMaterial(0xd0d4da, { metalness: 0.8, roughness: 0.25 });
+    const rollers: { g: THREE.Group; dir: number }[] = [];
+    const glows: THREE.PointLight[] = [];
+    for (const pit of pits) {
+      // Hazard stripes around the pit and dark pit walls.
+      b.box(pit.x, 0.02, pit.z - pit.d / 2 - 0.15, pit.w + 0.6, 0.05, 0.3, stripe, { collide: false });
+      b.box(pit.x, 0.02, pit.z + pit.d / 2 + 0.15, pit.w + 0.6, 0.05, 0.3, stripe, { collide: false });
+      b.box(pit.x - pit.w / 2 - 0.15, 0.02, pit.z, 0.3, 0.05, pit.d, stripe, { collide: false });
+      b.box(pit.x + pit.w / 2 + 0.15, 0.02, pit.z, 0.3, 0.05, pit.d, stripe, { collide: false });
+      b.box(pit.x, -2, pit.z - pit.d / 2 - 0.1, pit.w, 3, 0.2, dark, { collide: false });
+      b.box(pit.x, -2, pit.z + pit.d / 2 + 0.1, pit.w, 3, 0.2, dark, { collide: false });
+      // Two spiked rollers spinning toward each other.
+      const off = pit.d * 0.24, rad = Math.min(0.55, pit.d * 0.21);
+      for (const sz of [-1, 1]) {
+        const g = new THREE.Group(); g.position.set(pit.x, -1.0, pit.z + sz * off);
+        const drum = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, pit.w - 0.2, 24), drumMat);
+        drum.rotation.z = Math.PI / 2; g.add(drum);
+        const rows = Math.max(3, Math.round(pit.w / 1.1));
+        for (let i = 0; i < rows * 8; i++) {
+          const spike = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.28, 6), spikeMat);
+          const a = (i % 8) / 8 * Math.PI * 2, x = -pit.w / 2 + 0.4 + Math.floor(i / 8) * ((pit.w - 0.8) / (rows - 1));
+          spike.position.set(x, Math.cos(a) * (rad + 0.07), Math.sin(a) * (rad + 0.07)); spike.rotation.x = a; g.add(spike);
+        }
+        b.add(g); rollers.push({ g, dir: sz });
       }
-      b.add(g); rollers.push(g);
+      const glow = new THREE.PointLight(0xff3b2f, 0, 6, 2); glow.position.set(pit.x, -0.3, pit.z); b.add(glow); glows.push(glow);
     }
-    // Shelves, bins and a conveyor-free mezzanine block to climb on.
+    // Shelves, bins and a platform to climb on.
     const shelf = toyMaterial(0x3d7bd9);
     b.box(-8.5, 1, -6, 3, 2, 1.2, shelf, { outline: true });
     b.box(8.5, 0.6, -6, 2.4, 1.2, 1.4, toyMaterial(0x58b368), { outline: true });
     b.box(-9.2, 0.45, 4.5, 1.6, 0.9, 1.6, toyMaterial(0xe0533b), { outline: true });
-    b.box(7, 1.3, 5.6, 4, 0.3, 2.2, toyMaterial(0x8d6e63), { outline: true });
-    for (const x of [5.3, 8.7]) b.box(x, 0.6, 5.6, 0.25, 1.2, 0.25, toyMaterial(0x5a4038));
+    b.box(7, 1.3, 5.8, 4, 0.3, 2, toyMaterial(0x8d6e63), { outline: true });
+    for (const x of [5.3, 8.7]) b.box(x, 0.6, 5.8, 0.25, 1.2, 0.25, toyMaterial(0x5a4038));
     b.crate(-4, 0.5, -4); b.crate(4.5, 0.5, -3.5); b.crate(-5, 0.5, 4.5, 0.8); b.barrel(3, 0.6, 4, 0x3a7bd5); b.barrel(-2.5, 0.6, 5);
     const lamp = new THREE.PointLight(0xffe2b0, 30, 18, 1.6); lamp.position.set(0, 3.8, 0); b.add(lamp);
-    const glow = new THREE.PointLight(0xff3b2f, 0, 6, 2); glow.position.set(0, -0.3, 0); b.add(glow);
+    const edgeDist = (p: THREE.Vector3) => Math.min(...pits.map((r) => rectDist(p, r)));
+    const spawns = [...ringSpawns(30, 6.2), ...ringSpawns(20, 4.2), ...ringSpawns(12, 8.5)].filter((p) => edgeDist(p) > 1.3 && Math.abs(p.x) < W / 2 - 1 && Math.abs(p.z) < D / 2 - 1).slice(0, 15);
     const inPit = new Map<number, number>();
     return {
       id: 'recycler', name: 'The Recycler', killY: -6, center: new THREE.Vector3(0, 0, 0), props: b.props, indoor: true,
-      spawns: ringSpawns(15, 6.5),
-      // Distance to the pit (positive outside it).
-      edgeDist: (p) => {
-        const dx = Math.abs(p.x - pit.x) - pit.w / 2, dz = Math.abs(p.z - pit.z) - pit.d / 2;
-        return dx > 0 || dz > 0 ? Math.hypot(Math.max(dx, 0), Math.max(dz, 0)) : Math.max(dx, dz);
-      },
+      spawns, edgeDist,
       outMsg: (v, by) => (by ? `${by} fed ${v} to the grinder!` : `${v} fell in the grinder!`),
       update(dt, t, fighters, fx) {
-        rollers[0].rotation.x += dt * 6; rollers[1].rotation.x -= dt * 6;
-        let busy = false;
+        for (const r of rollers) r.g.rotation.x += dt * 6 * r.dir;
+        const busy = pits.map(() => false);
         for (const f of fighters) {
           if (!f.alive || f.removed) continue;
           const p = f.pos();
-          const inside = Math.abs(p.x - pit.x) < pit.w / 2 && Math.abs(p.z - pit.z) < pit.d / 2 && p.y < 0.2;
-          if (inside) {
-            busy = true;
+          const k = pits.findIndex((pit) => Math.abs(p.x - pit.x) < pit.w / 2 && Math.abs(p.z - pit.z) < pit.d / 2 && p.y < 0.2);
+          if (k >= 0) {
+            const pit = pits[k];
+            busy[k] = true;
             const n = (inPit.get(f.id) ?? 0) + dt;
             inPit.set(f.id, n);
             // Pull down between the rollers and grind.
@@ -702,11 +956,11 @@ const recycler: ArenaDef = {
             if (n > 0.35) { fx.burst(new THREE.Vector3(p.x, 0.3, p.z), f.color, 20); fx.eliminate(f, 'grind'); inPit.delete(f.id); }
           } else inPit.delete(f.id);
         }
-        glow.intensity = busy ? 25 : 0;
+        glows.forEach((g, i) => (g.intensity = busy[i] ? 25 : 0));
         // Props that fall in get spat back out.
         for (const pr of b.props) {
           const tp = pr.rb.translation();
-          if (tp.y < -1) { pr.rb.setTranslation({ x: tp.x > 0 ? 5 : -5, y: 3, z: 3 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); }
+          if (tp.y < -1) { pr.rb.setTranslation({ x: 0, y: 3, z: 5.5 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); }
         }
       },
       dispose: () => b.dispose(),
@@ -717,76 +971,94 @@ const recycler: ArenaDef = {
 // ---------------- 7. Furnace Room (indoor, incinerator) ----------------
 
 const furnace: ArenaDef = {
-  id: 'furnace', name: 'Furnace Room', hazard: 'An incinerator whose hatch opens and closes',
+  id: 'furnace', name: 'Furnace Room', hazard: 'A huge incinerator in the floor whose covers slide open',
   sky: [0x2a1e1a, 0x4a2c22, 0x3a2620],
   build(physics, scene) {
     const b = new Builder(physics, scene);
-    const W = 22, D = 15;
-    const floorTex = patternTexture('#7a6b62', '#6f6058', 12, 0.015, 'tiles'); floorTex.repeat.set(3, 2);
-    b.box(0, -0.5, 0, W, 1, D, toyMaterial(0xffffff, { map: floorTex, roughness: 0.8, clearcoat: 0 }));
+    const W = 24, D = 16;
+    const pit: Rect = { x: 0, z: -0.5, w: 9, d: 5.5 }; // really big
+    floorWithHoles(b, W, D, [pit], patternTexture('#7a6b62', '#6f6058', 12, 0.015, 'tiles'));
     const brick = patternTexture('#9a4a3a', '#7f3a2e', 12, 0.02, 'tiles'); brick.repeat.set(4, 1);
-    const wallMat = toyMaterial(0xffffff, { map: brick, roughness: 0.9, clearcoat: 0 });
-    const trim = toyMaterial(0x4b4f58, { metalness: 0.5 });
-    // Room, but the back wall has the incinerator mouth in the middle.
-    const H = 4.5, mouthW = 3.2, mouthH = 2.4;
-    b.box(-W / 4 - mouthW / 4, H / 2, -D / 2 - 0.25, W / 2 - mouthW / 2 + 0.5, H, 0.5, wallMat);
-    b.box(W / 4 + mouthW / 4, H / 2, -D / 2 - 0.25, W / 2 - mouthW / 2 + 0.5, H, 0.5, wallMat);
-    b.box(0, mouthH + (H - mouthH) / 2, -D / 2 - 0.25, mouthW, H - mouthH, 0.5, wallMat);
-    b.box(-W / 2 - 0.25, H / 2, 0, 0.5, H, D + 1, wallMat);
-    b.box(W / 2 + 0.25, H / 2, 0, 0.5, H, D + 1, wallMat);
-    b.box(0, 0.45, D / 2 + 0.25, W + 1, 0.9, 0.5, trim, { outline: true });
-    b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cuboid(W / 2 + 0.5, 4, 0.25).setTranslation(0, 4, D / 2 + 0.25).setCollisionGroups(worldGroups()), physics.ground));
-    // The furnace box behind the mouth.
-    const furnaceMat = toyMaterial(0x3a3d44, { metalness: 0.6, roughness: 0.35 });
-    b.box(0, H / 2, -D / 2 - 2.6, mouthW + 2, H, 0.4, furnaceMat, { collide: false });
-    b.box(0, -0.5, -D / 2 - 1.4, mouthW, 1, 2.4, toyMaterial(0x1a1a1a), { collide: false });
-    const flames = flameMesh(); flames.position.set(0, 0, -D / 2 - 1.5); b.add(flames);
-    const fireLight = new THREE.PointLight(0xff6a1a, 40, 14, 1.5); fireLight.position.set(0, 1.2, -D / 2 + 0.5); b.add(fireLight);
-    // Hazard frame around the mouth.
-    const stripeTex = patternTexture('#ffcc00', '#222222', 12, 0.01, 'checker'); stripeTex.repeat.set(3, 0.3);
-    b.box(0, mouthH + 0.15, -D / 2 + 0.02, mouthW + 0.4, 0.3, 0.1, toyMaterial(0xffffff, { map: stripeTex }), { collide: false });
-    // The hatch: slides up to open, down to close.
-    const hatchMesh = new THREE.Mesh(new RoundedBoxGeometry(mouthW, mouthH, 0.3, 3, 0.08), toyMaterial(0x8a929c, { metalness: 0.7, roughness: 0.3 }));
-    hatchMesh.castShadow = true; withOutline(hatchMesh, 0.03);
-    hatchMesh.position.set(0, mouthH / 2, -D / 2 - 0.1);
-    const hatch = b.kinematic(hatchMesh, RAPIER.ColliderDesc.cuboid(mouthW / 2, mouthH / 2, 0.15));
+    room(b, W, D, toyMaterial(0xffffff, { map: brick, roughness: 0.9, clearcoat: 0 }), toyMaterial(0x4b4f58, { metalness: 0.5 }));
+    // The pit: dark metal walls, a bed of flames far below, and a hazard rim.
+    const metal = toyMaterial(0x2b2d33, { metalness: 0.6, roughness: 0.4 });
+    b.box(pit.x, -2.5, pit.z - pit.d / 2 - 0.1, pit.w, 4, 0.2, metal, { collide: false });
+    b.box(pit.x, -2.5, pit.z + pit.d / 2 + 0.1, pit.w, 4, 0.2, metal, { collide: false });
+    b.box(pit.x - pit.w / 2 - 0.1, -2.5, pit.z, 0.2, 4, pit.d, metal, { collide: false });
+    b.box(pit.x + pit.w / 2 + 0.1, -2.5, pit.z, 0.2, 4, pit.d, metal, { collide: false });
+    const embers = new THREE.Mesh(new THREE.PlaneGeometry(pit.w, pit.d), new THREE.MeshBasicMaterial({ color: 0xff5a10 }));
+    embers.rotation.x = -Math.PI / 2; embers.position.set(pit.x, -4, pit.z); b.add(embers);
+    const flames: THREE.Group[] = [];
+    for (let i = 0; i < 6; i++) {
+      const f = flameMesh();
+      f.position.set(pit.x - pit.w / 2 + 0.9 + (i % 3) * (pit.w - 1.8) / 2, -3.9, pit.z + (i < 3 ? -1.2 : 1.2));
+      f.scale.setScalar(1.6);
+      b.add(f); flames.push(f);
+    }
+    const stripeTex = patternTexture('#ffcc00', '#222222', 12, 0.01, 'checker'); stripeTex.repeat.set(6, 0.3);
+    const stripe = toyMaterial(0xffffff, { map: stripeTex });
+    b.box(pit.x, 0.02, pit.z - pit.d / 2 - 0.2, pit.w + 0.8, 0.05, 0.4, stripe, { collide: false });
+    b.box(pit.x, 0.02, pit.z + pit.d / 2 + 0.2, pit.w + 0.8, 0.05, 0.4, stripe, { collide: false });
+    b.box(pit.x - pit.w / 2 - 0.2, 0.02, pit.z, 0.4, 0.05, pit.d, stripe, { collide: false });
+    b.box(pit.x + pit.w / 2 + 0.2, 0.02, pit.z, 0.4, 0.05, pit.d, stripe, { collide: false });
+    const fireLight = new THREE.PointLight(0xff6a1a, 0, 16, 1.4); fireLight.position.set(pit.x, -0.5, pit.z); b.add(fireLight);
+    const glowLight = new THREE.PointLight(0xffe2b0, 22, 20, 1.6); glowLight.position.set(0, 4, 3); b.add(glowLight);
+    // Two covers that slide apart sideways to open the pit.
+    const coverMat = toyMaterial(0x8a929c, { metalness: 0.7, roughness: 0.3 });
+    const covers = [-1, 1].map((side) => {
+      const mesh = new THREE.Mesh(new RoundedBoxGeometry(pit.w / 2, 0.25, pit.d + 0.2, 3, 0.06), coverMat);
+      mesh.castShadow = true; mesh.receiveShadow = true; withOutline(mesh, 0.03);
+      // Grate lines on top.
+      for (let k = 1; k < 5; k++) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(pit.w / 2 - 0.3, 0.03, 0.08), toyMaterial(0x5a6068));
+        bar.position.set(0, 0.13, -pit.d / 2 + (k * pit.d) / 5); mesh.add(bar);
+      }
+      const closedX = pit.x + side * pit.w / 4;
+      mesh.position.set(closedX, -0.125, pit.z);
+      const rb = b.kinematic(mesh, RAPIER.ColliderDesc.cuboid(pit.w / 4, 0.125, pit.d / 2 + 0.1));
+      return { mesh, rb, side, closedX };
+    });
     // Pipes, boilers and coal carts to climb on.
     const pipe = toyMaterial(0xc0753a, { metalness: 0.6, roughness: 0.35 });
-    for (const x of [-8, -5.5, 5.5, 8]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, H, 14), pipe); p.position.set(x, H / 2, -D / 2 + 0.1); b.add(p); }
-    b.cylinder(-8.5, 1.1, 4.5, 1.1, 2.2, toyMaterial(0x6b7480, { metalness: 0.5 }), 24);
-    b.box(8.5, 0.5, 4, 2.2, 1, 1.4, toyMaterial(0x4a4a4a), { outline: true });
-    b.box(-3, 0.45, 5.6, 1.4, 0.9, 1.4, toyMaterial(0x58b368), { outline: true });
-    b.crate(4, 0.5, -3); b.crate(-4.5, 0.5, -3.5); b.crate(2, 0.5, 4, 0.8); b.barrel(6, 0.6, 1, 0x3a7bd5); b.barrel(-6, 0.6, 0.5, 0xe0533b);
-    const mouthZ = -D / 2;
+    for (const x of [-9, -6, 6, 9]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 4.5, 14), pipe); p.position.set(x, 2.25, -D / 2 + 0.1); b.add(p); }
+    b.cylinder(-9.5, 1.1, 5, 1.1, 2.2, toyMaterial(0x6b7480, { metalness: 0.5 }), 24);
+    b.box(9.5, 0.5, 5, 2.2, 1, 1.4, toyMaterial(0x4a4a4a), { outline: true });
+    b.box(-4, 0.45, 6, 1.4, 0.9, 1.4, toyMaterial(0x58b368), { outline: true });
+    b.crate(6, 0.5, -5.5); b.crate(-6.5, 0.5, -5.5); b.crate(3, 0.5, 5, 0.8); b.barrel(8, 0.6, 1, 0x3a7bd5); b.barrel(-8, 0.6, 0.5, 0xe0533b);
+    const edgeDist = (p: THREE.Vector3) => rectDist(p, pit);
+    const spawns = [...ringSpawns(30, 7.5, 0.1, 0.5), ...ringSpawns(20, 9.5, 0.1, 0.5)].filter((p) => edgeDist(p) > 1.5 && Math.abs(p.x) < W / 2 - 1 && Math.abs(p.z) < D / 2 - 1).slice(0, 15);
     let open = 0;
     let state = '';
     return {
       id: 'furnace', name: 'Furnace Room', killY: -6, center: new THREE.Vector3(0, 0, 0), props: b.props, indoor: true,
-      spawns: ringSpawns(15, 6.5, 0.1, 1),
-      edgeDist: (p) => Math.hypot(p.x, (p.z - mouthZ) * 1.2) - 1.2,
-      outMsg: (v, by) => (by ? `${by} threw ${v} in the incinerator!` : `${v} wandered into the incinerator!`),
+      spawns, edgeDist,
+      outMsg: (v, by) => (by ? `${by} threw ${v} in the incinerator!` : `${v} fell in the incinerator!`),
       update(dt, t, fighters, fx) {
-        // Cycle: closed 4 s, open 6 s.
-        const c = t % 10;
-        const want = c > 4 ? 1 : 0;
-        const next = want ? 'open' : 'closed';
-        if (next !== state) { state = next; if (next === 'open') fx.announce('🔥 The incinerator is open!'); }
-        open += (want - open) * Math.min(1, dt * 3);
-        hatch.setNextKinematicTranslation({ x: 0, y: mouthH / 2 + open * (mouthH + 0.1), z: mouthZ - 0.1 });
-        hatchMesh.position.y = hatch.translation().y;
-        fireLight.intensity = 25 + open * 30 + Math.sin(t * 17) * 6;
-        flames.children.forEach((f, i) => { f.scale.y = 0.8 + 0.35 * Math.sin(t * 9 + i * 1.7); });
+        // Cycle (11 s): closed, warning (covers rattle), open.
+        const c = t % 11;
+        const next = c < 3.5 ? 'closed' : c < 5 ? 'warn' : 'open';
+        if (next !== state) { state = next; if (next === 'warn') fx.announce('🔥 The incinerator is opening!'); }
+        const want = state === 'open' ? 1 : 0;
+        open += (want - open) * Math.min(1, dt * 2.5);
+        const rattle = state === 'warn' ? Math.sin(t * 40) * 0.03 : 0;
+        for (const cv of covers) {
+          const x = cv.closedX + cv.side * open * (pit.w / 2 + 0.3);
+          cv.rb.setNextKinematicTranslation({ x, y: -0.125 + rattle, z: pit.z });
+          cv.mesh.position.set(cv.rb.translation().x, cv.rb.translation().y, pit.z);
+        }
+        fireLight.intensity = 10 + open * 45 + Math.sin(t * 17) * 5;
+        flames.forEach((g, i) => g.children.forEach((f, j) => { f.scale.y = 0.8 + 0.35 * Math.sin(t * 9 + i * 1.3 + j * 1.7); }));
         for (const f of fighters) {
           if (!f.alive || f.removed) continue;
           const p = f.pos();
-          if (p.z < mouthZ - 0.35 && Math.abs(p.x) < mouthW / 2 + 0.2) {
-            fx.burst(new THREE.Vector3(p.x, 1, mouthZ), 0xff8a00, 20);
+          if (Math.abs(p.x - pit.x) < pit.w / 2 && Math.abs(p.z - pit.z) < pit.d / 2 && p.y < -0.6) {
+            fx.burst(new THREE.Vector3(p.x, 0.2, p.z), 0xff8a00, 20);
             fx.eliminate(f, 'burn');
           }
         }
         for (const pr of b.props) {
           const tp = pr.rb.translation();
-          if (tp.z < mouthZ - 0.4) { fx.burst(new THREE.Vector3(tp.x, 1, mouthZ), 0xff8a00, 8); pr.rb.setTranslation({ x: tp.x, y: 4, z: 2 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); }
+          if (tp.y < -1.5) { fx.burst(new THREE.Vector3(tp.x, 0.2, tp.z), 0xff8a00, 8); pr.rb.setTranslation({ x: tp.x > 0 ? 8 : -8, y: 3, z: 5 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); }
         }
       },
       dispose: () => b.dispose(),
@@ -794,4 +1066,337 @@ const furnace: ArenaDef = {
   },
 };
 
-export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, pier, rafts, recycler, furnace];
+// ---------------- 8. Hot Dog Drop (indoor, trapdoors opened by falling hot dogs) ----------------
+
+function makeHotdog() {
+  const g = new THREE.Group();
+  const bun = toyMaterial(0xe8b56a, { roughness: 0.7, clearcoat: 0.1 });
+  for (const sx of [-1, 1]) {
+    const half = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.42, 6, 12), bun);
+    half.rotation.z = Math.PI / 2; half.position.set(0, -0.02, sx * 0.08); half.castShadow = true; withOutline(half, 0.018);
+    g.add(half);
+  }
+  const sausage = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.56, 6, 12), toyMaterial(0xc4492e, { roughness: 0.35, clearcoat: 0.6 }));
+  sausage.rotation.z = Math.PI / 2; sausage.position.y = 0.07; withOutline(sausage, 0.015); g.add(sausage);
+  for (let i = 0; i < 4; i++) {
+    const dab = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), toyMaterial(0xffd23f, { clearcoat: 0.8 }));
+    dab.position.set(-0.24 + i * 0.16, 0.14, (i % 2 ? 1 : -1) * 0.02); dab.scale.set(1.6, 0.6, 1); g.add(dab);
+  }
+  return g;
+}
+
+const hotdogs: ArenaDef = {
+  id: 'hotdogs', name: 'Hot Dog Drop', hazard: 'Trapdoors open when enough hot dogs pile on',
+  sky: [0x2f2a3a, 0x5a4a60, 0x3e3448],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const W = 22, D = 15, DOOR = 2.8;
+    const doors: (Rect & { fill: number; open: number; openT: number; rb: RAPIER.RigidBody; mesh: THREE.Group; ring: THREE.MeshPhysicalMaterial })[] = [];
+    const spots = [[-6.5, -3], [0, -3], [6.5, -3], [-6.5, 3], [0, 3], [6.5, 3]];
+    const rects: Rect[] = spots.map(([x, z]) => ({ x, z, w: DOOR, d: DOOR }));
+    floorWithHoles(b, W, D, rects, patternTexture('#d9c7a0', '#cdb98f', 12, 0.015, 'tiles'));
+    room(b, W, D, toyMaterial(0xc85a4a, { roughness: 0.85, clearcoat: 0 }), toyMaterial(0xffd23f));
+    const pitMat = toyMaterial(0x1d1a22, { clearcoat: 0 });
+    for (const r of rects) {
+      // Dark shaft under each door.
+      b.box(r.x, -2.5, r.z - r.d / 2 - 0.1, r.w, 4, 0.2, pitMat, { collide: false });
+      b.box(r.x, -2.5, r.z + r.d / 2 + 0.1, r.w, 4, 0.2, pitMat, { collide: false });
+      b.box(r.x - r.w / 2 - 0.1, -2.5, r.z, 0.2, 4, r.d, pitMat, { collide: false });
+      b.box(r.x + r.w / 2 + 0.1, -2.5, r.z, 0.2, 4, r.d, pitMat, { collide: false });
+      // The door: a trapdoor hinged on its back edge (the group's origin sits on the hinge).
+      const hinge = new THREE.Group();
+      hinge.position.set(r.x, 0, r.z - r.d / 2);
+      const panel = new THREE.Mesh(new RoundedBoxGeometry(r.w - 0.06, 0.2, r.d - 0.06, 3, 0.05), toyMaterial(0x9c6b3e, { roughness: 0.6 }));
+      panel.position.set(0, -0.1, r.d / 2); panel.castShadow = true; panel.receiveShadow = true; withOutline(panel, 0.025);
+      const cross = new THREE.Mesh(new THREE.BoxGeometry(r.w * 0.8, 0.03, 0.18), toyMaterial(0x6b4626));
+      cross.position.set(0, 0.11, 0); cross.rotation.y = Math.PI / 4; panel.add(cross);
+      const cross2 = cross.clone(); cross2.rotation.y = -Math.PI / 4; panel.add(cross2);
+      hinge.add(panel);
+      b.add(hinge);
+      // Weight meter: a glowing rim that goes green → yellow → red as hot dogs pile on.
+      const ringMat = toyMaterial(0x37d67a, { emissive: 0x37d67a, emissiveIntensity: 0.6 });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(r.w * 0.72, 0.06, 6, 4), ringMat);
+      ring.rotation.set(Math.PI / 2, 0, Math.PI / 4); ring.position.set(r.x, 0.03, r.z); b.add(ring);
+      const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(r.x, 0, r.z - r.d / 2));
+      rb.userData = { kind: 'world' } satisfies BodyTag;
+      physics.world.createCollider(RAPIER.ColliderDesc.cuboid((r.w - 0.06) / 2, 0.1, (r.d - 0.06) / 2).setTranslation(0, -0.1, r.d / 2).setFriction(0.9).setCollisionGroups(worldGroups()), rb);
+      b.bodies.push(rb);
+      doors.push({ ...r, fill: 0, open: 0, openT: 0, rb, mesh: hinge, ring: ringMat });
+    }
+    // Hot dog signs along the back wall.
+    for (const x of [-7, 0, 7]) {
+      const sign = new THREE.Mesh(new RoundedBoxGeometry(1.6, 0.5, 0.1, 2, 0.05), toyMaterial(0xffd23f, { emissive: 0x553300 }));
+      sign.position.set(x, 4.4, -D / 2 + 0.05); b.add(sign);
+    }
+    // A big pool of hot dogs (props), parked out of sight until they drop.
+    const pool: Prop[] = [];
+    for (let i = 0; i < 24; i++) {
+      const mesh = makeHotdog();
+      const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, -30 - i, 0).setLinearDamping(0.2).setAngularDamping(0.4));
+      rb.userData = { kind: 'prop' } satisfies BodyTag;
+      physics.world.createCollider(RAPIER.ColliderDesc.capsule(0.28, 0.13).setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2)).setMass(0.7).setFriction(0.8).setCollisionGroups(worldGroups()), rb);
+      rb.setGravityScale(0, false); rb.sleep();
+      b.add(mesh); b.bodies.push(rb);
+      const p = { rb, mesh };
+      b.props.push(p); pool.push(p);
+    }
+    const idle = [...pool];
+    let dropT = 1;
+    const HOTDOG = 0.7, OPEN_AT = 4 * HOTDOG; // four hot dogs' worth of weight opens a door
+    const doorDanger = (p: THREE.Vector3) => Math.min(...doors.map((d) => rectDist(p, d) + (d.open > 0.2 ? 0 : (1 - d.fill) * 3)));
+    const spawns = [...ringSpawns(30, 4.5), ...ringSpawns(30, 7)].filter((p) => doors.every((d) => rectDist(p, d) > 0.8) && Math.abs(p.x) < W / 2 - 1 && Math.abs(p.z) < D / 2 - 1).slice(0, 15);
+    return {
+      id: 'hotdogs', name: 'Hot Dog Drop', killY: -6, center: new THREE.Vector3(0, 0, 0), props: b.props, indoor: true,
+      spawns, edgeDist: doorDanger,
+      outMsg: (v, by) => (by ? `${by} dropped ${v} through a trapdoor!` : `${v} fell through a trapdoor!`),
+      update(dt, t, fighters, fx) {
+        // Drop a hot dog from the ceiling now and then (faster as the round goes on).
+        dropT -= dt;
+        if (dropT <= 0 && idle.length) {
+          dropT = Math.max(0.5, 1.4 - fx.roundTime() / 90);
+          const hd = idle.shift()!;
+          const near = Math.random() < 0.6 ? doors[Math.floor(Math.random() * doors.length)] : null;
+          const x = near ? near.x + (Math.random() - 0.5) * 2 : (Math.random() - 0.5) * (W - 3);
+          const z = near ? near.z + (Math.random() - 0.5) * 2 : (Math.random() - 0.5) * (D - 3);
+          hd.rb.setTranslation({ x, y: 6.5, z }, true);
+          hd.rb.setLinvel({ x: 0, y: -2, z: 0 }, true);
+          hd.rb.setAngvel({ x: Math.random() * 4, y: Math.random() * 4, z: 0 }, true);
+          hd.rb.setGravityScale(1, true);
+          hd.rb.wakeUp();
+        }
+        // Weigh the hot dogs resting on each door; open when there's enough.
+        for (const d of doors) {
+          let w = 0;
+          if (d.open < 0.05) {
+            for (const hd of pool) {
+              const p = hd.rb.translation();
+              if (Math.abs(p.x - d.x) < d.w / 2 && Math.abs(p.z - d.z) < d.d / 2 && p.y > -0.3 && p.y < 1.2) w += HOTDOG;
+            }
+          }
+          d.fill += (Math.min(1, w / OPEN_AT) - d.fill) * Math.min(1, dt * 6);
+          if (d.openT <= 0 && w >= OPEN_AT) { d.openT = 2.5; fx.shake(0.3); fx.announce('🌭 A trapdoor dropped open!'); }
+          d.openT -= dt;
+          const want = d.openT > 0 ? 1 : 0;
+          d.open += (want - d.open) * Math.min(1, dt * (want ? 9 : 2.5));
+          const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), d.open * (Math.PI / 2) * 0.95);
+          d.rb.setNextKinematicRotation(q);
+          d.mesh.quaternion.copy(q);
+          const c = new THREE.Color(0x37d67a).lerp(new THREE.Color(0xffd23f), Math.min(1, d.fill * 1.6)).lerp(new THREE.Color(0xff3030), Math.max(0, d.fill * 2 - 1));
+          if (d.open > 0.2) c.set(0xff3030);
+          d.ring.color.copy(c); d.ring.emissive.copy(c);
+          d.ring.emissiveIntensity = 0.5 + (d.fill > 0.75 || d.open > 0.2 ? 0.5 * Math.sin(t * 14) + 0.5 : 0);
+        }
+        // Hot dogs that fell through go back to the chutes.
+        for (const hd of pool) {
+          const p = hd.rb.translation();
+          if (p.y < -5 && p.y > -20 && !idle.includes(hd)) { hd.rb.setTranslation({ x: 0, y: -30, z: 0 }, false); hd.rb.setLinvel({ x: 0, y: 0, z: 0 }, false); hd.rb.setGravityScale(0, false); hd.rb.sleep(); idle.push(hd); }
+        }
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+
+// ---------------- 9. Shark Bait (ocean, a small boat the sharks slowly sink) ----------------
+
+const boat: ArenaDef = {
+  id: 'boat', name: 'Shark Bait', hazard: 'A little boat the sharks keep jumping on, until it sinks',
+  sky: [0x3a8fe0, 0xffe0c8, 0xf7d7c0],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const waterY = -0.6;
+    // Everything on the boat is one kinematic body, so it can bob, list and sink with fighters on it.
+    const deck: Rect[] = [{ x: -0.5, z: 0, w: 8, d: 4 }, { x: 4.4, z: 0, w: 1.8, d: 2.6 }];
+    const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0, 0));
+    rb.userData = { kind: 'world' } satisfies BodyTag;
+    b.bodies.push(rb);
+    const g = new THREE.Group(); b.add(g);
+    const part = (mesh: THREE.Mesh, x: number, y: number, z: number, collider?: RAPIER.ColliderDesc) => {
+      mesh.position.set(x, y, z); mesh.castShadow = true; mesh.receiveShadow = true; g.add(mesh);
+      if (collider) physics.world.createCollider(collider.setTranslation(x, y, z).setFriction(0.9).setCollisionGroups(worldGroups()), rb);
+      return mesh;
+    };
+    const hullMat = toyMaterial(0xffffff, { roughness: 0.4 });
+    const plank = patternTexture('#c99a62', '#b98a52', 8, 0.02, 'planks'); plank.repeat.set(2.5, 1.2);
+    const hull = part(new THREE.Mesh(new RoundedBoxGeometry(8, 1.3, 4, 3, 0.2), hullMat), -0.5, -0.65, 0, RAPIER.ColliderDesc.cuboid(4, 0.65, 2));
+    withOutline(hull, 0.04);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(8.04, 0.2, 4.04), toyMaterial(0xd6372e)); stripe.position.y = -0.2; hull.add(stripe);
+    const bow = part(new THREE.Mesh(new THREE.CylinderGeometry(0.01, 1.3, 2.2, 3, 1), hullMat), 4.3, -0.65, 0);
+    bow.rotation.set(0, 0, -Math.PI / 2); bow.scale.set(1, 1, 0.75); withOutline(bow, 0.03);
+    physics.world.createCollider(RAPIER.ColliderDesc.cuboid(0.9, 0.65, 1.3).setTranslation(4.4, -0.65, 0).setFriction(0.9).setCollisionGroups(worldGroups()), rb);
+    part(new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.06, 3.8), toyMaterial(0xffffff, { map: plank, roughness: 0.8, clearcoat: 0 })), -0.5, 0.01, 0);
+    // A little cabin to climb on, a mast, and low rails in a few places.
+    const cabin = part(new THREE.Mesh(new RoundedBoxGeometry(2.4, 1.6, 2.6, 3, 0.12), toyMaterial(0x4f9bd9)), -2.7, 0.8, 0, RAPIER.ColliderDesc.cuboid(1.2, 0.8, 1.3));
+    withOutline(cabin, 0.03);
+    const roof = part(new THREE.Mesh(new RoundedBoxGeometry(2.7, 0.15, 2.9, 2, 0.05), toyMaterial(0xffd23f)), -2.7, 1.67, 0);
+    withOutline(roof, 0.03);
+    part(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 4, 10), toyMaterial(0x6b4a30)), 1.2, 2, 0);
+    const flag = part(new THREE.Mesh(new THREE.PlaneGeometry(1, 0.6), toyMaterial(0xff5d73, { side: THREE.DoubleSide })), 1.7, 3.6, 0);
+    flag.castShadow = false;
+    const rail = toyMaterial(0xe9d8a6);
+    for (const z of [-1.9, 1.9]) part(new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.35, 0.1), rail), 1.6, 0.18, z, RAPIER.ColliderDesc.cuboid(1.3, 0.18, 0.05));
+    b.crate(0.5, 0.6, 1); b.barrel(2.4, 0.7, -0.9, 0xd6372e); b.ball(-0.8, 0.7, -1, 0xffd23f);
+    const ocean = makeOcean(b, waterY);
+    let damage = 0;
+    const sharks = makeSharks(b, 3, waterY, new THREE.Vector3(0, 0, 0), 9, (p) => rectEdgeDist(p, deck), {
+      frenzyAt: 12, // hungry early
+      leapGap: 1.6,
+      onLeap: (at) => { if (Math.abs(at.x) < 6 && Math.abs(at.z) < 3.5) damage++; },
+    });
+    let lastDamage = 0;
+    return {
+      movers: [g, ...sharks.meshes],
+      id: 'boat', name: 'Shark Bait', killY: waterY - 3, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: [[-0.5, 1.2], [-0.5, -1.2], [1, 0], [2.5, 1], [2.5, -1], [-1.3, 0.6], [3.8, 0], [0.3, -1.4], [-2.7, 0.2], [1.8, 0.3]].map(([x, z]) => new THREE.Vector3(x, x === -2.7 ? 1.8 : 0.15, z)),
+      edgeDist: (p) => rectEdgeDist(p, deck),
+      outMsg: (v, by, how) => wetMsg(v, by, how),
+      update(dt, t, fighters, fx) {
+        // Each shark landing on the boat damages it; it also slowly takes on water as the round goes on.
+        if (damage > lastDamage) { lastDamage = damage; fx.shake(0.5); fx.sound('crush'); if (damage % 3 === 0) fx.announce('🛶 The boat is taking on water!'); }
+        const sink = Math.min(1, damage / 14 + Math.max(0, fx.roundTime() - 30) / 150);
+        const y = -sink * 2 + Math.sin(t * 1.1) * 0.08;
+        const roll = Math.sin(t * 0.9) * 0.035 + sink * 0.1, pitch = Math.cos(t * 0.7) * 0.025 - sink * 0.06;
+        const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(roll, 0, pitch));
+        rb.setNextKinematicTranslation({ x: 0, y, z: 0 });
+        rb.setNextKinematicRotation(q);
+        g.position.set(0, y, 0); g.quaternion.copy(q);
+        ocean.update(dt, t, fighters, b.props, fx);
+        sharks.update(dt, t, fighters, fx);
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// ---------------- 10. Last Stop (underground subway platform, trains on both sides) ----------------
+
+const subway: ArenaDef = {
+  id: 'subway', name: 'Last Stop', hazard: 'Trains roar down both tracks, faster and faster',
+  sky: [0x1a1c22, 0x2a2d36, 0x22252c],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const L = 30;                                   // platform length (x)
+    const plat: Rect = { x: 0, z: 0, w: L, d: 6 };  // island platform between the tracks
+    const trackY = -1.3, trackW = 3.6;
+    const tracks = [{ z: -(3 + trackW / 2), dir: 1 }, { z: 3 + trackW / 2, dir: -1 }];
+    const tiles = patternTexture('#e9e3d6', '#ddd6c6', 10, 0.015, 'tiles'); tiles.repeat.set(6, 1.2);
+    b.box(0, -0.5, 0, L, 1, plat.d, toyMaterial(0xffffff, { map: tiles, roughness: 0.6, clearcoat: 0.2 }), { square: true });
+    // Yellow safety lines along both platform edges.
+    const yellow = toyMaterial(0xffd23f, { roughness: 0.5 });
+    for (const sz of [-1, 1]) b.box(0, 0.02, sz * (plat.d / 2 - 0.25), L, 0.04, 0.3, yellow, { collide: false, square: true });
+    // Track beds with sleepers and rails, running far into the tunnels both ways.
+    const bed = toyMaterial(0x3a3633, { roughness: 1, clearcoat: 0 });
+    const sleeper = toyMaterial(0x5a4632, { roughness: 0.9, clearcoat: 0 });
+    const railMat = toyMaterial(0xb8bcc8, { metalness: 0.8, roughness: 0.3 });
+    for (const tr of tracks) {
+      b.box(0, trackY - 0.5, tr.z, 120, 1, trackW, bed, { square: true });
+      for (let x = -58; x <= 58; x += 1.2) b.box(x, trackY + 0.06, tr.z, 0.35, 0.12, trackW - 0.6, sleeper, { collide: false, square: true });
+      for (const rz of [-0.75, 0.75]) b.box(0, trackY + 0.16, tr.z + rz, 120, 0.1, 0.1, railMat, { collide: false, square: true });
+      // Invisible walls in the tunnels so nobody wanders off down the line (trains pass straight through them).
+      for (const ex of [-L / 2 - 1, L / 2 + 1]) b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cuboid(0.3, 4, trackW / 2).setTranslation(ex, trackY + 4, tr.z).setCollisionGroups(worldGroups()), physics.ground));
+    }
+    // Walls: tiled back wall with a station sign, a low wall at the front so the camera can see in.
+    const wallTiles = patternTexture('#3d8bff', '#e9e3d6', 10, 0.01, 'tiles'); wallTiles.repeat.set(12, 2);
+    const backZ = -(3 + trackW) - 0.3, frontZ = 3 + trackW + 0.3;
+    b.box(0, 1.5, backZ, 120, 6, 0.6, toyMaterial(0xffffff, { map: wallTiles, roughness: 0.5, clearcoat: 0.3 }), { square: true });
+    b.box(0, -0.4, frontZ, 120, 1.8, 0.6, toyMaterial(0x6b7480), { square: true });
+    b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cuboid(L / 2 + 2, 4, 0.3).setTranslation(0, 3, frontZ).setCollisionGroups(worldGroups()), physics.ground));
+    for (const ex of [-L / 2 - 0.3, L / 2 + 0.3]) b.box(ex, 2, 0, 0.6, 5, plat.d, toyMaterial(0x4a4f5a), { square: true });
+    const sign = new THREE.Mesh(new RoundedBoxGeometry(5, 0.9, 0.1, 2, 0.08), toyMaterial(0xffffff, { emissive: 0x222222 }));
+    sign.position.set(0, 3, backZ + 0.35); b.add(sign);
+    const signBar = new THREE.Mesh(new THREE.BoxGeometry(5.04, 0.18, 0.12), toyMaterial(0xd6372e)); signBar.position.set(0, 3.35, backZ + 0.35); b.add(signBar);
+    // Pillars and benches on the platform.
+    const tileCol = toyMaterial(0xdcd5c4);
+    for (const x of [-9, 0, 9]) b.cylinder(x, 2.2, 0, 0.45, 4.4, tileCol, 20);
+    for (const x of [-4.5, 4.5]) {
+      b.box(x, 0.45, 0, 2.2, 0.15, 0.7, toyMaterial(0x8d6e63), { outline: true });
+      for (const lx of [-0.9, 0.9]) b.box(x + lx, 0.2, 0, 0.12, 0.4, 0.6, toyMaterial(0x4a4a4a), { collide: false });
+    }
+    b.crate(-12, 0.5, 1.5); b.crate(12, 0.5, -1.5); b.barrel(6.5, 0.6, 1.8, 0x3a7bd5);
+    for (const x of [-10, 0, 10]) { const l = new THREE.PointLight(0xfff1d0, 14, 14, 1.6); l.position.set(x, 3.6, 0); b.add(l); }
+    // Warning lamps over each track.
+    const lamps = tracks.map((tr) => {
+      const m = toyMaterial(0x992222, { emissive: 0xff2020, emissiveIntensity: 0 });
+      // Back track: lamps on the back wall. Front track: lamps along the top of the low front wall.
+      const lz = tr.z < 0 ? backZ + 0.4 : frontZ - 0.35, ly = tr.z < 0 ? 3.8 : 0.65;
+      for (const x of [-12, -4, 4, 12]) {
+        const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), m); lamp.position.set(x, ly, lz); b.add(lamp);
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.08, 12), toyMaterial(0x333333)); cap.position.set(x, ly + 0.16, lz); b.add(cap);
+      }
+      return m;
+    });
+    // Trains: three cars on one kinematic body per track.
+    const CAR = 6.5, CARS = 3, TRAIN = CAR * CARS + (CARS - 1) * 0.3;
+    const trains = tracks.map((tr, i) => {
+      const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(-200, 0, tr.z));
+      rb.userData = { kind: 'world' } satisfies BodyTag;
+      b.bodies.push(rb);
+      const g = new THREE.Group(); g.position.set(-200, 0, tr.z); b.add(g);
+      const body = toyMaterial(i ? 0xff9f43 : 0x2ec4b6, { metalness: 0.3, roughness: 0.35 });
+      const win = new THREE.MeshStandardMaterial({ color: 0xfff6c8, emissive: 0xfff0a0, emissiveIntensity: 0.6 });
+      for (let c = 0; c < CARS; c++) {
+        const cx = -TRAIN / 2 + CAR / 2 + c * (CAR + 0.3);
+        const car = new THREE.Mesh(new RoundedBoxGeometry(CAR, 2.8, trackW - 0.6, 3, 0.25), body);
+        car.position.set(cx, trackY + 1.6, 0); car.castShadow = true; withOutline(car, 0.04); g.add(car);
+        for (let w = 0; w < 4; w++) for (const sz of [-1, 1]) {
+          const wm = new THREE.Mesh(new THREE.PlaneGeometry(1, 0.9), win);
+          wm.position.set(cx - CAR / 2 + 0.9 + w * 1.6, trackY + 2.1, sz * ((trackW - 0.6) / 2 + 0.01)); if (sz < 0) wm.rotation.y = Math.PI; g.add(wm);
+        }
+        physics.world.createCollider(RAPIER.ColliderDesc.cuboid(CAR / 2, 1.4, (trackW - 0.6) / 2).setTranslation(cx, trackY + 1.6, 0).setCollisionGroups(worldGroups()), rb);
+      }
+      for (const end of [-1, 1]) {
+        const light = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffffcc }));
+        light.position.set(end * (TRAIN / 2 + 0.05), trackY + 0.9, 0.7); g.add(light);
+        const l2 = light.clone(); l2.position.z = -0.7; g.add(l2);
+      }
+      return { rb, g, z: tr.z, dir: tr.dir, state: 'idle' as 'idle' | 'warn' | 'run', timer: 4 + i * 4, x: -200, speed: 0, passes: 0, lamp: lamps[i], name: i ? 'front' : 'back' };
+    });
+    const edgeDist = (p: THREE.Vector3) => rectEdgeDist(p, [plat]);
+    const spawns = [...ringSpawns(30, 7, 0.1, 0)].map((p) => p.setZ(THREE.MathUtils.clamp(p.z, -2, 2))).filter((p) => Math.abs(p.x) < L / 2 - 1.5 && [-9, 0, 9].every((x) => Math.hypot(p.x - x, p.z) > 1.2)).slice(0, 15);
+    return {
+      movers: trains.map((tr) => tr.g),
+      id: 'subway', name: 'Last Stop', killY: -6, center: new THREE.Vector3(0, 0, 0), props: b.props, indoor: true, climbOut: true,
+      spawns, edgeDist,
+      outMsg: (v, by, how) => how === 'train' ? (by ? `${by} pushed ${v} in front of a train!` : `${v} got hit by a train!`) : (by ? `${by} sent ${v} flying!` : `${v} fell off!`),
+      update(dt, t, fighters, fx) {
+        for (const tr of trains) {
+          tr.timer -= dt;
+          if (tr.state === 'idle' && tr.timer <= 0) {
+            tr.state = 'warn'; tr.timer = 2.2;
+            fx.announce(`🚇 Train coming on the ${tr.name} track!`); fx.sound('horn');
+          } else if (tr.state === 'warn' && tr.timer <= 0) {
+            tr.state = 'run';
+            tr.speed = Math.min(30, 11 + tr.passes * 2); // each train is faster than the last
+            tr.x = -tr.dir * (L / 2 + TRAIN / 2 + 25);
+          }
+          tr.lamp.emissiveIntensity = tr.state === 'warn' ? (Math.sin(t * 18) > 0 ? 2 : 0) : tr.state === 'run' ? 1.2 : 0;
+          if (tr.state === 'run') {
+            tr.x += tr.dir * tr.speed * dt;
+            // Anyone on this track inside the train gets hit.
+            for (const f of fighters) {
+              if (!f.alive || f.removed) continue;
+              const p = f.pos();
+              if (Math.abs(p.z - tr.z) < trackW / 2 + 0.1 && Math.abs(p.x - tr.x) < TRAIN / 2 + 0.3 && p.y < trackY + 3) {
+                fx.burst(p.clone(), 0xffffff, 16);
+                f.applyImpulseAll(new THREE.Vector3(tr.dir * tr.speed * 0.6, 6, 0));
+                fx.eliminate(f, 'train');
+              }
+            }
+            if (Math.abs(tr.x) > L / 2 + TRAIN / 2 + 30) { tr.state = 'idle'; tr.passes++; tr.timer = Math.max(2.5, 8 - tr.passes * 0.5); tr.x = -200; }
+          }
+          tr.rb.setNextKinematicTranslation({ x: tr.x, y: 0, z: tr.z });
+          tr.g.position.x = tr.x;
+          if (tr.state === 'run' && Math.abs(tr.x) < L / 2 + 6) fx.shake(0.04);
+        }
+        for (const pr of b.props) {
+          const tp = pr.rb.translation();
+          if (tp.y < trackY - 0.5 || Math.abs(tp.x) > L / 2 + 3) { pr.rb.setTranslation({ x: tp.x > 0 ? 10 : -10, y: 2, z: 0 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); }
+        }
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, pier, rafts, boat, recycler, furnace, hotdogs, subway];

@@ -427,7 +427,9 @@ export class Fighter {
           target = shoulder.clone().addScaledVector(this.facing, 0.55 * s).addScaledVector(UP, 0.1 * s);
           // Gentle auto-aim at the closest opponent in front.
           const koPart = this.nearestKOPart(chest, 1.4 * s);
-          if (koPart) target.copy(v3(koPart.rb.translation())); // reach right for a knocked-out fighter
+          const koPos = koPart ? v3(koPart.rb.translation()) : null;
+          if (koPos && this.inFront(koPos, p)) target.copy(koPos); // reach right for a knocked-out fighter in front
+          else if (koPos && !moving) this.facing.copy(koPos.clone().sub(p).setY(0).normalize()); // behind you: turn around first
           else {
             const near = this.closestPartInFront(ctx, chest, 1.3 * s);
             if (near) target.lerp(near, near.y < chest.y - 0.3 * s ? 0.9 : 0.6); // reach down for fighters on the floor
@@ -577,7 +579,7 @@ export class Fighter {
     const c = found as RAPIER.Collider | null;
     if (c) { this.attach(a, c.parent()!, hand); return; }
     // Auto-grab: knocked-out fighters lying nearby are easy to pick up, no exact aim needed.
-    const ko = this.nearestKOPart(hand, 1.0 * this.s);
+    const ko = this.nearestKOPart(hand, 1.0 * this.s, true);
     if (ko) {
       const center = v3(ko.rb.translation());
       const toHand = hand.clone().sub(center);
@@ -586,12 +588,20 @@ export class Fighter {
     }
   }
 
+  // Is `pt` in front of us (within about 70° either side of where we face)?
+  private inFront(pt: THREE.Vector3, from: THREE.Vector3) {
+    const d = pt.clone().sub(from).setY(0);
+    return d.lengthSq() < 0.04 || d.normalize().dot(this.facing) > 0.35;
+  }
+
   // The closest body or head of a knocked-out opponent within `range` of `from`.
-  private nearestKOPart(from: THREE.Vector3, range: number): Part | null {
+  private nearestKOPart(from: THREE.Vector3, range: number, frontOnly = false): Part | null {
     let best: Part | null = null, bestD = range;
+    const chest = this.pos();
     for (const o of this.ctxFighters ?? []) {
       if (o === this || !o.alive || o.removed || !o.isKO()) continue;
       for (const part of [o.body, o.head]) {
+        if (frontOnly && !this.inFront(v3(part.rb.translation()), chest)) continue;
         const d = distToPart(from, part) - part.radius;
         if (d < bestD) { bestD = d; best = part; }
       }

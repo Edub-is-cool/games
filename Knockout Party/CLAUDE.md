@@ -38,7 +38,7 @@ A wobbly, physics-based **3D party brawler**. Up to 8 floppy fighters grab, punc
 - Two bots alone used to glitch (shoving into each other and hop-spamming, or lifting each other at once). Now bots stop and face when close, don't stuck-jump next to a fighter, and nobody can lift while being held or lifted.
 - **Online play** (built): host a room, share the 5-letter code, friends join from their own computers (several players per computer is fine). Max 8 fighters total, bots fill the rest.
 - **Gong** sound every time someone is out.
-- **Auto-grab knocked-out fighters:** holding an arm near someone lying knocked out reaches straight for them and snaps your hand on (within ~1 m of the hand), no exact aim needed (`nearestKOPart`).
+- **Auto-grab knocked-out fighters:** holding an arm near someone lying knocked out reaches straight for them and snaps your hand on (within ~1 m of the hand), no exact aim needed (`nearestKOPart`). Only works on fighters in front of you (`inFront`, about 70° either side); if they're behind you and you're not walking, holding an arm turns you around to face them first. Walking away never grabs someone behind you.
 - **Punch spam is weak:** a punch thrown within 0.45 s of the previous one does 2 instead of 9 daze (`Arm.spam`). Timed punches and headbutts are the way to knock people out.
 - **Bots target human players first, always.** They only fight other bots when no human enemy is left in the round (exception: a bot being held fights back against whoever holds it, so it can get free).
 - **Bots do dumb, risky stunts** now and then (charge blindly, goof around at the edge, flail, run laps, chase with no edge safety). Chance per second by difficulty: easy 0.25, normal 0.11, hard 0.04 (`TUNING.dumb`, `Bot.antics`).

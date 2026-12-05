@@ -22,6 +22,7 @@
       <button class="ui-clickable" data-act="local">Local Play</button>
       <button class="ui-clickable" data-act="online">Online Play</button>
       <button class="ui-clickable" data-act="controls">Controls</button>
+      <button class="ui-clickable" data-act="suggest">Recommendations</button>
       <button class="ui-clickable" data-act="settings">Settings</button>
     </div>
     <div class="hint">Controller, keyboard or mouse · USB and Bluetooth controllers both work</div>
@@ -60,6 +61,32 @@
     <table class="controls" id="controls-table"></table>
     <p class="hint">Grabbed? There's no button-mashing out of it: grab them back and punch or headbutt them until they're knocked out, then they let go. Grab someone with both hands and headbutt for a big hit. Fell in the water? Swim back (and grab the edge to climb out) before you tire and sink.</p>
     <div class="menu"><button class="ui-clickable" data-act="back">◀ Back</button></div>
+  </div>
+
+  <div id="scr-suggest" class="screen panel hidden">
+    <h2>Recommendations</h2>
+    <p>What should be added to Knockout Party? New maps, modes, hats, moves, or a bug you found: tell the developer!</p>
+    <div class="suggest-form">
+      <label>What kind of idea?
+        <select id="sg-kind" class="ui-clickable">
+          <option>New map</option><option>New mode</option><option>New hat, face or outfit</option>
+          <option>New move or control</option><option>Something feels wrong (balance)</option><option>Bug</option><option>Other</option>
+        </select>
+      </label>
+      <label>Your idea
+        <textarea id="sg-text" class="ui-clickable" rows="5" maxlength="2000" placeholder="Describe your idea…"></textarea>
+      </label>
+      <label>Your name (optional)
+        <input id="sg-name" class="ui-clickable" maxlength="40" placeholder="Leave blank to stay anonymous" />
+      </label>
+    </div>
+    <div class="menu row-menu">
+      <button class="ui-clickable" data-act="sg-send">Send by email</button>
+      <button class="ui-clickable" data-act="sg-copy">Copy</button>
+      <button class="ui-clickable" data-act="back">◀ Back</button>
+    </div>
+    <p id="sg-status" class="status"></p>
+    <p class="hint">Send opens your email app with your idea filled in, going to ephraim.wahlstedt@icloud.com. No email app? Press Copy and paste it into any email to that address.</p>
   </div>
 
   <div id="scr-settings" class="screen panel hidden">

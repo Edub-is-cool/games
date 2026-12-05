@@ -130,3 +130,10 @@ body:not(.guest) .guest-only { display: none; }
 .netinfo { font-size: 16px; opacity: 0.9; }
 .wide-cards { width: min(1100px, 94vw); }
 .small-looks { font-size: 11px; opacity: 0.8; text-align: center; display: block; }
+
+.suggest-form { display: flex; flex-direction: column; gap: 12px; width: min(620px, 90vw); }
+.suggest-form label { display: flex; flex-direction: column; gap: 6px; font-size: 16px; }
+.suggest-form select, .suggest-form textarea, .suggest-form input { font-family: var(--font); font-size: 17px; padding: 10px 12px; border-radius: 12px; border: 3px solid var(--ink); background: #fff; color: var(--ink); }
+.suggest-form textarea { resize: vertical; min-height: 110px; }
+.row-menu { flex-direction: row; flex-wrap: wrap; justify-content: center; }
+.row-menu button { font-size: 20px; padding: 10px 20px; }

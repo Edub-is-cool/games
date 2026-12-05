@@ -1003,20 +1003,25 @@ const furnace: ArenaDef = {
     b.box(pit.x + pit.w / 2 + 0.2, 0.02, pit.z, 0.4, 0.05, pit.d, stripe, { collide: false });
     const fireLight = new THREE.PointLight(0xff6a1a, 0, 16, 1.4); fireLight.position.set(pit.x, -0.5, pit.z); b.add(fireLight);
     const glowLight = new THREE.PointLight(0xffe2b0, 22, 20, 1.6); glowLight.position.set(0, 4, 3); b.add(glowLight);
-    // Two covers that slide apart sideways to open the pit.
+    // Two covers hinged on the pit's outer edges. They sit just below floor level (so they never overlap
+    // the floor) and swing down into the fire to open.
     const coverMat = toyMaterial(0x8a929c, { metalness: 0.7, roughness: 0.3 });
+    const CW = pit.w / 2 - 0.04, CD = pit.d - 0.06, CT = 0.22;
     const covers = [-1, 1].map((side) => {
-      const mesh = new THREE.Mesh(new RoundedBoxGeometry(pit.w / 2, 0.25, pit.d + 0.2, 3, 0.06), coverMat);
-      mesh.castShadow = true; mesh.receiveShadow = true; withOutline(mesh, 0.03);
-      // Grate lines on top.
+      const hingeX = pit.x + side * pit.w / 2;
+      const g = new THREE.Group(); g.position.set(hingeX, -0.02, pit.z); b.add(g);
+      const mesh = new THREE.Mesh(new RoundedBoxGeometry(CW, CT, CD, 3, 0.05), coverMat);
+      mesh.position.set(-side * CW / 2, -CT / 2, 0); mesh.castShadow = true; mesh.receiveShadow = true; withOutline(mesh, 0.03);
       for (let k = 1; k < 5; k++) {
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(pit.w / 2 - 0.3, 0.03, 0.08), toyMaterial(0x5a6068));
-        bar.position.set(0, 0.13, -pit.d / 2 + (k * pit.d) / 5); mesh.add(bar);
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(CW - 0.3, 0.03, 0.08), toyMaterial(0x5a6068));
+        bar.position.set(0, CT / 2 - 0.005, -CD / 2 + (k * CD) / 5); mesh.add(bar);
       }
-      const closedX = pit.x + side * pit.w / 4;
-      mesh.position.set(closedX, -0.125, pit.z);
-      const rb = b.kinematic(mesh, RAPIER.ColliderDesc.cuboid(pit.w / 4, 0.125, pit.d / 2 + 0.1));
-      return { mesh, rb, side, closedX };
+      g.add(mesh);
+      const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(hingeX, -0.02, pit.z));
+      rb.userData = { kind: 'world' } satisfies BodyTag;
+      physics.world.createCollider(RAPIER.ColliderDesc.cuboid(CW / 2, CT / 2, CD / 2).setTranslation(-side * CW / 2, -CT / 2, 0).setFriction(0.9).setCollisionGroups(worldGroups()), rb);
+      b.bodies.push(rb);
+      return { g, rb, side };
     });
     // Pipes, boilers and coal carts to climb on.
     const pipe = toyMaterial(0xc0753a, { metalness: 0.6, roughness: 0.35 });
@@ -1040,11 +1045,12 @@ const furnace: ArenaDef = {
         if (next !== state) { state = next; if (next === 'warn') fx.announce('🔥 The incinerator is opening!'); }
         const want = state === 'open' ? 1 : 0;
         open += (want - open) * Math.min(1, dt * 2.5);
-        const rattle = state === 'warn' ? Math.sin(t * 40) * 0.03 : 0;
+        // Warning: the covers judder a tiny bit downward (never up, so nobody trips on them).
+        const rattle = state === 'warn' ? Math.abs(Math.sin(t * 40)) * 0.04 : 0;
         for (const cv of covers) {
-          const x = cv.closedX + cv.side * open * (pit.w / 2 + 0.3);
-          cv.rb.setNextKinematicTranslation({ x, y: -0.125 + rattle, z: pit.z });
-          cv.mesh.position.set(cv.rb.translation().x, cv.rb.translation().y, pit.z);
+          const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), cv.side * (open * Math.PI * 0.52 + rattle));
+          cv.rb.setNextKinematicRotation(q);
+          cv.g.quaternion.copy(q);
         }
         fireLight.intensity = 10 + open * 45 + Math.sin(t * 17) * 5;
         flames.forEach((g, i) => g.children.forEach((f, j) => { f.scale.y = 0.8 + 0.35 * Math.sin(t * 9 + i * 1.3 + j * 1.7); }));
@@ -1399,4 +1405,120 @@ const subway: ArenaDef = {
   },
 };
 
-export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, pier, rafts, boat, recycler, furnace, hotdogs, subway];
+
+// ---------------- 11. Lava Island (volcano, lava waves) ----------------
+
+const volcano: ArenaDef = {
+  id: 'volcano', name: 'Lava Island', hazard: 'Lava waves flood the low ground: climb higher!',
+  sky: [0x2a1418, 0x8a3a2a, 0x4a2420],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const R = 11, STEP_R = 5.4, MESA_R = 3.8;
+    const rock = patternTexture('#5a4a44', '#4d3f3a', 10, 0.03, 'tiles');
+    const rockMat = (rep: number) => { const t = rock.clone(); t.needsUpdate = true; t.repeat.set(rep, rep); return toyMaterial(0xffffff, { map: t, roughness: 0.95, clearcoat: 0 }); };
+    // Three tiers: the low ground (floods in every wave), a raised ring, and the high center.
+    const base = b.cylinder(0, -0.6, 0, R, 1.2, rockMat(5), 56); withOutline(base, 0.05);
+    const step = b.cylinder(0, 0.3, 0, STEP_R, 0.6, rockMat(2.5), 40); withOutline(step, 0.04);
+    const mesa = b.cylinder(0, 0.6, 0, MESA_R, 1.2, rockMat(2), 36); withOutline(mesa, 0.04);
+    const under = new THREE.Mesh(new THREE.ConeGeometry(R + 0.3, 8, 56, 1, true), toyMaterial(0x3a2e2a, { clearcoat: 0 }));
+    under.rotation.x = Math.PI; under.position.y = -5; b.add(under);
+    // Glowing cracks on the rock.
+    const crackMat = new THREE.MeshBasicMaterial({ color: 0xff6a1a });
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + 0.2, r = 6.5 + (i % 3) * 1.4;
+      const crack = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.02, 0.08), crackMat);
+      crack.position.set(Math.cos(a) * r, 0.012, Math.sin(a) * r); crack.rotation.y = -a + 0.6; b.add(crack);
+    }
+    // Rocks to hide behind and a couple of loose volcanic boulders.
+    const boulder = (x: number, z: number, r: number, y = 0) => {
+      const m = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), toyMaterial(0x4a3d38, { roughness: 1, clearcoat: 0 }));
+      m.position.set(x, y + r * 0.6, z); m.castShadow = true; m.receiveShadow = true; withOutline(m, 0.03); b.add(m);
+      b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.ball(r * 0.9).setTranslation(x, y + r * 0.6, z).setCollisionGroups(worldGroups()), physics.ground));
+    };
+    boulder(-8, 3, 0.8); boulder(7.5, -4.5, 0.7); boulder(2, 8.5, 0.6); boulder(-1.5, -2, 0.5, 1.2);
+    b.ball(-6, 0.6, -5, 0x3a3030); b.ball(6, 0.6, 5, 0x3a3030); b.crate(4, 0.5, 2.5); b.barrel(-4, 0.6, 6.5, 0xe0533b);
+    // The lava sea, with rolling waves.
+    const lavaGeo = new THREE.PlaneGeometry(200, 200, 70, 70); lavaGeo.rotateX(-Math.PI / 2);
+    const lava = new THREE.Mesh(lavaGeo, new THREE.MeshStandardMaterial({ color: 0xd8440e, emissive: 0xc02a00, emissiveIntensity: 0.55, roughness: 0.6 }));
+    b.add(lava);
+    const lavaPos = lavaGeo.attributes.position as THREE.BufferAttribute;
+    const lavaBase = Float32Array.from(lavaPos.array as Float32Array);
+    const crust = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshBasicMaterial({ color: 0x2a0a00, transparent: true, opacity: 0.35, depthWrite: false }));
+    crust.rotation.x = -Math.PI / 2; b.add(crust);
+    const glow = new THREE.PointLight(0xff6a2a, 8, 26, 1.6); glow.position.set(0, 1, 0); b.add(glow);
+    // The volcano in the background, smoking and glowing.
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(30, 34, 24, 1, true), toyMaterial(0x3a2a26, { clearcoat: 0 }));
+    cone.position.set(-10, 6, -70); b.add(cone);
+    const crater = new THREE.Mesh(new THREE.CircleGeometry(6, 24), new THREE.MeshBasicMaterial({ color: 0xff7a1a }));
+    crater.rotation.x = -Math.PI / 2; crater.position.set(-10, 21.5, -70); b.add(crater);
+    for (let i = 0; i < 3; i++) {
+      const stream = new THREE.Mesh(new THREE.BoxGeometry(1.4, 30, 0.6), new THREE.MeshBasicMaterial({ color: 0xff6a10 }));
+      stream.position.set(-14 + i * 4, 6, -58 + i); stream.rotation.z = 0.5 - i * 0.45; stream.rotation.x = 0.55; b.add(stream);
+    }
+    // Lava waves: calm, then a rumble, then the lava surges up over the low ground. Every third wave is a big one.
+    const CYCLE = 14;
+    const lavaLevel = (t: number) => {
+      const c = t % CYCLE, n = Math.floor(t / CYCLE);
+      const peak = n % 3 === 2 ? 0.85 : 0.35; // big waves flood the raised ring too
+      const calm = -1.0;
+      if (c < 9) return calm;
+      if (c < 11) return calm + Math.sin((c - 9) * 6) * 0.06; // bubbling warning
+      if (c < 11.6) return calm + (peak - calm) * ((c - 11) / 0.6);
+      if (c < 13.2) return peak;
+      return peak + (calm - peak) * ((c - 13.2) / 0.8);
+    };
+    const waveInfo = (t: number) => ({ c: t % CYCLE, big: Math.floor(t / CYCLE) % 3 === 2 });
+    let level = -1, warned = -1, emberT = 0, lastT = 0;
+    const edgeDist = (p: THREE.Vector3) => {
+      const d = Math.hypot(p.x, p.z);
+      // When a wave is on its way, the low ground counts as dangerous (bots head uphill).
+      const { c, big } = waveInfo(lastT);
+      if (c > 8.5 && c < 13.5) return (big ? MESA_R : STEP_R) - 0.4 - d;
+      return R - d;
+    };
+    const spawns = [...ringSpawns(15, 8.2), ...ringSpawns(15, 6.5)].slice(0, 15);
+    return {
+      id: 'volcano', name: 'Lava Island', killY: -5, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns, edgeDist,
+      outMsg: (v, by) => (by ? `${by} tossed ${v} into the lava!` : `${v} got toasted by lava!`),
+      update(dt, t, fighters, fx) {
+        lastT = t;
+        level = lavaLevel(t);
+        const { c, big } = waveInfo(t);
+        const n = Math.floor(t / CYCLE);
+        if (c > 9 && warned !== n) { warned = n; fx.announce(big ? '🌋 BIG lava wave incoming! Get to the top!' : '🌋 Lava wave incoming! Get off the low ground!'); fx.sound('horn'); }
+        if (c > 9 && c < 11.6) fx.shake(0.05);
+        // Rolling waves on the surface, bigger while it surges.
+        const surge = c > 11 && c < 13.5 ? 0.25 : 0.1;
+        for (let i = 0; i < lavaPos.count; i++) {
+          const x = lavaBase[i * 3], z = lavaBase[i * 3 + 2];
+          lavaPos.setY(i, Math.sin(x * 0.3 + t * 1.6) * surge + Math.cos(z * 0.35 + t * 1.2) * surge * 0.8);
+        }
+        lavaPos.needsUpdate = true;
+        lavaGeo.computeVertexNormals();
+        lava.position.y = level; crust.position.y = level + 0.02;
+        (crust.material as THREE.MeshBasicMaterial).opacity = c < 9 ? 0.35 : 0.1;
+        glow.position.y = level + 1.5; glow.intensity = 8 + (level + 1) * 8 + Math.sin(t * 5) * 1.5;
+        // Embers.
+        emberT -= dt;
+        if (emberT <= 0) { emberT = 0.2; const a = Math.random() * Math.PI * 2, r = R + 1 + Math.random() * 6; fx.burst(new THREE.Vector3(Math.cos(a) * r, level + 0.2, Math.sin(a) * r), 0xffa040, 2); }
+        // Feet in the lava = out.
+        for (const f of fighters) {
+          if (!f.alive || f.removed) continue;
+          const p = f.pos();
+          if (p.y - 0.85 * f.s < level) {
+            fx.burst(p.clone(), 0xff7a1a, 22);
+            fx.eliminate(f, 'lava');
+          }
+        }
+        for (const pr of b.props) {
+          const tp = pr.rb.translation();
+          if (tp.y < level) { pr.rb.setTranslation({ x: (Math.random() - 0.5) * 3, y: 3, z: (Math.random() - 0.5) * 3 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); }
+        }
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, pier, rafts, boat, recycler, furnace, hotdogs, subway];

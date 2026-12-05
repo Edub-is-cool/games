@@ -17,6 +17,7 @@ const COLOR_NAMES: Record<number, string> = {
 const PALETTE = [0xff5d73, 0xff9f43, 0xffd23f, 0x7bd389, 0x2ec4b6, 0x4dabf7, 0x7c6cff, 0xc77dff, 0xff7eb6, 0xf8f9fa, 0x8d6e63, 0x37d67a];
 const BOT_NAMES = ['Bonkers', 'Wobbles', 'Noodle', 'Biscuit', 'Pudding', 'Turbo', 'Mochi', 'Gizmo'];
 const MAX = 8;
+const SUGGEST_EMAIL = 'ephraim.wahlstedt@icloud.com'; // where Recommendations go (visible in the page)
 
 interface LobbyPlayer { deviceId: string; remote?: string; name: string; custom: boolean; color: number; team: number; hat: Hat; face: Face; outfit: Outfit; row: number; }
 
@@ -29,7 +30,7 @@ const BOT_LOOKS: { hat: Hat; face: Face; outfit: Outfit }[] = [
 ];
 const cycle = <T,>(list: T[], v: T, dir = 1) => list[(list.indexOf(v) + dir + list.length) % list.length];
 
-type Screen = 'title' | 'lobby' | 'controls' | 'settings' | 'online' | 'game' | 'results' | 'netlobby';
+type Screen = 'title' | 'lobby' | 'controls' | 'settings' | 'online' | 'game' | 'results' | 'netlobby' | 'suggest';
 
 // A simple focus list for a menu panel.
 class FocusList {
@@ -84,7 +85,7 @@ export class UI {
   controlsLayout: PadLayout = 'xbox';
 
   constructor(public r: Renderer) {
-    for (const id of ['title', 'lobby', 'controls', 'settings', 'online', 'results', 'pause', 'netlobby', 'netpause']) {
+    for (const id of ['title', 'lobby', 'controls', 'settings', 'online', 'results', 'pause', 'netlobby', 'netpause', 'suggest']) {
       this.panels[id] = this.el('scr-' + id);
       this.focus[id] = new FocusList(this.panels[id]);
     }
@@ -172,6 +173,9 @@ export class UI {
       case 'net-resume': this.netPaused = false; this.panels.netpause.classList.add('hidden'); break;
       case 'net-leave': this.leaveOnline('You left the game.'); break;
       case 'controls': this.show('controls'); break;
+      case 'suggest': this.show('suggest'); this.el('sg-status').textContent = ''; break;
+      case 'sg-send': this.sendSuggestion(); break;
+      case 'sg-copy': this.copySuggestion(); break;
       case 'settings': this.show('settings'); break;
       case 'back': if (this.screen === 'lobby' && this.net) this.stopHosting(); this.show('title'); break;
       case 'quality': {
@@ -531,6 +535,37 @@ export class UI {
     this.el('controls-tabs').innerHTML = tabs;
     this.el('controls-table').innerHTML = `<tr><th></th><th>${LAYOUT_NAMES[L]} controller</th><th>Keyboard (WASD)</th><th>Keyboard (arrows)</th></tr>` +
       rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('');
+  }
+
+  // ---------------- recommendations (sent by email) ----------------
+
+  private suggestionText(): { subject: string; body: string } | null {
+    const text = (this.el('sg-text') as HTMLTextAreaElement).value.trim();
+    if (!text) { this.el('sg-status').textContent = 'Write your idea first!'; return null; }
+    const kind = (this.el('sg-kind') as HTMLSelectElement).value;
+    const name = (this.el('sg-name') as HTMLInputElement).value.trim();
+    return {
+      subject: `Knockout Party idea: ${kind}`,
+      body: `${text}\n\n— ${name || 'Anonymous'}\n(Sent from the Knockout Party Recommendations screen)`,
+    };
+  }
+
+  private sendSuggestion() {
+    const sg = this.suggestionText();
+    if (!sg) return;
+    window.location.href = `mailto:${SUGGEST_EMAIL}?subject=${encodeURIComponent(sg.subject)}&body=${encodeURIComponent(sg.body)}`;
+    this.el('sg-status').textContent = 'Your email app should open with your idea filled in. Press send there. Thanks!';
+  }
+
+  private async copySuggestion() {
+    const sg = this.suggestionText();
+    if (!sg) return;
+    try {
+      await navigator.clipboard.writeText(`To: ${SUGGEST_EMAIL}\nSubject: ${sg.subject}\n\n${sg.body}`);
+      this.el('sg-status').textContent = `Copied! Paste it into an email to ${SUGGEST_EMAIL}.`;
+    } catch {
+      this.el('sg-status').textContent = `Couldn't copy automatically. Email your idea to ${SUGGEST_EMAIL}.`;
+    }
   }
 
   // ---------------- online: hosting ----------------

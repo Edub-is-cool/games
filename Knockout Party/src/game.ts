@@ -239,7 +239,7 @@ export class Match {
         sound: (name) => this.snd(name as keyof typeof sfx),
         splash: (at, big) => { this.particles.burst(at, 0xdff4ff, big ? 16 : 6, big ? 5 : 2.5, 'puff'); },
         burst: (at, color, n) => this.particles.burst(at, color, n, 4),
-        eliminate: (f, how) => { this.eliminate(f, how); if (how === 'burn' || how === 'grind' || how === 'acid' || how === 'train') { this.snd('crush'); this.shake(0.5); } if (how === 'shark') { this.snd('chomp'); this.shake(0.4); } },
+        eliminate: (f, how) => { this.eliminate(f, how); if (how === 'burn' || how === 'grind' || how === 'acid' || how === 'train' || how === 'lava') { this.snd('crush'); this.shake(0.5); } if (how === 'shark') { this.snd('chomp'); this.shake(0.4); } },
       });
       this.physics.step();
     }

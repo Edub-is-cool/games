@@ -84,7 +84,7 @@ const mouse = { left: false, right: false, tapL: false, tapR: false };
 let tabHeld = false;
 
 window.addEventListener('keydown', (e) => {
-  if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) return; // typing in a box isn't game input
   keys.add(e.code);
   tapped.add(e.code);
   if (e.code === 'Tab' || e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();

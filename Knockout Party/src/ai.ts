@@ -71,12 +71,12 @@ export class Bot {
     if (f.isKO()) { inp.armL = inp.armR = false; inp.moveX = inp.moveY = 0; return; }
 
     // In the water (or down on the subway tracks): head for the edge, reach for it, and climb out once holding on.
-    if (f.swimming || (arena.climbOut && me.y < -0.4 && arena.edgeDist(me) < 0.5)) {
+    if (f.swimming || (arena.climbOut && me.y < (arena.floorY ?? 0) + 0.5 && arena.edgeDist(me) < 0.5)) {
       const dir = safeDir(arena, me);
       inp.moveX = dir.x; inp.moveY = -dir.z;
       // Hold jump and swap hands to climb out hand over hand: one hand always stays on
-      // while the other lets go and grabs again (L, R, L, R).
-      inp.jump = true;
+      // while the other lets go and grabs again (L, R, L, R). Not holding anything: keep jumping at the edge.
+      inp.jump = f.holdingAnything() || performance.now() % 600 < 300;
       if (f.holdingAnything()) {
         this.punchT -= dt;
         if (this.punchT <= 0) { this.punchT = 0.3; this.climbPhase = (this.climbPhase + 1) % 4; }
@@ -102,7 +102,7 @@ export class Bot {
     if (this.pauseT <= 0 && Math.random() < T.pause * dt) this.pauseT = 0.6 + Math.random() * 1.2;
     this.close = false;
     // Don't follow someone down onto the subway tracks: wait on the platform for them instead.
-    if (arena.climbOut && this.target && this.target.pos().y < -0.5 && me.y > -0.3) this.target = null;
+    if (arena.climbOut && this.target && this.target.pos().y < (arena.floorY ?? 0) + 0.5 && me.y > (arena.floorY ?? 0) + 0.7) this.target = null;
     const edge = arena.edgeDist(me);
     this.crossing = !!this.target && !f.isHolding() && pathTo(arena, me, this.target.pos()) === 'gap';
     let goal: THREE.Vector3 | null = null;

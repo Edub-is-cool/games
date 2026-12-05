@@ -1,6 +1,6 @@
 // Match flow: rounds for Brawl and Crews, waves for Horde.
 import * as THREE from 'three';
-import { Physics, STEP, MAX_FIGHTERS } from './physics';
+import { Physics, STEP, MAX_FIGHTERS, GRAVITY } from './physics';
 import { Fighter, FighterContext, FighterSpec } from './fighter';
 import type { Hat, Face, Outfit } from './cosmetics';
 import { ARENAS, ArenaDef, ArenaInstance } from './arenas';
@@ -111,6 +111,7 @@ export class Match {
     this.arenaDef = this.pickArena();
     this.lastArena = this.arenaDef.id;
     this.arena = this.arenaDef.build(this.physics, this.r.scene);
+    this.physics.world.gravity = { x: 0, y: this.arenaDef.gravity ?? GRAVITY, z: 0 };
     this.emit?.({ t: 'round', arena: this.arenaDef.id });
     this.r.setSky(...this.arenaDef.sky);
     this.simT = 0; this.roundT = 0; this.acc = 0;
@@ -211,6 +212,7 @@ export class Match {
         if (this.cfg.demo && Math.random() < 0.002) f.input.jump = true;
       } else if (f.spec.deviceId) {
         const d = device(f.spec.deviceId) ?? (this.netInput ? { input: this.netInput(f.spec.deviceId) } : undefined);
+        f.layoutSharesLift = (d as { layout?: string } | undefined)?.layout === 'switch';
         if (d?.input) {
           // If no physics step ran since the last frame (fast monitors), keep presses so taps aren't lost.
           const keep = this.unstepped;
@@ -237,6 +239,7 @@ export class Match {
         announce: (t) => { if (!this.cfg.demo) this.toast(t); },
         roundTime: () => this.roundT,
         sound: (name) => this.snd(name as keyof typeof sfx),
+        draw: () => { if (this.phase === 'fight' && this.cfg.mode !== 'horde') this.finishRound(undefined); },
         splash: (at, big) => { this.particles.burst(at, 0xdff4ff, big ? 16 : 6, big ? 5 : 2.5, 'puff'); },
         burst: (at, color, n) => this.particles.burst(at, color, n, 4),
         eliminate: (f, how) => { this.eliminate(f, how); if (how === 'burn' || how === 'grind' || how === 'acid' || how === 'train' || how === 'lava') { this.snd('crush'); this.shake(0.5); } if (how === 'shark') { this.snd('chomp'); this.shake(0.4); } },

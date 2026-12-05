@@ -74,6 +74,8 @@ export class Fighter {
   group = new THREE.Group();
   label: CSS2DObject;
   labelEl: HTMLDivElement;
+  badge: CSS2DObject;
+  badgeEl: HTMLDivElement;
   input: FighterInput = emptyInput();
   prev: FighterInput = emptyInput();
   facing = new THREE.Vector3(0, 0, 1);
@@ -96,6 +98,7 @@ export class Fighter {
   phase = 0;
   grabbedBy = 0;
   superHeadbutt = false; // easter egg
+  layoutSharesLift = false; // set for Switch players: Y is both headbutt and lift
   sincePunch = 9;   // seconds since the last punch (either hand)
   throwPower = 1;   // bots throw weaker than people
   throwAim = 0;     // random sideways error on throws (radians)
@@ -121,7 +124,8 @@ export class Fighter {
     this.power = this.kind === 'boss' ? 1.8 : this.kind === 'goon' ? 0.8 : 1;
     this.toughness = this.kind === 'boss' ? 3 : this.kind === 'goon' ? 0.9 : 1;
     // Easter egg: a player named "Da (fake) Queen" has a super headbutt.
-    this.superHeadbutt = !spec.isBot && spec.name.trim().toLowerCase() === 'da (fake) queen';
+    // (Forgiving: only the letters count, so capitals, spaces and brackets don't matter.)
+    this.superHeadbutt = !spec.isBot && spec.name.toLowerCase().replace(/[^a-z]/g, '') === 'dafakequeen';
     this.facing.set(Math.sin(yaw), 0, Math.cos(yaw));
     this.build(pos, yaw);
     this.buildMeshes();
@@ -134,6 +138,13 @@ export class Fighter {
     this.label = new CSS2DObject(this.labelEl);
     this.label.position.set(0, 0.62 * this.s, 0);
     this.head.mesh.add(this.label);
+    // A big badge over the head (used for the boxing ring-out countdown).
+    this.badgeEl = document.createElement('div');
+    this.badgeEl.className = 'badge';
+    this.badge = new CSS2DObject(this.badgeEl);
+    this.badge.position.set(0, 0.95 * this.s, 0);
+    this.badge.visible = false;
+    this.head.mesh.add(this.badge);
     this.label.visible = false;
   }
 
@@ -198,6 +209,12 @@ export class Fighter {
     this.syncMeshes();
   }
 
+  // Show big text over the head (or hide it with null).
+  setBadge(text: string | null) {
+    this.badge.visible = !!text;
+    if (text && this.badgeEl.textContent !== text) this.badgeEl.textContent = text;
+  }
+
   setColor(hex: number) {
     this.color = hex;
     this.visual.main.color.set(hex);
@@ -237,6 +254,15 @@ export class Fighter {
     return new THREE.Vector3(lx, ly, lz).applyQuaternion(q4(part.rb.rotation())).add(v3(part.rb.translation()));
   }
   handPos(a: Arm) { return this.worldPoint(a.part, 0, -P.arm.top * this.s); }
+  // Points that are hitting right now (fists mid-punch, foot mid-kick, head mid-headbutt): used by arena objects like vines.
+  strikePoints(): THREE.Vector3[] {
+    if (!this.alive || this.removed) return [];
+    const pts: THREE.Vector3[] = [];
+    for (const a of this.arms) if (a.punchT > 0) pts.push(this.handPos(a));
+    if (this.kickT > 0) pts.push(this.footPos(this.legs[1]));
+    if (this.hbT >= HB_WIND && this.hbT < HB_WIND + HB_STRIKE) pts.push(this.headPos());
+    return pts;
+  }
   footPos(l: Part) { return this.worldPoint(l, 0, -P.leg.top * this.s); }
 
   private pointVel(part: Part, p: THREE.Vector3) {
@@ -261,7 +287,7 @@ export class Fighter {
     if (!this.alive) return;
     this.ctxFighters = ctx.fighters;
     const inp = this.input, prev = this.prev;
-    const s = this.s, M = this.totalMass, g = -GRAVITY;
+    const s = this.s, M = this.totalMass, g = -this.physics.world.gravity.y; // arenas can change gravity (the moon)
     const rb = this.body.rb;
 
     this.sinceHit += dt;
@@ -298,7 +324,8 @@ export class Fighter {
     if (this.swimming || !airborne) {
       if (this.falling && !this.swimming && toi < 50) {
         const drop = this.peakY - (p.y - toi + standH); // how far above standing height we were
-        if (drop > 1.8 * s && !ko && this.fallSafeT <= 0) { this.knockOut(2.5); ctx.onFallKO(this, p.clone()); }
+        // Landing hurts less in low gravity (the moon).
+        if (drop * (g / -GRAVITY) > 1.8 * s && !ko && this.fallSafeT <= 0) { this.knockOut(2.5); ctx.onFallKO(this, p.clone()); }
       }
       this.falling = false;
       this.peakY = p.y;
@@ -408,7 +435,9 @@ export class Fighter {
 
     // --- headbutt: wind up (lean back), lunge head-first, then recover. No punching or another
     // headbutt until it's over, so it can't be spammed. ---
-    if (inp.headbutt && !prev.headbutt && this.headbuttCd <= 0 && this.hbT < 0 && strength > 0.5) {
+    // (Lifting what you're holding takes priority over a headbutt on a shared button, like Switch Y.)
+    const liftingSomething = inp.lift && this.holdingAnything();
+    if (inp.headbutt && !prev.headbutt && this.headbuttCd <= 0 && this.hbT < 0 && strength > 0.5 && !(liftingSomething && this.layoutSharesLift)) {
       this.hbT = 0; this.headbuttCd = HB_END + 0.25; this.headbuttHits.clear();
       this.headbuttMomentum = Math.max(0, v.x * this.facing.x + v.z * this.facing.z); // run into it for a harder hit
       this.head.rb.applyImpulse(this.facing.clone().multiplyScalar(-1.6 * this.head.mass * Math.sqrt(s)), true); // pull the head back
@@ -736,6 +765,8 @@ export class Fighter {
     this.dropAll();
     this.head.mesh.remove(this.label);
     this.labelEl.remove();
+    this.head.mesh.remove(this.badge);
+    this.badgeEl.remove();
     for (const p of this.parts) this.physics.world.removeRigidBody(p.rb);
     scene.remove(this.group);
     this.group.traverse((o) => {

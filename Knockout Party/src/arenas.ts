@@ -16,9 +16,11 @@ export interface ArenaInstance {
   props: Prop[];
   edgeDist(p: THREE.Vector3): number;     // distance to the nearest deadly spot (edge, water, pit, fire); < 0 means in it
   outMsg?(victim: string, by: string | null, how?: string): string; // kill-feed text for this arena
+  state?: unknown;           // arena internals, for debugging from the console
   movers?: THREE.Object3D[]; // things the host moves that online players need to see in the same place (sharks)
   indoor?: boolean;
-  climbOut?: boolean; // bots that end up below the floor (subway tracks) climb back up
+  climbOut?: boolean; // bots that end up below the floor (subway tracks, outside the boxing ring) climb back up
+  floorY?: number;    // height of the main floor (the boxing ring is raised)
   update(dt: number, t: number, fighters: Fighter[], fx: ArenaFx): void;
   dispose(): void;
 }
@@ -32,6 +34,7 @@ export interface ArenaFx {
   eliminate(f: Fighter, how: string): void;
   roundTime(): number; // seconds into the current round (or Horde wave)
   sound(name: string): void;
+  draw(): void; // end the round as a draw (jungle platform fell)
 }
 
 export interface ArenaDef {
@@ -39,6 +42,7 @@ export interface ArenaDef {
   name: string;
   hazard: string;
   sky: [number, number, number]; // top, bottom, fog
+  gravity?: number;              // world gravity (default -20; the moon is lower)
   build(physics: Physics, scene: THREE.Scene): ArenaInstance;
 }
 
@@ -281,18 +285,18 @@ const conveyor: ArenaDef = {
     b.box(acid.x, -1.5, acid.z - acid.d / 2 - 0.1, acid.w, 3, 0.2, pitWall, { collide: false });
     b.box(acid.x, -1.5, acid.z + acid.d / 2 + 0.1, acid.w, 3, 0.2, pitWall, { collide: false });
     b.box(acid.x - acid.w / 2 - 0.1, -1.5, acid.z, 0.2, 3, acid.d, pitWall, { collide: false });
-    const goo = new THREE.Mesh(new THREE.PlaneGeometry(acid.w, acid.d, 20, 30), new THREE.MeshPhysicalMaterial({ color: 0x7dff3a, emissive: 0x3cff00, emissiveIntensity: 0.9, roughness: 0.2, clearcoat: 1, transparent: true, opacity: 0.92 }));
+    const goo = new THREE.Mesh(new THREE.PlaneGeometry(acid.w, acid.d, 20, 30), new THREE.MeshPhysicalMaterial({ color: 0x5cbf2a, emissive: 0x2a9a00, emissiveIntensity: 0.3, roughness: 0.25, clearcoat: 1, transparent: true, opacity: 0.92 }));
     goo.rotation.x = -Math.PI / 2; goo.position.set(acid.x, -1.1, acid.z); b.add(goo);
     const gooPos = goo.geometry.attributes.position as THREE.BufferAttribute;
     const gooBase = Float32Array.from(gooPos.array as Float32Array);
-    const acidLight = new THREE.PointLight(0x6dff2a, 22, 10, 1.6); acidLight.position.set(acid.x, 0.5, acid.z); b.add(acidLight);
+    const acidLight = new THREE.PointLight(0x6dff2a, 6, 9, 1.8); acidLight.position.set(acid.x, 0.5, acid.z); b.add(acidLight);
     const rimTex = patternTexture('#ffcc00', '#222222', 12, 0.01, 'checker'); rimTex.repeat.set(5, 0.3);
     const rim = toyMaterial(0xffffff, { map: rimTex });
     b.box(acid.x, 0.03, acid.z - acid.d / 2 - 0.2, acid.w + 0.8, 0.05, 0.4, rim, { collide: false });
     b.box(acid.x, 0.03, acid.z + acid.d / 2 + 0.2, acid.w + 0.8, 0.05, 0.4, rim, { collide: false });
     b.box(acid.x - acid.w / 2 - 0.2, 0.03, acid.z + 2.4, 0.4, 0.05, 3.2, rim, { collide: false });
     b.box(acid.x - acid.w / 2 - 0.2, 0.03, acid.z - 2.4, 0.4, 0.05, 3.2, rim, { collide: false });
-    const sign = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.9, 0.12, 2, 0.06), toyMaterial(0x7dff3a, { emissive: 0x2a8a00 }));
+    const sign = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.9, 0.12, 2, 0.06), toyMaterial(0x6abf3a, { emissive: 0x143f00 }));
     sign.position.set(acid.x, 3, D / 2 - 0.4 - D + 0.6); b.add(sign);
     // Machinery to climb on.
     const mach = toyMaterial(0xf2a541, { metalness: 0.2 });
@@ -335,7 +339,7 @@ const conveyor: ArenaDef = {
         gooPos.needsUpdate = true;
         bubbleT -= dt;
         if (bubbleT <= 0) { bubbleT = 0.25; fx.burst(new THREE.Vector3(acid.x + (Math.random() - 0.5) * acid.w, -1, acid.z + (Math.random() - 0.5) * acid.d), 0x9dff5a, 2); }
-        acidLight.intensity = 20 + Math.sin(t * 3) * 4;
+        acidLight.intensity = 6 + Math.sin(t * 3) * 1.2;
         // Anyone who falls in the acid is out.
         for (const f of fighters) {
           if (!f.alive || f.removed) continue;
@@ -1521,4 +1525,332 @@ const volcano: ArenaDef = {
   },
 };
 
-export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, pier, rafts, boat, recycler, furnace, hotdogs, subway];
+
+// ---------------- 12. The Big Ring (boxing: knocked out of the ring = 3 seconds to get back in) ----------------
+
+const ring: ArenaDef = {
+  id: 'ring', name: 'The Big Ring', hazard: 'Out of the ring? 3 seconds to get back in!',
+  sky: [0x14121c, 0x2a2438, 0x1e1a28],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const W = 26, D = 18, RS = 10, RH = 0.6; // room size, ring size, ring height
+    const ringRect: Rect = { x: 0, z: 0, w: RS, d: RS };
+    // Arena floor and room.
+    b.box(0, -0.5, 0, W, 1, D, toyMaterial(0x2b2a33, { roughness: 0.9, clearcoat: 0 }), { square: true });
+    room(b, W, D, toyMaterial(0x3a3448, { roughness: 0.9, clearcoat: 0 }), toyMaterial(0xd6372e));
+    // The ring: a raised canvas with a logo, corner posts and ropes (the ropes are just for show).
+    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 256;
+    const g2 = canvas.getContext('2d')!;
+    g2.fillStyle = '#cfc8b8'; g2.fillRect(0, 0, 256, 256);
+    g2.fillStyle = '#d6372e'; g2.beginPath(); g2.arc(128, 128, 54, 0, Math.PI * 2); g2.fill();
+    g2.fillStyle = '#ffd23f'; g2.font = 'bold 34px sans-serif'; g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillText('KO!', 128, 130);
+    const canvasTex = new THREE.CanvasTexture(canvas); canvasTex.colorSpace = THREE.SRGBColorSpace;
+    b.box(0, RH / 2, 0, RS, RH, RS, toyMaterial(0xffffff, { map: canvasTex, roughness: 0.8, clearcoat: 0 }), { square: true });
+    const skirt = toyMaterial(0x1f3d7a, { roughness: 0.8, clearcoat: 0 });
+    for (const [x, z, w, d] of [[0, RS / 2 + 0.02, RS, 0.04], [0, -RS / 2 - 0.02, RS, 0.04], [RS / 2 + 0.02, 0, 0.04, RS], [-RS / 2 - 0.02, 0, 0.04, RS]]) b.box(x, RH / 2, z, w, RH - 0.02, d, skirt, { collide: false, square: true });
+    const postMat = [toyMaterial(0xd6372e), toyMaterial(0x3d8bff), toyMaterial(0xe9e4d8), toyMaterial(0xe9e4d8)];
+    const corners = [[-1, -1], [1, 1], [1, -1], [-1, 1]];
+    corners.forEach(([sx, sz], i) => {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1.5, 12), postMat[i]);
+      post.position.set(sx * RS / 2, RH + 0.75, sz * RS / 2); post.castShadow = true; withOutline(post, 0.025); b.add(post);
+      const pad = new THREE.Mesh(new RoundedBoxGeometry(0.4, 1.1, 0.4, 2, 0.08), postMat[i]);
+      pad.position.set(sx * (RS / 2 - 0.15), RH + 0.75, sz * (RS / 2 - 0.15)); b.add(pad);
+    });
+    const ropeMat = toyMaterial(0xf2f2f2, { roughness: 0.5 });
+    for (const h of [0.55, 0.95, 1.35]) {
+      for (const [x, z, len, rotY] of [[0, RS / 2, RS, 0], [0, -RS / 2, RS, 0], [RS / 2, 0, RS, Math.PI / 2], [-RS / 2, 0, RS, Math.PI / 2]] as [number, number, number, number][]) {
+        const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, len, 8), ropeMat);
+        rope.rotation.z = Math.PI / 2; rope.rotation.y = rotY; rope.position.set(x, RH + h, z); b.add(rope);
+      }
+    }
+    // Crowd stands all round (rows of little fans).
+    const fanCols = [0xff5d73, 0x4dabf7, 0xffd23f, 0x7bd389, 0xc77dff, 0xff9f43, 0xf8f9fa];
+    const fans: THREE.Mesh[] = [];
+    for (let row = 0; row < 3; row++) {
+      const stand = new THREE.Mesh(new THREE.BoxGeometry(W - 1, 0.6, 1), toyMaterial(0x4a4458));
+      stand.position.set(0, 0.3 + row * 0.6, -D / 2 + 0.5 + row * 0.9 - 2.4 + 2.4); stand.position.z = -D / 2 + 0.6 + row * 0.95; stand.position.y = 0.3 + row * 0.6; b.add(stand);
+      for (let i = 0; i < 22; i++) {
+        const fan = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.25, 4, 8), toyMaterial(fanCols[(i * 3 + row) % fanCols.length]));
+        fan.position.set(-W / 2 + 1.2 + i * ((W - 2.4) / 21), 0.95 + row * 0.6, stand.position.z); fan.userData.base = fan.position.y; b.add(fan); fans.push(fan);
+      }
+    }
+    // Spotlights over the ring.
+    for (const [x, z] of [[-3, -3], [3, 3], [3, -3], [-3, 3]]) { const l = new THREE.PointLight(0xfff2d8, 4, 14, 1.8); l.position.set(x, 5, z); b.add(l); }
+    b.crate(-9, 0.5, 5); b.crate(9.5, 0.5, -1); b.barrel(-10, 0.6, -2, 0xd6372e); b.barrel(10, 0.6, 5.5, 0x3d8bff);
+    const outT = new Map<number, number>();
+    const inRing = (p: THREE.Vector3) => Math.abs(p.x) < RS / 2 && Math.abs(p.z) < RS / 2 && p.y > RH + 0.3;
+    const spawns = ringSpawns(15, 3.2).map((p) => p.setY(RH + 0.1));
+    let cheerT = 0;
+    return {
+      id: 'ring', name: 'The Big Ring', killY: -6, center: new THREE.Vector3(0, RH, 0), props: b.props, indoor: true, climbOut: true, floorY: RH,
+      spawns,
+      edgeDist: (p) => rectEdgeDist(p, [ringRect]),
+      outMsg: (v, by) => (by ? `${by} knocked ${v} out of the ring!` : `${v} got counted out!`),
+      update(dt, t, fighters, fx) {
+        // The crowd bounces, more when someone's out of the ring.
+        cheerT = Math.max(0, cheerT - dt);
+        for (let i = 0; i < fans.length; i++) fans[i].position.y = fans[i].userData.base + Math.abs(Math.sin(t * (cheerT > 0 ? 10 : 3) + i)) * (cheerT > 0 ? 0.25 : 0.06);
+        // Out of the ring: count 3, 2, 1, then you're out.
+        for (const f of fighters) {
+          if (!f.alive || f.removed) { f.setBadge(null); continue; }
+          const p = f.pos();
+          if (inRing(p)) {
+            if (outT.has(f.id)) { outT.delete(f.id); f.setBadge(null); }
+            continue;
+          }
+          const n = (outT.get(f.id) ?? 0) + dt;
+          outT.set(f.id, n);
+          cheerT = 1;
+          const left = 3 - n;
+          f.setBadge(left > 0 ? String(Math.ceil(left)) : null);
+          if (left <= 0) { outT.delete(f.id); fx.burst(p.clone(), 0xffd23f, 14); fx.eliminate(f, 'ringout'); }
+        }
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+
+// ---------------- 13. Moon Base (low gravity, meteor showers) ----------------
+
+const moon: ArenaDef = {
+  id: 'moon', name: 'Moon Base', hazard: 'Low gravity, and watch out for meteors!',
+  sky: [0x02030a, 0x0a0c1c, 0x05060c],
+  gravity: -5.5,
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const R = 13;
+    const dust = patternTexture('#a9abb2', '#9c9ea6', 10, 0.04, 'checker'); dust.repeat.set(5, 5);
+    const ground = b.cylinder(0, -0.6, 0, R, 1.2, toyMaterial(0xffffff, { map: dust, roughness: 1, clearcoat: 0 }), 64);
+    withOutline(ground, 0.05);
+    const under = new THREE.Mesh(new THREE.SphereGeometry(R, 40, 20, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), toyMaterial(0x7d7f88, { clearcoat: 0 }));
+    under.scale.y = 0.5; under.position.y = -1.2; b.add(under);
+    // Craters: raised rims (solid little bumps) round darker dips.
+    const rimMat = toyMaterial(0x8e9098, { roughness: 1, clearcoat: 0 });
+    const dipMat = new THREE.MeshStandardMaterial({ color: 0x80828a, roughness: 1 });
+    for (const [cx, cz, cr] of [[-6, -4, 2.2], [5.5, 5, 1.8], [7, -6, 1.4], [-4, 7, 1.5]] as [number, number, number][]) {
+      const dip = new THREE.Mesh(new THREE.CircleGeometry(cr, 24), dipMat);
+      dip.rotation.x = -Math.PI / 2; dip.position.set(cx, 0.01, cz); b.add(dip);
+      const n = Math.round(cr * 7);
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        const bump = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), rimMat);
+        bump.scale.y = 0.55; bump.position.set(cx + Math.cos(a) * cr, 0.05, cz + Math.sin(a) * cr); bump.receiveShadow = true; b.add(bump);
+      }
+      b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cylinder(0.12, cr + 0.2).setTranslation(cx, 0.0, cz).setCollisionGroups(worldGroups()), physics.ground));
+    }
+    // A lunar lander to climb on, and a flag.
+    const gold = toyMaterial(0xffc93c, { metalness: 0.6, roughness: 0.3 });
+    const silver = toyMaterial(0xd8dce4, { metalness: 0.6, roughness: 0.3 });
+    const lander = b.box(1, 1.6, -2.5, 2.2, 1.2, 2.2, gold, { outline: true });
+    lander.rotation.y = 0.4;
+    const cabin = new THREE.Mesh(new RoundedBoxGeometry(1.6, 1, 1.6, 3, 0.15), silver); cabin.position.set(1, 2.7, -2.5); cabin.rotation.y = 0.4; cabin.castShadow = true; withOutline(cabin, 0.03); b.add(cabin);
+    b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cuboid(0.8, 0.5, 0.8).setTranslation(1, 2.7, -2.5).setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.4)).setCollisionGroups(worldGroups()), physics.ground));
+    for (const [lx, lz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.4, 8), silver);
+      const ox = 1 + lx * 1.25, oz = -2.5 + lz * 1.25;
+      leg.position.set(ox, 0.6, oz); leg.rotation.set(lz * 0.35, 0, -lx * 0.35); b.add(leg);
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.3, 0.08, 12), silver); foot.position.set(ox + lx * 0.2, 0.04, oz + lz * 0.2); b.add(foot);
+    }
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.6, 8), silver); pole.position.set(-3, 1.3, 2); b.add(pole);
+    const flagMat = toyMaterial(0xff5d73, { side: THREE.DoubleSide });
+    const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.75), flagMat); flag.position.set(-2.4, 2.2, 2); b.add(flag);
+    // Moon rocks and a crate (they fly a long way in low gravity).
+    b.ball(4, 0.6, -0.5, 0x8a8c94); b.ball(-6.5, 0.6, 1, 0x8a8c94); b.crate(-1, 0.5, 5); b.crate(8, 0.5, 1.5, 0.6);
+    // Space: stars and the Earth.
+    const starGeo = new THREE.BufferGeometry();
+    const pts = new Float32Array(1500 * 3);
+    for (let i = 0; i < 1500; i++) {
+      const v = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.9 - 0.15, Math.random() - 0.5).normalize().multiplyScalar(250);
+      pts.set([v.x, v.y, v.z], i * 3);
+    }
+    starGeo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+    b.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 1.3, sizeAttenuation: false, fog: false })));
+    const earth = new THREE.Mesh(new THREE.SphereGeometry(18, 40, 24), new THREE.MeshStandardMaterial({ color: 0x2f7fe0, emissive: 0x0a2a60, roughness: 0.6, fog: false }));
+    earth.position.set(60, 40, -160); b.add(earth);
+    for (let i = 0; i < 6; i++) {
+      const land = new THREE.Mesh(new THREE.SphereGeometry(18.2, 20, 12, i, 0.7, 0.6 + i * 0.25, 0.5), new THREE.MeshStandardMaterial({ color: 0x3fae5a, emissive: 0x0a3010, fog: false }));
+      land.position.copy(earth.position); b.add(land);
+    }
+    // Meteors: a red target shows where one will land, then it crashes down.
+    const meteors = [0, 1, 2].map(() => {
+      const m = new THREE.Mesh(new THREE.DodecahedronGeometry(0.55, 0), toyMaterial(0x5a3a2a, { emissive: 0xff5010, emissiveIntensity: 0.6 }));
+      m.position.set(0, -50, 0); b.add(m);
+      const target = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.3, 28), new THREE.MeshBasicMaterial({ color: 0xff3030, transparent: true, opacity: 0, depthWrite: false }));
+      target.rotation.x = -Math.PI / 2; b.add(target);
+      return { m, target, at: new THREE.Vector3(), t: -1 };
+    });
+    let nextShower = 8, warned = false;
+    return {
+      movers: meteors.map((x) => x.m),
+      id: 'moon', name: 'Moon Base', killY: -10, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: ringSpawns(15, 6.5),
+      edgeDist: (p) => R - Math.hypot(p.x, p.z),
+      outMsg: (v, by, how) => how === 'meteor' ? `${v} got flattened by a meteor!` : (by ? `${by} launched ${v} into space!` : `${v} floated off into space!`),
+      update(dt, t, fighters, fx) {
+        flag.rotation.y = Math.sin(t * 1.5) * 0.15;
+        earth.rotation.y += dt * 0.02;
+        // A meteor shower every ~12 s: three meteors, one after another.
+        if (t > nextShower - 1.5 && !warned && fighters.length) { warned = true; fx.announce('☄️ Meteor shower!'); }
+        if (t > nextShower) {
+          nextShower = t + 12; warned = false;
+          meteors.forEach((me, i) => {
+            const alive = fighters.filter((f) => f.alive && !f.removed);
+            const near = alive.length && Math.random() < 0.7 ? alive[Math.floor(Math.random() * alive.length)].pos() : null;
+            const a = Math.random() * Math.PI * 2, r = Math.random() * (R - 2);
+            me.at.set(near ? near.x + (Math.random() - 0.5) * 2 : Math.cos(a) * r, 0, near ? near.z + (Math.random() - 0.5) * 2 : Math.sin(a) * r);
+            me.t = -i * 0.8; // stagger
+          });
+        }
+        for (const me of meteors) {
+          if (me.t > 1.6 || me.t === -1) continue;
+          me.t += dt;
+          const mat = me.target.material as THREE.MeshBasicMaterial;
+          me.target.position.set(me.at.x, 0.03, me.at.z);
+          if (me.t < 0) { mat.opacity = 0; continue; }
+          mat.opacity = me.t < 1.2 ? 0.4 + 0.4 * Math.sin(me.t * 18) : 0;
+          const k = Math.min(1, me.t / 1.2);
+          me.m.position.set(me.at.x + (1 - k) * 12, 22 * (1 - k) + 0.4, me.at.z - (1 - k) * 6);
+          me.m.rotation.x += dt * 6;
+          if (me.t >= 1.2 && me.t - dt < 1.2) {
+            fx.shake(0.6); fx.sound('crush');
+            fx.burst(me.at.clone().setY(0.4), 0xffa040, 18); fx.burst(me.at.clone().setY(0.3), 0xbfc2c8, 10);
+            for (const f of fighters) {
+              if (!f.alive || f.removed) continue;
+              const p = f.pos();
+              const d = Math.hypot(p.x - me.at.x, p.z - me.at.z);
+              if (d < 1.4) { f.knockOut(3); f.applyImpulseAll(new THREE.Vector3(p.x - me.at.x, 2.5, p.z - me.at.z).normalize().multiplyScalar(5)); }
+              else if (d < 3) f.applyImpulseAll(new THREE.Vector3(p.x - me.at.x, 1.2, p.z - me.at.z).normalize().multiplyScalar(2.5));
+            }
+          }
+          if (me.t >= 1.6) { me.m.position.set(0, -50, 0); mat.opacity = 0; }
+        }
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+
+// ---------------- 14. Vine Swing (jungle: a platform hanging from a tree by vines that snap) ----------------
+
+const jungle: ArenaDef = {
+  id: 'jungle', name: 'Vine Swing', hazard: 'Vines snap (punch them!), the platform tilts, and if they all go it falls',
+  sky: [0x3fa36a, 0xcff2c8, 0x9fd8a8],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const S = 10, BRANCH_Y = 10;
+    // The platform: one kinematic body we tilt and drop as vines snap.
+    const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0, 0));
+    rb.userData = { kind: 'world' } satisfies BodyTag;
+    b.bodies.push(rb);
+    physics.world.createCollider(RAPIER.ColliderDesc.cuboid(S / 2, 0.25, S / 2).setTranslation(0, -0.25, 0).setFriction(1).setCollisionGroups(worldGroups()), rb);
+    const plat = new THREE.Group(); b.add(plat);
+    const planks = patternTexture('#a0703f', '#8e6234', 10, 0.03, 'planks'); planks.repeat.set(2.5, 2.5);
+    const deck = new THREE.Mesh(new RoundedBoxGeometry(S, 0.5, S, 3, 0.1), toyMaterial(0xffffff, { map: planks, roughness: 0.85, clearcoat: 0 }));
+    deck.position.y = -0.25; deck.castShadow = true; deck.receiveShadow = true; withOutline(deck, 0.04); plat.add(deck);
+    for (const [x, z] of [[-S / 2, 0], [S / 2, 0], [0, -S / 2], [0, S / 2]]) {
+      const log = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, S, 12), toyMaterial(0x6b4a2a));
+      log.rotation.set(x ? Math.PI / 2 : 0, 0, x ? 0 : Math.PI / 2); log.position.set(x, -0.05, z); plat.add(log);
+    }
+    // A big tree behind, with a branch overhead the vines hang from.
+    const bark = toyMaterial(0x6b4a2a, { roughness: 0.95, clearcoat: 0 });
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 3.4, 60, 16), bark); trunk.position.set(0, -10, -12); b.add(trunk);
+    const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.1, 16, 12), bark); branch.rotation.x = Math.PI / 2 - 0.08; branch.position.set(0, BRANCH_Y + 0.6, -4); b.add(branch);
+    const cross = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 13, 12), bark); cross.rotation.z = Math.PI / 2; cross.position.set(0, BRANCH_Y + 0.4, 0); b.add(cross);
+    const leafMat = toyMaterial(0x3c9a4e, { clearcoat: 0 });
+    for (let i = 0; i < 14; i++) {
+      const leaf = new THREE.Mesh(new THREE.SphereGeometry(3 + Math.random() * 2, 14, 10), leafMat);
+      leaf.position.set((Math.random() - 0.5) * 22, BRANCH_Y + 3 + Math.random() * 3, -10 + (Math.random() - 0.5) * 10); b.add(leaf);
+    }
+    // Jungle far below.
+    for (let i = 0; i < 40; i++) {
+      const a = Math.random() * Math.PI * 2, r = 8 + Math.random() * 50;
+      const bush = new THREE.Mesh(new THREE.SphereGeometry(3 + Math.random() * 4, 12, 8), toyMaterial(i % 2 ? 0x2f7d3e : 0x4aa356, { clearcoat: 0 }));
+      bush.position.set(Math.cos(a) * r, -28 - Math.random() * 6, Math.sin(a) * r); b.add(bush);
+    }
+    // Six vines from the platform up to the branch.
+    const anchors = [[-S / 2 + 0.4, -S / 2 + 0.4], [S / 2 - 0.4, -S / 2 + 0.4], [-S / 2 + 0.4, S / 2 - 0.4], [S / 2 - 0.4, S / 2 - 0.4], [-S / 2 + 0.4, 0], [S / 2 - 0.4, 0]];
+    const vineGeo = new THREE.CylinderGeometry(0.09, 0.11, 1, 8);
+    const vines = anchors.map(([ax, az]) => {
+      const mat = toyMaterial(0x3f8f3a, { roughness: 0.7 });
+      const mesh = new THREE.Mesh(vineGeo, mat); mesh.castShadow = true; b.add(mesh);
+      const leaves: THREE.Mesh[] = [];
+      for (let k = 0; k < 4; k++) { const lf = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), leafMat); lf.scale.set(1, 0.4, 1.6); mesh.add(lf); leaves.push(lf); lf.position.set(0.1, -0.35 + k * 0.22, 0); }
+      return { local: new THREE.Vector3(ax, 0.05, az), top: new THREE.Vector3(ax * 1.05, BRANCH_Y, az * 0.6), hp: 100, rate: 0.5 + Math.random() * 0.7, mesh, mat, snapped: false, hitCd: 0 };
+    });
+    b.crate(-2, 0.5, 2); b.crate(2.5, 0.5, -2, 0.7); b.ball(0, 0.6, 3, 0xffd23f); b.barrel(-3, 0.6, -3, 0x7cb342);
+    let fallV = 0, fallY = 0, drew = false, tiltX = 0, tiltZ = 0;
+    const q = new THREE.Quaternion();
+    const tmp = new THREE.Vector3();
+    const pose = () => { plat.position.set(0, fallY, 0); plat.quaternion.copy(q); };
+    return {
+      state: { vines },
+      movers: [plat, ...vines.map((v) => v.mesh)],
+      id: 'jungle', name: 'Vine Swing', killY: -9, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: ringSpawns(15, 3.3),
+      edgeDist: (p) => rectEdgeDist(p, [{ x: 0, z: 0, w: S, d: S }]),
+      outMsg: (v, by) => (by ? `${by} knocked ${v} off the platform!` : `${v} fell into the jungle!`),
+      update(dt, t, fighters, fx) {
+        const host = fighters.length > 0; // online players just mirror the host (the movers carry the pose)
+        if (host) {
+          // Vines wear out on their own (faster as the round goes on) and break when hit.
+          for (const v of vines) {
+            if (v.snapped) continue;
+            v.hitCd -= dt;
+            v.hp -= v.rate * (1 + fx.roundTime() / 60) * dt;
+            const top = v.top, bot = v.local.clone().applyQuaternion(q).add(plat.position);
+            if (v.hitCd <= 0) {
+              for (const f of fighters) for (const sp of f.strikePoints()) {
+                // Distance from the strike to the vine (a line from the platform up to the branch).
+                const ab = top.clone().sub(bot), k = THREE.MathUtils.clamp(sp.clone().sub(bot).dot(ab) / ab.lengthSq(), 0, 1);
+                if (sp.distanceTo(bot.clone().addScaledVector(ab, k)) < 0.45) { v.hp -= 18; v.hitCd = 0.25; fx.burst(sp, 0x6abf4b, 5); fx.sound('whoosh'); }
+              }
+            }
+            if (v.hp <= 0) {
+              v.snapped = true;
+              fx.burst(v.top.clone().lerp(bot, 0.5), 0x6abf4b, 16); fx.shake(0.4); fx.sound('crush');
+              const left = vines.filter((x) => !x.snapped).length;
+              fx.announce(left ? `🌿 A vine snapped! ${left} left` : '🌿 The last vine snapped!');
+            }
+          }
+          // Tilt toward the side that lost its vines, and sag a bit with each snap.
+          const broken = vines.filter((v) => v.snapped);
+          const n = broken.length;
+          let tx = 0, tz = 0;
+          for (const v of broken) { tx += v.local.x; tz += v.local.z; }
+          const want = Math.min(0.5, n * 0.07);
+          const len = Math.hypot(tx, tz) || 1;
+          const wantX = n < vines.length ? (tz / len) * want : tiltX, wantZ = n < vines.length ? (-tx / len) * want : tiltZ;
+          tiltX += (wantX - tiltX) * Math.min(1, dt * 1.5);
+          tiltZ += (wantZ - tiltZ) * Math.min(1, dt * 1.5);
+          q.setFromEuler(new THREE.Euler(tiltX + Math.sin(t * 0.8) * 0.01, 0, tiltZ + Math.cos(t * 0.6) * 0.01));
+          if (n === vines.length) {
+            // Every vine is gone: the platform falls with everyone on it. Nobody wins.
+            fallV += 14 * dt; fallY -= fallV * dt;
+            if (fallY < -4 && !drew) { drew = true; fx.draw(); }
+          } else fallY += (-n * 0.15 - fallY) * Math.min(1, dt * 2);
+          rb.setNextKinematicTranslation({ x: 0, y: fallY, z: 0 });
+          rb.setNextKinematicRotation(q);
+          pose();
+        }
+        // Draw the vines between the platform and the branch (weak ones turn brown and red and shake).
+        for (const v of vines) {
+          const bot = v.local.clone().applyQuaternion(plat.quaternion).add(plat.position);
+          if (v.snapped && host) { v.mesh.position.set(0, -100, 0); continue; }
+          const shake = v.hp < 30 ? Math.sin(t * 30) * 0.04 : 0;
+          tmp.copy(v.top).sub(bot);
+          v.mesh.scale.set(1, tmp.length(), 1);
+          v.mesh.position.copy(bot).addScaledVector(tmp, 0.5); v.mesh.position.x += shake;
+          v.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tmp.normalize());
+          if (host) v.mat.color.set(new THREE.Color(0x3f8f3a).lerp(new THREE.Color(0x8a5a2a), 1 - v.hp / 100).lerp(new THREE.Color(0xd6372e), Math.max(0, (30 - v.hp) / 30) * 0.6));
+          v.mesh.children.forEach((lf) => (lf.scale.y = 0.4 / Math.max(0.5, v.mesh.scale.y)));
+        }
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring];

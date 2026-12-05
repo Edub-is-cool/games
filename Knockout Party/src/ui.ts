@@ -448,7 +448,7 @@ export class UI {
       html += `<div class="card" style="--c:${hex(color)}">
         <img class="avatar ui-clickable" data-act="me" data-dev="${p.deviceId}" src="${img}" alt="" />
         <input class="name ui-clickable" data-dev="${p.deviceId}" value="${esc(this.nameOf(p))}" data-auto="${esc(p.custom ? '' : this.nameOf(p))}" maxlength="16" />
-        ${teamLine}${this.deviceLine(p.deviceId, i)}
+        ${isRoyalName(this.nameOf(p)) ? '<div class="royal">👑 Royal headbutt unlocked</div>' : ''}${teamLine}${this.deviceLine(p.deviceId, i)}
         <div class="looks">
           <button class="look ui-clickable" data-act="hat" data-dev="${p.deviceId}"><kbd>${keys.hat}</kbd>${HAT_NAMES[p.hat]}</button>
           <button class="look ui-clickable" data-act="face" data-dev="${p.deviceId}"><kbd>${keys.face}</kbd>${FACE_NAMES[p.face]}</button>
@@ -468,9 +468,10 @@ export class UI {
     }
     for (let i = this.players.length + this.bots; i < MAX; i++) html += `<div class="card empty"><div class="join">Press any button<br/>to join</div></div>`;
     html += `</div></div><button class="ui-clickable back-btn" data-act="back">◀ Back</button>`;
-    const focused = (document.activeElement as HTMLInputElement | null)?.dataset?.dev;
+    // Redrawing while someone is typing a name must not move their cursor or change their text.
+    const typing = keepTyping(this.panels.lobby, 'data-dev');
     this.panels.lobby.innerHTML = html;
-    if (focused) this.panels.lobby.querySelector<HTMLInputElement>(`input[data-dev="${focused}"]`)?.focus();
+    typing?.();
     for (const p of this.players) {
       if (!p.remote) this.panels.lobby.querySelector(`[data-row="${rows[p.row]}"]`)?.classList.add('active');
     }
@@ -763,9 +764,15 @@ export class UI {
     html += `<div class="problem">${esc(st.problem ?? '')}</div>`;
     html += `<div class="hint">${this.clientLocal.size ? 'Your fighter: ◀ ▶ color/team · A hat · X face · Y outfit (keyboard: Space / F / R) · B leave' : 'Press a button on your controller (or Space) to join the match'} · More people on this computer can join too.</div>`;
     html += `<button class="ui-clickable back-btn" data-act="net-leave">◀ Leave</button>`;
+    const typing = keepTyping(el, 'data-netname');
     el.innerHTML = html;
+    typing?.();
     el.querySelectorAll<HTMLInputElement>('input[data-netname]').forEach((inp) => {
-      inp.addEventListener('change', () => c.send({ t: 'name', i: Number(inp.dataset.netname), name: inp.value }));
+      // Send the name as it's typed (shortly after each keystroke), not only when the box loses focus.
+      let timer = 0;
+      const send = () => c.send({ t: 'name', i: Number(inp.dataset.netname), name: inp.value });
+      inp.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(send, 300); });
+      inp.addEventListener('change', send);
     });
   }
 
@@ -794,6 +801,25 @@ export class UI {
     this.el('set-quality').textContent = `Graphics: ${cap(this.r.quality)}`;
     this.el('set-sound').textContent = `Sound effects: ${sfxOn() ? 'On' : 'Off'}`;
   }
+}
+
+// If a name box inside `root` has focus, remember its text and cursor; returns a function that puts
+// them back on the redrawn box (so redraws never scramble what someone is typing).
+function keepTyping(root: HTMLElement, attr: string): (() => void) | null {
+  const a = document.activeElement as HTMLInputElement | null;
+  if (!a || a.tagName !== 'INPUT' || !root.contains(a) || !a.hasAttribute(attr)) return null;
+  const key = a.getAttribute(attr)!, value = a.value, s0 = a.selectionStart, s1 = a.selectionEnd;
+  return () => {
+    const n = root.querySelector<HTMLInputElement>(`input[${attr}="${key}"]`);
+    if (!n) return;
+    n.value = value;
+    n.focus();
+    if (s0 !== null && s1 !== null) n.setSelectionRange(s0, s1);
+  };
+}
+
+export function isRoyalName(name: string) {
+  return name.toLowerCase().replace(/[^a-z]/g, '') === 'dafakequeen';
 }
 
 function hex(c: number) { return '#' + c.toString(16).padStart(6, '0'); }

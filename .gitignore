@@ -5,3 +5,4 @@ node_modules/
 server.py
 ~
 dark-tunnels/dark-tunnels-web.zip
+*.swp

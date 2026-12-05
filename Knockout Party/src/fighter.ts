@@ -35,6 +35,8 @@ type V = { x: number; y: number; z: number };
 const v3 = (p: V) => new THREE.Vector3(p.x, p.y, p.z);
 const q4 = (q: { x: number; y: number; z: number; w: number }) => new THREE.Quaternion(q.x, q.y, q.z, q.w);
 const UP = new THREE.Vector3(0, 1, 0);
+// Headbutt timing (seconds): wind-up, strike (hits count), and the whole move including recovery.
+const HB_WIND = 0.2, HB_STRIKE = 0.24, HB_END = 0.8;
 
 interface Part { rb: RAPIER.RigidBody; mesh: THREE.Object3D; mass: number; radius: number; half: number; name: string; }
 
@@ -79,10 +81,12 @@ export class Fighter {
   outTimer = 0;
   daze = 0;
   koT = 0;
+  koCount = 0;      // knockouts so far this round
   staggerT = 0;
   sinceHit = 99;
   jumpCd = 0;
-  headbuttT = 0; headbuttCd = 0; headbuttHits = new Set<number>(); headbuttMomentum = 0;
+  hbT = -1; headbuttCd = 0; // hbT: seconds into the current headbutt (-1 = not headbutting)
+  headbuttHits = new Set<number>(); headbuttMomentum = 0;
   kickT = 0; kickCd = 0; kickHits = new Set<number>();
   grounded = false;
   phase = 0;
@@ -204,6 +208,8 @@ export class Fighter {
   headPos(): THREE.Vector3 { return this.removed ? this.lastHead.clone() : v3(this.head.rb.translation()); }
   vel(): THREE.Vector3 { return this.removed ? new THREE.Vector3() : v3(this.body.rb.linvel()); }
   isKO() { return this.koT > 0; }
+  // Knocked out or lying on the floor.
+  isDown() { return this.koT > 0 || (!this.removed && UP.clone().applyQuaternion(q4(this.body.rb.rotation())).y < 0.55); }
   isHolding(): Fighter | null {
     for (const a of this.arms) {
       const t = a.grabbed && tag(a.grabbed);
@@ -292,7 +298,7 @@ export class Fighter {
     const moving = move.lengthSq() > 0.02 && strength > 0;
     if (moving) this.facing.copy(move).normalize();
     const carrying = this.isHolding() ? 0.8 : 1;
-    const speed = (inp.duck ? 1.6 : inp.sprint ? 4.3 : 3.0) * Math.sqrt(s) * carrying;
+    const speed = (inp.duck ? 1.6 : inp.sprint ? 4.3 : 3.0) * Math.sqrt(s) * carrying * (this.hbT >= HB_WIND + HB_STRIKE ? 0.45 : 1);
     if (strength > 0) {
       const want = moving ? move.clone().multiplyScalar(speed) : new THREE.Vector3();
       const dv = want.sub(new THREE.Vector3(v.x, 0, v.z));
@@ -305,7 +311,11 @@ export class Fighter {
     // --- stay upright and turn to face where we're going ---
     if (strength > 0) {
       const lean = moving ? move.clone().normalize().multiplyScalar(inp.sprint ? 0.22 : 0.12) : new THREE.Vector3();
-      if (this.headbuttT > 0) lean.add(this.facing.clone().multiplyScalar(0.9));
+      if (this.hbT >= 0) {
+        // Headbutt pose: lean back to wind up, snap forward, then a slow straighten-up.
+        const k = this.hbT < HB_WIND ? -0.6 : this.hbT < HB_WIND + HB_STRIKE ? 1.1 : 0.4;
+        lean.add(this.facing.clone().multiplyScalar(k));
+      }
       const wantUp = UP.clone().add(lean).normalize();
       const axis = up.clone().cross(wantUp);
       const sinA = axis.length();
@@ -374,30 +384,38 @@ export class Fighter {
       if (side === 1 && this.kickT > 0) this.checkHits(ctx, foot, 0.16 * s, fv, this.kickHits, 18, 'kick');
     });
 
-    // --- headbutt ---
-    if (inp.headbutt && !prev.headbutt && this.headbuttCd <= 0 && strength > 0.5) {
-      this.headbuttT = 0.28; this.headbuttCd = 0.7; this.headbuttHits.clear();
+    // --- headbutt: wind up (lean back), lunge head-first, then recover. No punching or another
+    // headbutt until it's over, so it can't be spammed. ---
+    if (inp.headbutt && !prev.headbutt && this.headbuttCd <= 0 && this.hbT < 0 && strength > 0.5) {
+      this.hbT = 0; this.headbuttCd = HB_END + 0.25; this.headbuttHits.clear();
       this.headbuttMomentum = Math.max(0, v.x * this.facing.x + v.z * this.facing.z); // run into it for a harder hit
-      // Lunge the whole upper body forward, head first.
-      this.head.rb.applyImpulse(this.facing.clone().multiplyScalar(6 * this.head.mass * Math.sqrt(s)), true);
-      rb.applyImpulse(this.facing.clone().multiplyScalar(2.6 * this.body.mass), true);
-      ctx.onSwing(this);
+      this.head.rb.applyImpulse(this.facing.clone().multiplyScalar(-1.6 * this.head.mass * Math.sqrt(s)), true); // pull the head back
     }
-    this.headbuttT -= dt;
-    if (this.headbuttT > 0) {
-      const hp = this.headPos();
-      const hvv = v3(this.head.rb.linvel());
-      const target = this.isHolding();
-      const bonus = target && this.arms.every((a) => a.grabbed && tag(a.grabbed)?.fighterId === target.id) ? 2 : 1;
-      // The head is heavy and tied to the body, so it moves slower than a fist: count any solid contact.
-      const front = hp.clone().addScaledVector(this.facing, 0.25 * s); // just in front of the face, so bodies bumping first doesn't block it
-      this.checkHits(ctx, front, this.head.radius + 0.15 * s, hvv.lengthSq() > 1 ? hvv : this.facing.clone().multiplyScalar(4), this.headbuttHits, 45 * bonus, 'head', 0.8);
+    if (this.hbT >= 0) {
+      const before = this.hbT;
+      this.hbT += dt;
+      if (before < HB_WIND && this.hbT >= HB_WIND && strength > 0) {
+        // Lunge the whole upper body forward, head first.
+        this.head.rb.applyImpulse(this.facing.clone().multiplyScalar(6.5 * this.head.mass * Math.sqrt(s)), true);
+        rb.applyImpulse(this.facing.clone().multiplyScalar(2.6 * this.body.mass), true);
+        ctx.onSwing(this);
+      }
+      if (this.hbT >= HB_WIND && this.hbT < HB_WIND + HB_STRIKE && strength > 0) {
+        const hp = this.headPos();
+        const hvv = v3(this.head.rb.linvel());
+        const target = this.isHolding();
+        const bonus = target && this.arms.every((a) => a.grabbed && tag(a.grabbed)?.fighterId === target.id) ? 2 : 1;
+        // The head is heavy and tied to the body, so it moves slower than a fist: count any solid contact.
+        const front = hp.clone().addScaledVector(this.facing, 0.25 * s); // just in front of the face, so bodies bumping first doesn't block it
+        this.checkHits(ctx, front, this.head.radius + 0.15 * s, hvv.lengthSq() > 1 ? hvv : this.facing.clone().multiplyScalar(4), this.headbuttHits, 45 * bonus, 'head', 0.8);
+      }
+      if (this.hbT >= HB_END) this.hbT = -1;
     }
 
     // --- arms: tap = punch, hold = reach and grab ---
     const chest = p.clone().addScaledVector(up, 0.18 * s);
     for (const a of this.arms) {
-      const pressed = (a.side < 0 ? inp.armL : inp.armR) && !ko;
+      const pressed = (a.side < 0 ? inp.armL : inp.armR) && !ko && this.hbT < 0; // no punching mid-headbutt
       const was = a.held;
       a.held = pressed;
       a.grabCd -= dt;
@@ -417,6 +435,8 @@ export class Fighter {
       let k = 260, c = 20;
       if (a.punchT > 0) {
         target = shoulder.clone().addScaledVector(this.facing, 0.78 * s).addScaledVector(bodyRight, -a.side * 0.12 * s).addScaledVector(UP, 0.04 * s);
+        const near = this.closestPartInFront(ctx, chest, 1.3 * s);
+        if (near) target.lerp(near, near.y < chest.y - 0.25 * s ? 0.85 : 0.3); // punch down at someone on the floor
         k = 950; c = 32;
       } else if (pressed) {
         if (inp.lift) target = shoulder.clone().addScaledVector(UP, 0.56 * s).addScaledVector(this.facing, 0.12 * s);
@@ -560,7 +580,10 @@ export class Fighter {
   }
 
   knockOut(t: number) {
-    this.koT = t;
+    // Each knockout this round lasts longer than the last (fighters are rebuilt every round).
+    this.koT = Math.min(10, t + 1.2 * this.koCount);
+    this.koCount++;
+    this.hbT = -1;
     this.daze = 0;
     for (const a of this.arms) this.release(a, false);
   }

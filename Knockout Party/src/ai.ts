@@ -135,7 +135,7 @@ export class Bot {
       goal = tp.clone();
       // Circle a little so bots don't all stack in a line.
       if (d > 3.5) goal.add(new THREE.Vector3(Math.cos(this.side) * 0.8, 0, Math.sin(this.side) * 0.8));
-      this.close = d < 1.15;
+      this.close = d < (this.target.isDown() ? 0.9 : 1.15);
       sprint = d > 4;
       // Is there water/void between us and them? Jump short gaps; go round through the middle if it's too wide.
       const path = pathTo(arena, me, tp);
@@ -147,6 +147,14 @@ export class Bot {
           inp.armL = inp.armR = true;
           this.planT += dt;
           if (this.planT > 2) { this.plan = 'chase'; this.planT = 0; }
+        } else if (this.target.isDown()) {
+          // Someone's on the floor: stand over them and punch / kick down at their body.
+          this.punchT -= dt;
+          if (this.punchT <= 0) {
+            this.punchT = (T.punchGap * 0.8 / this.boost) * (0.7 + Math.random() * 0.6);
+            if (Math.random() < 0.35) inp.kick = true;
+            else if (Math.random() < 0.5) inp.armL = !inp.armL; else inp.armR = !inp.armR;
+          } else if (this.punchT < T.punchGap * 0.4) { inp.armL = false; inp.armR = false; }
         } else {
           this.punchT -= dt;
           if (this.punchT <= 0) {
@@ -263,7 +271,7 @@ export class Bot {
     for (const o of humans.length ? humans : enemies) {
       let score = o.pos().distanceTo(me);
       score /= 1 + 0.3 * Math.max(0, this.winsOf(o) - this.winsOf(this.f)); // gang up on whoever's ahead
-      if (o.isKO()) score *= 0.6;
+      if (o.isDown()) score *= 0.55; // go after anyone on the ground
       if (o === this.target) score *= 0.75; // stick with the current target a bit
       if (score < bestScore) { bestScore = score; best = o; }
     }

@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import type { Fighter } from './fighter';
 import type { ArenaInstance } from './arenas';
+import { RAPIER } from './physics';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
 
@@ -251,6 +252,17 @@ export class Bot {
         inp.moveX = dir.x; inp.moveY = -dir.z;
       } else { inp.moveX = 0; inp.moveY = 0; }
     }
+    // Walls count like edges: steer away from any wall close by (but keep going if the goal is right there).
+    if ((Math.abs(inp.moveX) + Math.abs(inp.moveY)) > 0.3 && this.plan !== 'carry' && !this.crossing) {
+      const push = wallPush(f, me);
+      const goalNear = goal && Math.hypot(goal.x - me.x, goal.z - me.z) < 1.4;
+      if (push.lengthSq() > 0.0025 && !goalNear) {
+        const d = new THREE.Vector3(inp.moveX, 0, -inp.moveY);
+        const len = d.length();
+        d.normalize().lerp(push.clone().normalize(), Math.min(0.85, push.length())).normalize().multiplyScalar(len);
+        inp.moveX = d.x; inp.moveY = -d.z;
+      }
+    }
     // Sprint-jump across a gap when we reach the edge.
     if (this.crossing) { sprint = true; if (edge < 0.8 && f.grounded) inp.jump = true; }
     inp.sprint = sprint && (T.sprint || this.crossing);
@@ -339,6 +351,25 @@ export class Bot {
     if (best !== this.target) this.side = Math.random() * Math.PI * 2;
     this.target = best;
   }
+}
+
+// Away from walls: look in 8 directions at chest height; every wall (a solid, upright, unmoving or
+// kinematic surface) within reach pushes us away from it, harder the closer it is. Slopes (the moon's
+// curve, ramps) and loose things (crates, fighters) don't count.
+const WALL_REACH = 2.2;
+const WALL_DIRS = Array.from({ length: 8 }, (_, i) => new THREE.Vector3(Math.cos(i * Math.PI / 4), 0, Math.sin(i * Math.PI / 4)));
+function wallPush(f: Fighter, me: THREE.Vector3): THREE.Vector3 {
+  const w = f.physics.world, out = new THREE.Vector3();
+  for (const d of WALL_DIRS) {
+    const ray = new RAPIER.Ray({ x: me.x, y: me.y, z: me.z }, { x: d.x, y: 0, z: d.z });
+    const hit = w.castRayAndGetNormal(ray, WALL_REACH, true, undefined, undefined, undefined, undefined, (c) => {
+      const b = c.parent();
+      return !c.isSensor() && !!b && (b.isFixed() || b.isKinematic());
+    });
+    if (!hit || Math.abs(hit.normal.y) > 0.5) continue; // nothing there, or a slope rather than a wall
+    out.addScaledVector(d, -(WALL_REACH - hit.timeOfImpact) / WALL_REACH);
+  }
+  return out;
 }
 
 // Direction that gets farther from danger (the slope of the arena's danger distance).

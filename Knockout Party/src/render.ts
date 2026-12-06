@@ -24,6 +24,8 @@ export class Renderer {
   sky: THREE.Mesh;
   private camTarget = new THREE.Vector3(0, 0, 0);
   private camDist = 16;
+  static DEFAULT_CAM = new THREE.Vector3(0, 0.78, 1).normalize();
+  camDir = Renderer.DEFAULT_CAM.clone(); // which way the camera looks from (an arena can change it)
   private shake = 0;
 
   constructor(container: HTMLElement, quality: Quality) {
@@ -120,14 +122,16 @@ export class Renderer {
       for (const p of focus) c.add(p);
       c.divideScalar(focus.length);
     }
+    // Spread across the screen (side to side) and in depth (toward / away from the camera, counted extra).
+    const fwd = new THREE.Vector3(this.camDir.x, 0, this.camDir.z).normalize(), side = new THREE.Vector3(fwd.z, 0, -fwd.x);
     let spread = 0;
-    for (const p of focus) spread = Math.max(spread, Math.hypot(p.x - c.x, (p.z - c.z) * 1.4));
+    for (const p of focus) { const d = p.clone().sub(c); spread = Math.max(spread, Math.hypot(d.dot(side), d.dot(fwd) * 1.4)); }
     const dist = THREE.MathUtils.clamp(minDist + spread * 1.2, minDist, 30);
     const k = snap ? 1 : 1 - Math.exp(-dt * 2.2);
     c.y = Math.max(c.y, -2);
     this.camTarget.lerp(c, k);
     this.camDist += (dist - this.camDist) * k;
-    const dir = new THREE.Vector3(0, 0.78, 1).normalize();
+    const dir = this.camDir;
     this.camera.position.copy(this.camTarget).addScaledVector(dir, this.camDist);
     if (this.shake > 0) {
       const s = this.shake * 0.25;

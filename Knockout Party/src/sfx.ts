@@ -65,8 +65,30 @@ function gong() {
   noise(0.06, 0.25, 500);
 }
 
+// A little trumpet fanfare (ta-ta-ta-taaa): bright sawtooth notes through a filter that opens like a brass "blat", with vibrato.
+function trumpet() {
+  if (muted || !gestured) return;
+  const c = ac(), t0 = c.currentTime;
+  const notes: [number, number, number][] = [[392, 0, 0.13], [523, 0.15, 0.13], [659, 0.3, 0.13], [784, 0.45, 0.7]]; // G4 C5 E5 G5
+  for (const [f, at, dur] of notes) {
+    const t = t0 + at;
+    const o = c.createOscillator(), o2 = c.createOscillator(), filt = c.createBiquadFilter(), g = c.createGain();
+    o.type = 'sawtooth'; o2.type = 'square';
+    o.frequency.setValueAtTime(f * 0.97, t); o.frequency.exponentialRampToValueAtTime(f, t + 0.04); // a little scoop up into the note
+    o2.frequency.setValueAtTime(f, t);
+    if (dur > 0.3) { const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 5.5; lg.gain.value = f * 0.012; lfo.connect(lg).connect(o.frequency); lfo.start(t + 0.2); lfo.stop(t + dur + 0.05); }
+    filt.type = 'lowpass'; filt.Q.value = 2;
+    filt.frequency.setValueAtTime(f * 1.5, t); filt.frequency.exponentialRampToValueAtTime(f * 6, t + 0.05); filt.frequency.exponentialRampToValueAtTime(f * 3, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.16, t + 0.025); g.gain.setValueAtTime(0.14, t + dur * 0.8); g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.06);
+    const g2 = c.createGain(); g2.gain.value = 0.35;
+    o.connect(filt); o2.connect(g2).connect(filt); filt.connect(g).connect(master!);
+    o.start(t); o2.start(t); o.stop(t + dur + 0.1); o2.stop(t + dur + 0.1);
+  }
+}
+
 export const sfx = {
   gong,
+  trumpet,
   horn() { tone(220, 0.9, 'sawtooth', 0.12); tone(277, 0.9, 'sawtooth', 0.1); tone(330, 0.9, 'square', 0.06); },
   chomp() { noise(0.12, 0.6, 400); tone(140, 0.18, 'sawtooth', 0.25, 0.5); setTimeout(() => { noise(0.1, 0.5, 350); tone(110, 0.2, 'sawtooth', 0.22, 0.5); }, 150); },
   punch(power: number) { noise(0.09, 0.5 * power, 900); tone(160 + Math.random() * 40, 0.12, 'sine', 0.35 * power, 0.5); },

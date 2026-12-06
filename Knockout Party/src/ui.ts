@@ -172,17 +172,20 @@ export class UI {
     this.chatLast.set(peer, now);
     const clean = cleanChat(text);
     let name = cleanChat(from).slice(0, 16) || 'Player';
-    if (peer === 'host' ? this.admin.valid : this.adminPeers.has(peer)) name = '🛡️ ' + name; // verified developer
+    const dev = peer === 'host' ? this.admin.valid : this.adminPeers.has(peer); // a verified developer
+    if (dev) name = '🛡️ ' + name;
     if (!clean) return;
     const c = color ?? this.players.find((p) => p.deviceId.startsWith(`net:${peer}:`))?.color ?? 0xffd23f;
-    this.showChat(name, clean, c);
-    this.net?.broadcast({ t: 'chat', from: name, text: clean, color: c });
+    this.showChat(name, clean, c, dev);
+    this.net?.broadcast({ t: 'chat', from: name, text: clean, color: c, admin: dev });
   }
 
-  private showChat(from: string, text: string, color = 0xffd23f) {
+  // A developer's message is gold, and plays a trumpet fanfare for everyone.
+  private showChat(from: string, text: string, color = 0xffd23f, dev = false) {
     const log = this.el('chat-log');
     const line = document.createElement('div');
-    line.className = 'chat-line';
+    line.className = dev ? 'chat-line dev' : 'chat-line';
+    if (dev) sfx.trumpet();
     line.style.setProperty('--c', hex(color));
     line.innerHTML = `<b>${esc(from)}:</b> ${esc(text)}`;
     log.appendChild(line);
@@ -927,7 +930,7 @@ export class UI {
   private clientMessage(m: Msg) {
     switch (m.t) {
       case 'lobby': this.clientLobby = m.s; if (this.screen === 'netlobby') this.renderNetLobby(); break;
-      case 'chat': this.showChat(m.from, m.text, m.color); break;
+      case 'chat': this.showChat(m.from, m.text, m.color, !!m.admin); break;
       case 'challenge':
         // The host wants proof we're the developer: sign their challenge with the master key (if we have it).
         if (this.admin.valid && this.client) {

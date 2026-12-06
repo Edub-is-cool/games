@@ -547,7 +547,8 @@ export class Fighter {
       if (a.punchT > 0 && strength > 0) this.checkHits(ctx, hand, 0.12 * s, hvel, a.hitIds, a.spam ? 2 : 9, 'punch');
 
       // Grab whatever the hand touches.
-      if (pressed && !a.joint && a.holdT > 0.08 && a.grabCd <= 0 && strength > 0 && this.grip > 10) this.tryGrab(a, hand);
+      // Grip has to come back past 30 before you can grab again (no dangling forever at almost no grip).
+      if (pressed && !a.joint && a.holdT > 0.08 && a.grabCd <= 0 && strength > 0 && this.grip > (this.holdingAnything() ? 0 : 30)) this.tryGrab(a, hand);
 
     }
 

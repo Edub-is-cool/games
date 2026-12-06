@@ -154,6 +154,7 @@ export class NetView {
     this.physics = new Physics();
     this.arena = def.build(this.physics, this.r.scene);
     this.r.setSky(...def.sky);
+    this.r.camDir.copy(this.arena.cameraDir ?? Renderer.DEFAULT_CAM);
     this.snaps = [];
   }
 

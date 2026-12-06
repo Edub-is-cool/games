@@ -21,6 +21,7 @@ export interface ArenaInstance {
   indoor?: boolean;
   climbOut?: boolean; // bots that end up below the floor (subway tracks, outside the boxing ring) climb back up
   floorY?: number;    // height of the main floor (the boxing ring is raised)
+  cameraDir?: THREE.Vector3; // which way the camera looks from (default: from the front, above)
   waypoint?(from: THREE.Vector3, to: THREE.Vector3): THREE.Vector3 | null; // a spot to walk to first (The Recycler's bridges)
   diggable?: boolean; // the floor breaks when kicked (Snow Spleef): bots kick more when close to someone
   netState?(): number[];             // extra arena state for online players (Snow Spleef's broken blocks)
@@ -966,7 +967,9 @@ const recycler: ArenaDef = {
       b.box(pit.x, -2, pit.z + pit.d / 2 + 0.1, pit.w + 0.4, 3, 0.2, dark, { square: true });
       for (const sx of [-1, 1]) b.box(pit.x + sx * (pit.w / 2 + 0.1), -2, pit.z, 0.2, 3, pit.d, dark, { square: true });
       // Two spiked rollers running the length of the grinder, turning toward each other.
-      const off = Dd * 0.24, rad = off - GAP / 2;
+      // Rollers fill the pit from wall to wall, leaving only the gap in the middle (a slot between a roller and
+      // the wall would trap fighters: the outside of a roller turns upward and keeps pushing them up).
+      const off = (Dd / 2 + GAP / 2) / 2, rad = (Dd / 2 - GAP / 2) / 2 + 0.02;
       for (const sz of [-1, 1]) {
         const along = pit.axis === 'x';
         const cx = along ? pit.x : pit.x + sz * off, cz = along ? pit.z + sz * off : pit.z;
@@ -1088,7 +1091,12 @@ const recycler: ArenaDef = {
             }
             continue;
           }
-          if (f.pos().y < 0.6 && pits.some((pt) => inPit(pt, f.pos().x, f.pos().z, 0.5))) for (const part of f.parts) stick(part.rb, part.radius, part.mass, part === f.body, f);
+          if (f.pos().y < 0.6 && pits.some((pt) => inPit(pt, f.pos().x, f.pos().z, 0.5))) {
+            // Down in a grinder pit: no standing up (otherwise you could float on top of the rollers on your
+            // standing spring without your legs ever touching them). Climb out or get dragged in.
+            if (pits.some((pt) => inPit(pt, f.pos().x, f.pos().z, -0.1))) f.caughtT = Math.max(f.caughtT, 0.1);
+            for (const part of f.parts) stick(part.rb, part.radius, part.mass, part === f.body, f);
+          }
         }
         for (const id of [...grinding.keys()]) if (!fighters.some((f) => f.id === id && f.alive)) grinding.delete(id);
         glows.forEach((g, i) => { const at = busyAt[i]; g.intensity = at ? 25 : 0; if (at) g.position.copy(at); });
@@ -1805,7 +1813,8 @@ const moon: ArenaDef = {
     };
     const dust = patternTexture('#a9abb2', '#9c9ea6', 10, 0.04, 'checker'); dust.repeat.set(10, 5);
     const ball = new THREE.Mesh(new THREE.SphereGeometry(SR, 96, 64), toyMaterial(0xffffff, { map: dust, roughness: 1, clearcoat: 0 }));
-    ball.position.y = -SR; ball.rotation.z = Math.PI / 2; ball.castShadow = true; // (turned so the texture's pinched pole is off to the side) ball.receiveShadow = true; withOutline(ball, 0.06); b.add(ball);
+    // (turned on its side so the texture's pinched pole isn't at the top, where everyone fights)
+    ball.position.y = -SR; ball.rotation.z = Math.PI / 2; ball.castShadow = true; ball.receiveShadow = true; withOutline(ball, 0.06); b.add(ball);
     b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.ball(SR).setTranslation(0, -SR, 0).setFriction(0.9).setCollisionGroups(worldGroups()), physics.ground));
     // Craters: darker dips with a ring of little bumps, lying on the curve.
     const rimMat = toyMaterial(0x8e9098, { roughness: 1, clearcoat: 0 });
@@ -2251,6 +2260,7 @@ const highway: ArenaDef = {
     return {
       movers: [trucks[0].g, trucks[1].g, gantry],
       id: 'highway', name: 'Rush Hour', killY: -4, center: new THREE.Vector3(0, TOP, 0), props: b.props,
+      cameraDir: new THREE.Vector3(-1, 0.7, 0).normalize(), // from behind the trucks: the road (and the signs) come at you
       spawns, edgeDist,
       state: { trucks, sign },
       duckNow: (p) => sign.state === 'run' && p.y > TOP - 0.3 && sign.x - p.x > -0.4 && sign.x - p.x < SIGN_SPEED * 0.85 ? sign.id : 0,
@@ -2470,8 +2480,9 @@ const spleef: ArenaDef = {
 // ---------------- 17. Lost & Found (random giant stuff popping up in the void) ----------------
 
 const junk: ArenaDef = {
-  id: 'junk', name: 'Lost & Found', hazard: 'Random giant stuff pops up in the void and drifts away: keep jumping to the next thing!',
+  id: 'junk', name: 'Lost & Found', hazard: 'Low gravity in the void: random giant stuff pops up and drifts away, so keep jumping to the next thing!',
   sky: [0x12082a, 0x3a1f6b, 0x241245],
+  gravity: -5.5, // floaty, like the moon (user request): big jumps between the drifting stuff
   build(physics, scene) {
     const b = new Builder(physics, scene);
     const wood = patternTexture('#c98a4b', '#8a5a2b', 4, 0.08, 'planks');

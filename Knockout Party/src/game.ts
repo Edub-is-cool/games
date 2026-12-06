@@ -115,6 +115,7 @@ export class Match {
     this.physics.world.gravity = { x: 0, y: this.arenaDef.gravity ?? GRAVITY, z: 0 };
     this.emit?.({ t: 'round', arena: this.arenaDef.id });
     this.r.setSky(...this.arenaDef.sky);
+    this.r.camDir.copy(this.arena.cameraDir ?? Renderer.DEFAULT_CAM);
     this.simT = 0; this.roundT = 0; this.acc = 0;
     const spawns = [...this.arena.spawns].sort(() => Math.random() - 0.5);
     this.roster.forEach((e, i) => {
@@ -222,6 +223,15 @@ export class Match {
           for (const k of Object.keys(d.input) as (keyof FighterInput)[]) {
             const v = d.input[k];
             (f.input as any)[k] = typeof v === 'boolean' ? v || (keep && (f.input as any)[k]) : v;
+          }
+          // The stick is screen-relative: if this arena's camera looks from another side (Rush Hour looks from
+          // behind the trucks), turn it so "up" still means up the screen. Bots already steer in world directions.
+          const cd = this.arena.cameraDir;
+          if (cd) {
+            const lx = -cd.x, lz = -cd.z, len = Math.hypot(lx, lz) || 1; // the way the camera looks, flat
+            const Lx = lx / len, Lz = lz / len, Rx = -Lz, Rz = Lx;       // ...and screen right
+            const wx = Rx * f.input.moveX + Lx * f.input.moveY, wz = Rz * f.input.moveX + Lz * f.input.moveY;
+            f.input.moveX = wx; f.input.moveY = -wz;
           }
         }
       }

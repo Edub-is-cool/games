@@ -1080,6 +1080,7 @@ const furnace: ArenaDef = {
 
 function makeHotdog() {
   const g = new THREE.Group();
+  g.scale.setScalar(3); // as big as a fighter
   const bun = toyMaterial(0xe8b56a, { roughness: 0.7, clearcoat: 0.1 });
   for (const sx of [-1, 1]) {
     const half = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.42, 6, 12), bun);
@@ -1096,14 +1097,15 @@ function makeHotdog() {
 }
 
 const hotdogs: ArenaDef = {
-  id: 'hotdogs', name: 'Hot Dog Drop', hazard: 'Trapdoors open when enough hot dogs pile on',
+  id: 'hotdogs', name: 'Hot Dog Drop', hazard: 'The floor is six trapdoors: three giant hot dogs on one drops it open',
   sky: [0x2f2a3a, 0x5a4a60, 0x3e3448],
   build(physics, scene) {
     const b = new Builder(physics, scene);
-    const W = 22, D = 15, DOOR = 2.8;
+    const W = 22, D = 15;
     const doors: (Rect & { fill: number; open: number; openT: number; rb: RAPIER.RigidBody; mesh: THREE.Group; ring: THREE.MeshPhysicalMaterial })[] = [];
-    const spots = [[-6.5, -3], [0, -3], [6.5, -3], [-6.5, 3], [0, 3], [6.5, 3]];
-    const rects: Rect[] = spots.map(([x, z]) => ({ x, z, w: DOOR, d: DOOR }));
+    // The whole floor is six trapdoors: a 3 × 2 grid.
+    const DW = W / 3, DD = D / 2;
+    const rects: Rect[] = [0, 1, 2].flatMap((i) => [0, 1].map((j) => ({ x: -W / 2 + DW * (i + 0.5), z: -D / 2 + DD * (j + 0.5), w: DW, d: DD })));
     floorWithHoles(b, W, D, rects, patternTexture('#d9c7a0', '#cdb98f', 12, 0.015, 'tiles'));
     room(b, W, D, toyMaterial(0xc85a4a, { roughness: 0.85, clearcoat: 0 }), toyMaterial(0xffd23f));
     const pitMat = toyMaterial(0x1d1a22, { clearcoat: 0 });
@@ -1125,8 +1127,10 @@ const hotdogs: ArenaDef = {
       b.add(hinge);
       // Weight meter: a glowing rim that goes green → yellow → red as hot dogs pile on.
       const ringMat = toyMaterial(0x37d67a, { emissive: 0x37d67a, emissiveIntensity: 0.6 });
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(r.w * 0.72, 0.06, 6, 4), ringMat);
-      ring.rotation.set(Math.PI / 2, 0, Math.PI / 4); ring.position.set(r.x, 0.03, r.z); b.add(ring);
+      for (const [ox, oz, w, d] of [[0, -r.d / 2 + 0.35, r.w - 0.7, 0.12], [0, r.d / 2 - 0.35, r.w - 0.7, 0.12], [-r.w / 2 + 0.35, 0, 0.12, r.d - 0.7], [r.w / 2 - 0.35, 0, 0.12, r.d - 0.7]]) {
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(w, 0.03, d), ringMat);
+        strip.position.set(ox, 0.02, oz + r.d / 2); hinge.add(strip); // rides on the door
+      }
       const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(r.x, 0, r.z - r.d / 2));
       rb.userData = { kind: 'world' } satisfies BodyTag;
       physics.world.createCollider(RAPIER.ColliderDesc.cuboid((r.w - 0.06) / 2, 0.1, (r.d - 0.06) / 2).setTranslation(0, -0.1, r.d / 2).setFriction(0.9).setCollisionGroups(worldGroups()), rb);
@@ -1140,11 +1144,11 @@ const hotdogs: ArenaDef = {
     }
     // A big pool of hot dogs (props), parked out of sight until they drop.
     const pool: Prop[] = [];
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 16; i++) {
       const mesh = makeHotdog();
       const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, -30 - i, 0).setLinearDamping(0.2).setAngularDamping(0.4));
       rb.userData = { kind: 'prop' } satisfies BodyTag;
-      physics.world.createCollider(RAPIER.ColliderDesc.capsule(0.28, 0.13).setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2)).setMass(0.7).setFriction(0.8).setCollisionGroups(worldGroups()), rb);
+      physics.world.createCollider(RAPIER.ColliderDesc.capsule(0.75, 0.36).setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2)).setMass(2.4).setFriction(0.8).setCollisionGroups(worldGroups()), rb);
       rb.setGravityScale(0, false); rb.sleep();
       b.add(mesh); b.bodies.push(rb);
       const p = { rb, mesh };
@@ -1152,9 +1156,10 @@ const hotdogs: ArenaDef = {
     }
     const idle = [...pool];
     let dropT = 1;
-    const HOTDOG = 0.7, OPEN_AT = 4 * HOTDOG; // four hot dogs' worth of weight opens a door
+    const HOTDOG = 2.4, OPEN_AT = 3 * HOTDOG; // three giant hot dogs' worth of weight opens a door
     const doorDanger = (p: THREE.Vector3) => Math.min(...doors.map((d) => rectDist(p, d) + (d.open > 0.2 ? 0 : (1 - d.fill) * 3)));
-    const spawns = [...ringSpawns(30, 4.5), ...ringSpawns(30, 7)].filter((p) => doors.every((d) => rectDist(p, d) > 0.8) && Math.abs(p.x) < W / 2 - 1 && Math.abs(p.z) < D / 2 - 1).slice(0, 15);
+    // Spread everyone over all six doors.
+    const spawns = [0, 1, 2].flatMap((k) => rects.map((r) => new THREE.Vector3(r.x + (k - 1) * 1.6, 0.1, r.z + (k % 2 ? 1 : -1) * 1.2))).slice(0, 15);
     return {
       id: 'hotdogs', name: 'Hot Dog Drop', killY: -6, center: new THREE.Vector3(0, 0, 0), props: b.props, indoor: true,
       spawns, edgeDist: doorDanger,
@@ -1163,12 +1168,12 @@ const hotdogs: ArenaDef = {
         // Drop a hot dog from the ceiling now and then (faster as the round goes on).
         dropT -= dt;
         if (dropT <= 0 && idle.length) {
-          dropT = Math.max(0.5, 1.4 - fx.roundTime() / 90);
+          dropT = Math.max(1.1, 2.6 - fx.roundTime() / 60);
           const hd = idle.shift()!;
-          const near = Math.random() < 0.6 ? doors[Math.floor(Math.random() * doors.length)] : null;
-          const x = near ? near.x + (Math.random() - 0.5) * 2 : (Math.random() - 0.5) * (W - 3);
-          const z = near ? near.z + (Math.random() - 0.5) * 2 : (Math.random() - 0.5) * (D - 3);
-          hd.rb.setTranslation({ x, y: 6.5, z }, true);
+          const near = doors[Math.floor(Math.random() * doors.length)];
+          const x = near.x + (Math.random() - 0.5) * (near.w - 2.5);
+          const z = near.z + (Math.random() - 0.5) * (near.d - 2.5);
+          hd.rb.setTranslation({ x, y: 7, z }, true);
           hd.rb.setLinvel({ x: 0, y: -2, z: 0 }, true);
           hd.rb.setAngvel({ x: Math.random() * 4, y: Math.random() * 4, z: 0 }, true);
           hd.rb.setGravityScale(1, true);
@@ -1180,7 +1185,7 @@ const hotdogs: ArenaDef = {
           if (d.open < 0.05) {
             for (const hd of pool) {
               const p = hd.rb.translation();
-              if (Math.abs(p.x - d.x) < d.w / 2 && Math.abs(p.z - d.z) < d.d / 2 && p.y > -0.3 && p.y < 1.2) w += HOTDOG;
+              if (Math.abs(p.x - d.x) < d.w / 2 && Math.abs(p.z - d.z) < d.d / 2 && p.y > -0.3 && p.y < 3) w += HOTDOG;
             }
           }
           d.fill += (Math.min(1, w / OPEN_AT) - d.fill) * Math.min(1, dt * 6);
@@ -1282,7 +1287,7 @@ const boat: ArenaDef = {
 // ---------------- 10. Last Stop (underground subway platform, trains on both sides) ----------------
 
 const subway: ArenaDef = {
-  id: 'subway', name: 'Last Stop', hazard: 'Trains roar down both tracks, faster and faster',
+  id: 'subway', name: 'Last Stop', hazard: 'Trains roar down both tracks, faster and faster. Get knocked into a tunnel and you\'re out',
   sky: [0x1a1c22, 0x2a2d36, 0x22252c],
   build(physics, scene) {
     const b = new Builder(physics, scene);
@@ -1303,8 +1308,7 @@ const subway: ArenaDef = {
       b.box(0, trackY - 0.5, tr.z, 120, 1, trackW, bed, { square: true });
       for (let x = -58; x <= 58; x += 1.2) b.box(x, trackY + 0.06, tr.z, 0.35, 0.12, trackW - 0.6, sleeper, { collide: false, square: true });
       for (const rz of [-0.75, 0.75]) b.box(0, trackY + 0.16, tr.z + rz, 120, 0.1, 0.1, railMat, { collide: false, square: true });
-      // Invisible walls in the tunnels so nobody wanders off down the line (trains pass straight through them).
-      for (const ex of [-L / 2 - 1, L / 2 + 1]) b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cuboid(0.3, 4, trackW / 2).setTranslation(ex, trackY + 4, tr.z).setCollisionGroups(worldGroups()), physics.ground));
+      // (No walls in the tunnels: going into a tunnel is out of bounds.)
     }
     // Walls: tiled back wall with a station sign, a low wall at the front so the camera can see in.
     const wallTiles = patternTexture('#3d8bff', '#e9e3d6', 10, 0.01, 'tiles'); wallTiles.repeat.set(12, 2);
@@ -1353,14 +1357,15 @@ const subway: ArenaDef = {
           const wm = new THREE.Mesh(new THREE.PlaneGeometry(1, 0.9), win);
           wm.position.set(cx - CAR / 2 + 0.9 + w * 1.6, trackY + 2.1, sz * ((trackW - 0.6) / 2 + 0.01)); if (sz < 0) wm.rotation.y = Math.PI; g.add(wm);
         }
-        physics.world.createCollider(RAPIER.ColliderDesc.cuboid(CAR / 2, 1.4, (trackW - 0.6) / 2).setTranslation(cx, trackY + 1.6, 0).setCollisionGroups(worldGroups()), rb);
+        // A sensor: the train hits you once (see update) instead of shoving you all the way down the line.
+        physics.world.createCollider(RAPIER.ColliderDesc.cuboid(CAR / 2, 1.4, (trackW - 0.6) / 2).setTranslation(cx, trackY + 1.6, 0).setSensor(true).setCollisionGroups(worldGroups()), rb);
       }
       for (const end of [-1, 1]) {
         const light = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffffcc }));
         light.position.set(end * (TRAIN / 2 + 0.05), trackY + 0.9, 0.7); g.add(light);
         const l2 = light.clone(); l2.position.z = -0.7; g.add(l2);
       }
-      return { rb, g, z: tr.z, dir: tr.dir, state: 'idle' as 'idle' | 'warn' | 'run', timer: 4 + i * 4, x: -200, speed: 0, passes: 0, lamp: lamps[i], name: i ? 'front' : 'back' };
+      return { rb, g, z: tr.z, dir: tr.dir, state: 'idle' as 'idle' | 'warn' | 'run', timer: 4 + i * 4, x: -200, speed: 0, passes: 0, lamp: lamps[i], name: i ? 'front' : 'back', hit: new Set<number>() };
     });
     const edgeDist = (p: THREE.Vector3) => rectEdgeDist(p, [plat]);
     const spawns = [...ringSpawns(30, 7, 0.1, 0)].map((p) => p.setZ(THREE.MathUtils.clamp(p.z, -2, 2))).filter((p) => Math.abs(p.x) < L / 2 - 1.5 && [-9, 0, 9].every((x) => Math.hypot(p.x - x, p.z) > 1.2)).slice(0, 15);
@@ -1368,7 +1373,7 @@ const subway: ArenaDef = {
       movers: trains.map((tr) => tr.g),
       id: 'subway', name: 'Last Stop', killY: -6, center: new THREE.Vector3(0, 0, 0), props: b.props, indoor: true, climbOut: true,
       spawns, edgeDist,
-      outMsg: (v, by, how) => how === 'train' ? (by ? `${by} pushed ${v} in front of a train!` : `${v} got hit by a train!`) : (by ? `${by} sent ${v} flying!` : `${v} fell off!`),
+      outMsg: (v, by, how) => how === 'tunnel' ? (by ? `${by} sent ${v} down the tunnel!` : `${v} got knocked into the tunnel!`) : (by ? `${by} sent ${v} flying!` : `${v} fell off!`),
       update(dt, t, fighters, fx) {
         for (const tr of trains) {
           tr.timer -= dt;
@@ -1377,27 +1382,36 @@ const subway: ArenaDef = {
             fx.announce(`🚇 Train coming on the ${tr.name} track!`); fx.sound('horn');
           } else if (tr.state === 'warn' && tr.timer <= 0) {
             tr.state = 'run';
-            tr.speed = Math.min(30, 11 + tr.passes * 2); // each train is faster than the last
+            tr.speed = Math.min(45, 20 + tr.passes * 3); // each train is faster than the last
             tr.x = -tr.dir * (L / 2 + TRAIN / 2 + 25);
           }
           tr.lamp.emissiveIntensity = tr.state === 'warn' ? (Math.sin(t * 18) > 0 ? 2 : 0) : tr.state === 'run' ? 1.2 : 0;
           if (tr.state === 'run') {
             tr.x += tr.dir * tr.speed * dt;
-            // Anyone on this track inside the train gets hit.
+            // Anyone on this track the train reaches gets knocked out and thrown (once per train). Being hit
+            // isn't out by itself: you're only out if you get thrown out of bounds (into a tunnel).
             for (const f of fighters) {
-              if (!f.alive || f.removed) continue;
+              if (!f.alive || f.removed || tr.hit.has(f.id)) continue;
               const p = f.pos();
               if (Math.abs(p.z - tr.z) < trackW / 2 + 0.1 && Math.abs(p.x - tr.x) < TRAIN / 2 + 0.3 && p.y < trackY + 3) {
-                fx.burst(p.clone(), 0xffffff, 16);
-                f.applyImpulseAll(new THREE.Vector3(tr.dir * tr.speed * 0.6, 6, 0));
-                fx.eliminate(f, 'train');
+                tr.hit.add(f.id);
+                fx.burst(p.clone(), 0xffffff, 16); fx.shake(0.5); fx.sound('crush');
+                f.knockOut(3);
+                const towardPlatform = -Math.sign(tr.z);
+                f.applyImpulseAll(new THREE.Vector3(tr.dir * tr.speed * 0.3, 8, towardPlatform * 7));
+                fx.announce(`🚇 ${f.name} got hit by a train!`);
               }
             }
-            if (Math.abs(tr.x) > L / 2 + TRAIN / 2 + 30) { tr.state = 'idle'; tr.passes++; tr.timer = Math.max(2.5, 8 - tr.passes * 0.5); tr.x = -200; }
+            if (Math.abs(tr.x) > L / 2 + TRAIN / 2 + 30) { tr.state = 'idle'; tr.hit.clear(); tr.passes++; tr.timer = Math.max(2.5, 8 - tr.passes * 0.5); tr.x = -200; }
           }
           tr.rb.setNextKinematicTranslation({ x: tr.x, y: 0, z: tr.z });
           tr.g.position.x = tr.x;
           if (tr.state === 'run' && Math.abs(tr.x) < L / 2 + 6) fx.shake(0.04);
+        }
+        // Out of bounds: past the end of the station, into a tunnel.
+        for (const f of fighters) {
+          if (!f.alive || f.removed) continue;
+          if (Math.abs(f.pos().x) > L / 2 + 1) { fx.burst(f.pos(), 0xffffff, 10); fx.eliminate(f, 'tunnel'); }
         }
         for (const pr of b.props) {
           const tp = pr.rb.translation();
@@ -1413,23 +1427,24 @@ const subway: ArenaDef = {
 // ---------------- 11. Lava Island (volcano, lava waves) ----------------
 
 const volcano: ArenaDef = {
-  id: 'volcano', name: 'Lava Island', hazard: 'Lava waves flood the low ground: climb higher!',
+  id: 'volcano', name: 'Lava Island', hazard: 'Lava waves flood the low ground: climb higher! Big waves reach the second step.',
   sky: [0x2a1418, 0x8a3a2a, 0x4a2420],
   build(physics, scene) {
     const b = new Builder(physics, scene);
-    const R = 11, STEP_R = 5.4, MESA_R = 3.8;
+    const R = 11, RING1_R = 7.6, RING2_R = 5.4, TOP_R = 3.3; // four tiers, each ~0.7 m higher
     const rock = patternTexture('#5a4a44', '#4d3f3a', 10, 0.03, 'tiles');
     const rockMat = (rep: number) => { const t = rock.clone(); t.needsUpdate = true; t.repeat.set(rep, rep); return toyMaterial(0xffffff, { map: t, roughness: 0.95, clearcoat: 0 }); };
-    // Three tiers: the low ground (floods in every wave), a raised ring, and the high center.
+    // Four tiers: the low ground (floods in every wave), two raised rings, and the high top (always safe).
     const base = b.cylinder(0, -0.6, 0, R, 1.2, rockMat(5), 56); withOutline(base, 0.05);
-    const step = b.cylinder(0, 0.3, 0, STEP_R, 0.6, rockMat(2.5), 40); withOutline(step, 0.04);
-    const mesa = b.cylinder(0, 0.6, 0, MESA_R, 1.2, rockMat(2), 36); withOutline(mesa, 0.04);
+    const ring1 = b.cylinder(0, 0.35, 0, RING1_R, 0.7, rockMat(3.5), 48); withOutline(ring1, 0.04);
+    const ring2 = b.cylinder(0, 0.7, 0, RING2_R, 1.4, rockMat(2.5), 40); withOutline(ring2, 0.04);
+    const top = b.cylinder(0, 1.05, 0, TOP_R, 2.1, rockMat(1.8), 32); withOutline(top, 0.04);
     const under = new THREE.Mesh(new THREE.ConeGeometry(R + 0.3, 8, 56, 1, true), toyMaterial(0x3a2e2a, { clearcoat: 0 }));
     under.rotation.x = Math.PI; under.position.y = -5; b.add(under);
     // Glowing cracks on the rock.
     const crackMat = new THREE.MeshBasicMaterial({ color: 0xff6a1a });
     for (let i = 0; i < 10; i++) {
-      const a = (i / 10) * Math.PI * 2 + 0.2, r = 6.5 + (i % 3) * 1.4;
+      const a = (i / 10) * Math.PI * 2 + 0.2, r = 8.3 + (i % 3) * 0.9;
       const crack = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.02, 0.08), crackMat);
       crack.position.set(Math.cos(a) * r, 0.012, Math.sin(a) * r); crack.rotation.y = -a + 0.6; b.add(crack);
     }
@@ -1439,8 +1454,8 @@ const volcano: ArenaDef = {
       m.position.set(x, y + r * 0.6, z); m.castShadow = true; m.receiveShadow = true; withOutline(m, 0.03); b.add(m);
       b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.ball(r * 0.9).setTranslation(x, y + r * 0.6, z).setCollisionGroups(worldGroups()), physics.ground));
     };
-    boulder(-8, 3, 0.8); boulder(7.5, -4.5, 0.7); boulder(2, 8.5, 0.6); boulder(-1.5, -2, 0.5, 1.2);
-    b.ball(-6, 0.6, -5, 0x3a3030); b.ball(6, 0.6, 5, 0x3a3030); b.crate(4, 0.5, 2.5); b.barrel(-4, 0.6, 6.5, 0xe0533b);
+    boulder(-8.6, 3, 0.8); boulder(8.2, -4.5, 0.7); boulder(2, 9.2, 0.6); boulder(-1.2, -1.6, 0.5, 2.1); boulder(4.5, 4.4, 0.5, 0.7);
+    b.ball(-6.5, 0.6, -5.5, 0x3a3030); b.ball(6.5, 0.6, 5.5, 0x3a3030); b.crate(1.5, 2.6, 1); b.barrel(-4.5, 0.6, 7.5, 0xe0533b);
     // The lava sea, with rolling waves.
     const lavaGeo = new THREE.PlaneGeometry(200, 200, 70, 70); lavaGeo.rotateX(-Math.PI / 2);
     const lava = new THREE.Mesh(lavaGeo, new THREE.MeshStandardMaterial({ color: 0xd8440e, emissive: 0xc02a00, emissiveIntensity: 0.55, roughness: 0.6 }));
@@ -1451,19 +1466,32 @@ const volcano: ArenaDef = {
     crust.rotation.x = -Math.PI / 2; b.add(crust);
     const glow = new THREE.PointLight(0xff6a2a, 8, 26, 1.6); glow.position.set(0, 1, 0); b.add(glow);
     // The volcano in the background, smoking and glowing.
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(30, 34, 24, 1, true), toyMaterial(0x3a2a26, { clearcoat: 0 }));
-    cone.position.set(-10, 6, -70); b.add(cone);
-    const crater = new THREE.Mesh(new THREE.CircleGeometry(6, 24), new THREE.MeshBasicMaterial({ color: 0xff7a1a }));
-    crater.rotation.x = -Math.PI / 2; crater.position.set(-10, 21.5, -70); b.add(crater);
-    for (let i = 0; i < 3; i++) {
-      const stream = new THREE.Mesh(new THREE.BoxGeometry(1.4, 30, 0.6), new THREE.MeshBasicMaterial({ color: 0xff6a10 }));
-      stream.position.set(-14 + i * 4, 6, -58 + i); stream.rotation.z = 0.5 - i * 0.45; stream.rotation.x = 0.55; b.add(stream);
+    // A huge volcano looming behind, with glowing lava streams and smoke pouring out of the crater.
+    // (Close enough to fill the background: the game camera looks down, so a far-away peak would be off the top of the screen.)
+    const VX = 0, VZ = -38, VH = 34, VR = 23, VY = -8;
+    const cone = new THREE.Mesh(new THREE.CylinderGeometry(7, VR, VH, 40, 1, true), toyMaterial(0x3a2a26, { clearcoat: 0 }));
+    cone.position.set(VX, VY + VH / 2, VZ); b.add(cone);
+    const craterY = VY + VH;
+    const crater = new THREE.Mesh(new THREE.CircleGeometry(6.8, 32), new THREE.MeshBasicMaterial({ color: 0xff7a1a, fog: false }));
+    crater.rotation.x = -Math.PI / 2; crater.position.set(VX, craterY - 0.5, VZ); b.add(crater);
+    const slope = Math.atan2(VR - 7, VH);
+    for (let i = 0; i < 5; i++) {
+      const a = -0.9 + i * 0.45;
+      const stream = new THREE.Mesh(new THREE.BoxGeometry(2.2, Math.hypot(VH, VR - 7) * 0.95, 0.6), new THREE.MeshBasicMaterial({ color: 0xff6a10, fog: false }));
+      const rMid = (7 + VR) / 2 + 0.4;
+      stream.position.set(VX + Math.sin(a) * rMid, VY + VH / 2, VZ + Math.cos(a) * rMid);
+      stream.rotation.set(slope * Math.cos(a), 0, -slope * Math.sin(a)); b.add(stream);
     }
+    const smokeMat = new THREE.MeshStandardMaterial({ color: 0x5a5250, transparent: true, opacity: 0.55, roughness: 1, depthWrite: false });
+    const smoke = Array.from({ length: 12 }, (_, i) => {
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(4 + Math.random() * 3, 12, 10), smokeMat);
+      puff.userData.off = i / 12; b.add(puff); return puff;
+    });
     // Lava waves: calm, then a rumble, then the lava surges up over the low ground. Every third wave is a big one.
     const CYCLE = 14;
     const lavaLevel = (t: number) => {
       const c = t % CYCLE, n = Math.floor(t / CYCLE);
-      const peak = n % 3 === 2 ? 0.85 : 0.35; // big waves flood the raised ring too
+      const peak = n % 3 === 2 ? 1.05 : 0.35; // big waves flood the first raised ring too
       const calm = -1.0;
       if (c < 9) return calm;
       if (c < 11) return calm + Math.sin((c - 9) * 6) * 0.06; // bubbling warning
@@ -1477,10 +1505,10 @@ const volcano: ArenaDef = {
       const d = Math.hypot(p.x, p.z);
       // When a wave is on its way, the low ground counts as dangerous (bots head uphill).
       const { c, big } = waveInfo(lastT);
-      if (c > 8.5 && c < 13.5) return (big ? MESA_R : STEP_R) - 0.4 - d;
+      if (c > 8.5 && c < 13.5) return (big ? RING2_R : RING1_R) - 0.4 - d;
       return R - d;
     };
-    const spawns = [...ringSpawns(15, 8.2), ...ringSpawns(15, 6.5)].slice(0, 15);
+    const spawns = [...ringSpawns(8, 9.3), ...ringSpawns(7, 6.5).map((p) => p.setY(0.8))].slice(0, 15);
     return {
       id: 'volcano', name: 'Lava Island', killY: -5, center: new THREE.Vector3(0, 0, 0), props: b.props,
       spawns, edgeDist,
@@ -1506,6 +1534,11 @@ const volcano: ArenaDef = {
         // Embers.
         emberT -= dt;
         if (emberT <= 0) { emberT = 0.2; const a = Math.random() * Math.PI * 2, r = R + 1 + Math.random() * 6; fx.burst(new THREE.Vector3(Math.cos(a) * r, level + 0.2, Math.sin(a) * r), 0xffa040, 2); }
+        smoke.forEach((pf) => {
+          const k = (t * 0.04 + pf.userData.off) % 1;
+          pf.position.set(VX + Math.sin(pf.userData.off * 20) * 4 + k * 12, craterY + 3 + k * 35, VZ + Math.cos(pf.userData.off * 13) * 3);
+          pf.scale.setScalar(0.6 + k * 1.6);
+        });
         // Feet in the lava = out.
         for (const f of fighters) {
           if (!f.alive || f.removed) continue;
@@ -1517,7 +1550,7 @@ const volcano: ArenaDef = {
         }
         for (const pr of b.props) {
           const tp = pr.rb.translation();
-          if (tp.y < level) { pr.rb.setTranslation({ x: (Math.random() - 0.5) * 3, y: 3, z: (Math.random() - 0.5) * 3 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); }
+          if (tp.y < level) { pr.rb.setTranslation({ x: (Math.random() - 0.5) * 3, y: 3.5, z: (Math.random() - 0.5) * 3 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); }
         }
       },
       dispose: () => b.dispose(),

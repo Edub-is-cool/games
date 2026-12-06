@@ -38,10 +38,12 @@
         <input id="join-code" class="ui-clickable" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false" />
         <button class="ui-clickable" data-act="join">Join</button>
       </div>
+      <button class="ui-clickable" data-act="find-public">Find public games</button>
       <button class="ui-clickable" data-act="back">◀ Back</button>
     </div>
     <p id="online-status" class="status"></p>
-    <p class="hint">Host a game to get a 5-letter room code, then share it. Friends type the code and press Join. The host's computer runs the match, so whoever has the best internet should host. Up to 8 fighters in total; computer players fill empty spots.</p>
+    <div id="public-list" class="public-list"></div>
+    <p class="hint">Host a game to get a 5-letter room code, then share it. Friends type the code and press Join. Hosts can also make their game public so anyone can find it with Find public games. The host's computer runs the match, so whoever has the best internet should host. Up to 8 fighters in total; computer players fill empty spots.</p>
   </div>
 
   <div id="scr-netlobby" class="screen panel wide hidden"></div>

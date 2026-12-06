@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Knockout Party</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🥊</text></svg>" />
-  <script type="module" crossorigin src="./assets/index-B2t9Yy11.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-G2hynluX.css">
+  <script type="module" crossorigin src="./assets/index-C6rCJHO3.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-2qMY1fs5.css">
 </head>
 <body>
   <div id="app"></div>
@@ -40,10 +40,12 @@
         <input id="join-code" class="ui-clickable" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false" />
         <button class="ui-clickable" data-act="join">Join</button>
       </div>
+      <button class="ui-clickable" data-act="find-public">Find public games</button>
       <button class="ui-clickable" data-act="back">◀ Back</button>
     </div>
     <p id="online-status" class="status"></p>
-    <p class="hint">Host a game to get a 5-letter room code, then share it. Friends type the code and press Join. The host's computer runs the match, so whoever has the best internet should host. Up to 8 fighters in total; computer players fill empty spots.</p>
+    <div id="public-list" class="public-list"></div>
+    <p class="hint">Host a game to get a 5-letter room code, then share it. Friends type the code and press Join. Hosts can also make their game public so anyone can find it with Find public games. The host's computer runs the match, so whoever has the best internet should host. Up to 8 fighters in total; computer players fill empty spots.</p>
   </div>
 
   <div id="scr-netlobby" class="screen panel wide hidden"></div>

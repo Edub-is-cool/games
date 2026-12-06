@@ -7,7 +7,7 @@ import { ARENAS } from './arenas';
 import type { Difficulty } from './ai';
 import { HATS, FACES, OUTFITS, HAT_NAMES, FACE_NAMES, OUTFIT_NAMES, Hat, Face, Outfit, previewImage } from './cosmetics';
 import { sfx, setSfx, sfxOn } from './sfx';
-import { NetHost, NetClient, Msg, packInput } from './net';
+import { NetHost, NetClient, Msg, packInput, findPublicGames } from './net';
 import { NetView, buildSnapshot } from './netview';
 
 const COLOR_NAMES: Record<number, string> = {
@@ -82,6 +82,7 @@ export class UI {
   private clientNext = 0;
   private clientLobby: any = null;
   private netPaused = false;
+  private publicBusy = false;
   controlsLayout: PadLayout = 'xbox';
 
   constructor(public r: Renderer) {
@@ -170,6 +171,8 @@ export class UI {
       case 'online': this.show('online'); break;
       case 'host': this.hostGame(); break;
       case 'join': this.joinGame(); break;
+      case 'find-public': this.findPublic(); break;
+      case 'join-public': (this.el('join-code') as HTMLInputElement).value = el.dataset.code ?? ''; this.joinGame(); break;
       case 'net-resume': this.netPaused = false; this.panels.netpause.classList.add('hidden'); break;
       case 'net-leave': this.leaveOnline('You left the game.'); break;
       case 'controls': this.show('controls'); break;
@@ -224,6 +227,7 @@ export class UI {
     const r = ['me', 'mode'];
     if (this.cfg.mode !== 'horde') r.push('rounds');
     r.push('bots', 'difficulty', 'arena');
+    if (this.net) r.push('public');
     if (this.cfg.mode === 'crews') r.push('teams');
     r.push('start');
     return r;
@@ -309,6 +313,11 @@ export class UI {
     if (key === 'bots') this.bots = Math.max(0, Math.min(MAX - this.players.length, this.bots + dir));
     if (key === 'difficulty') this.cfg.difficulty = cyc<Difficulty>(['easy', 'normal', 'hard'], this.cfg.difficulty);
     if (key === 'arena') this.cfg.arena = cyc(['random', ...ARENAS.map((a) => a.id)], this.cfg.arena);
+    if (key === 'public' && this.net) {
+      const on = !this.net.publicPeer;
+      this.publicBusy = true;
+      this.net.setPublic(on).then((ok) => { this.publicBusy = false; this.renderLobby(ok ? '' : 'All public spots are taken right now. Try again later, or share the code.'); });
+    }
     if (key === 'teams') { this.crewTeams = Math.max(2, Math.min(4, ((this.crewTeams - 2 + dir + 3) % 3) + 2)); this.botTeamOverride = []; }
     localStorage.setItem('kp-mode', this.cfg.mode);
     localStorage.setItem('kp-rounds', String(this.cfg.roundsToWin));
@@ -423,7 +432,7 @@ export class UI {
         <span class="cursors">${cursorsOn(key)}</span>
       </div>`;
     let html = `<h2>Lobby</h2>`;
-    if (this.net) html += `<div class="room">Room code<b>${this.net.code}</b>· ${this.net.count()} online · share the code so friends can join</div>`;
+    if (this.net) html += `<div class="room">Room code<b>${this.net.code}</b>· ${this.net.count()} online · ${this.net.publicPeer ? '🌍 public: anyone can find this game' : 'share the code so friends can join'}</div>`;
     html += `<div class="lobby-grid"><div class="settings">`;
     html += `<div class="row" data-row="me"><span class="lbl">Your fighter</span><span class="val small">${
       (this.cfg.mode === 'brawl' ? '◀ ▶ color' : this.cfg.mode === 'crews' ? '◀ ▶ team' : 'Everyone is blue') + ' · A hat · X face · Y outfit'}</span><span class="cursors">${cursorsOn('me')}</span></div>`;
@@ -434,6 +443,7 @@ export class UI {
     html += setting('difficulty', 'Bot difficulty', this.cfg.difficulty[0].toUpperCase() + this.cfg.difficulty.slice(1));
     html += setting('arena', 'Arena', arenaName ?? 'Random');
     if (this.cfg.mode === 'crews') html += setting('teams', 'Fill bots into', `${this.crewTeams} teams`);
+    if (this.net) html += setting('public', 'Public game', this.publicBusy ? '…' : this.net.publicPeer ? '🌍 On' : 'Off');
     html += `<div class="row start-row" data-row="start"><button class="big ui-clickable" data-act="start">Start match</button><span class="cursors">${cursorsOn('start')}</span></div>`;
     const prob = problem || this.startProblem();
     html += `<div class="problem">${esc(prob)}</div>`;
@@ -591,12 +601,17 @@ export class UI {
     };
     net.onError = (text) => this.renderLobby(text);
     net.onMessage = (peer, m) => this.hostMessage(peer, m);
+    net.publicInfo = () => ({
+      code: net.code, host: this.players[0] ? this.nameOf(this.players[0]) : 'Host', players: this.players.length + this.bots, max: MAX,
+      mode: this.cfg.mode, arena: this.cfg.arena === 'random' ? 'Random' : ARENAS.find((a) => a.id === this.cfg.arena)?.name ?? '?',
+    });
     this.status('');
     this.show('lobby');
   }
 
   private stopHosting() {
     if (!this.net) return;
+    this.net.setPublic(false);
     this.net.close();
     this.net = null;
     this.players = this.players.filter((p) => !p.remote);
@@ -661,6 +676,19 @@ export class UI {
     c.onClose = (why) => this.leaveOnline(why);
     this.status('');
     this.show('netlobby');
+  }
+
+  private async findPublic() {
+    const list = this.el('public-list');
+    this.status('Looking for public games…');
+    list.innerHTML = '';
+    try {
+      const games = await findPublicGames();
+      this.status(games.length ? `Found ${games.length} public game${games.length > 1 ? 's' : ''}:` : 'No public games right now. Host one and make it public!');
+      list.innerHTML = games.map((g) => `<div class="public-game"><div class="info"><b>${esc(g.host)}'s game</b> · ${esc(String(g.mode))} · ${esc(String(g.arena))} · ${g.players}/${g.max} fighters</div>` +
+        (g.players >= g.max ? '<span>Full</span>' : `<button class="ui-clickable" data-act="join-public" data-code="${esc(g.code)}">Join</button>`) + '</div>').join('');
+      this.focus.online.draw();
+    } catch (e: any) { this.status(e.message); }
   }
 
   private leaveOnline(why: string) {

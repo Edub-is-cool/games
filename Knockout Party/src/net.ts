@@ -5,6 +5,11 @@ import Peer, { DataConnection } from 'peerjs';
 import { FighterInput, emptyInput } from './input';
 
 const PREFIX = 'knockout-party-room-';
+// Public games: a host also claims one of a few well-known ids so others can find it by trying them all.
+const PUBLIC_PREFIX = 'knockout-party-public-';
+export const PUBLIC_SLOTS = 16;
+
+export interface PublicGame { code: string; host: string; players: number; max: number; mode: string; arena: string; }
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O (look like 1 and 0)
 
 export function makeCode() {
@@ -86,6 +91,29 @@ export class NetHost {
     this.onLeave(peer);
   }
 
+  // ---- public listing ----
+  publicPeer: Peer | null = null;
+  publicSlot = -1;
+  publicInfo: () => PublicGame = () => ({ code: this.code, host: 'Host', players: 0, max: 8, mode: 'brawl', arena: 'Random' });
+
+  async setPublic(on: boolean): Promise<boolean> {
+    if (!on) { this.publicPeer?.destroy(); this.publicPeer = null; this.publicSlot = -1; return true; }
+    if (this.publicPeer) return true;
+    for (let slot = 0; slot < PUBLIC_SLOTS; slot++) {
+      const peer = new Peer(PUBLIC_PREFIX + slot);
+      try { await waitOpen(peer); } catch { peer.destroy(); continue; } // slot taken: try the next one
+      peer.on('connection', (c) => {
+        // Someone browsing public games: tell them about this game, then hang up (they join with the code).
+        c.on('data', (d) => { if ((d as Msg)?.t === 'info?') { c.send({ t: 'info', ...this.publicInfo() }); setTimeout(() => c.close(), 500); } });
+      });
+      peer.on('error', () => {});
+      peer.on('disconnected', () => { try { peer.reconnect(); } catch { /* ignore */ } });
+      this.publicPeer = peer; this.publicSlot = slot;
+      return true;
+    }
+    return false; // all public spots taken
+  }
+
   send(peer: string, m: Msg | ArrayBuffer) { const c = this.conns.get(peer); if (c?.open) c.send(m); }
   broadcast(m: Msg | ArrayBuffer) { for (const c of this.conns.values()) if (c.open) c.send(m); }
   count() { return this.conns.size; }
@@ -93,8 +121,34 @@ export class NetHost {
   close() {
     for (const c of this.conns.values()) c.close();
     this.conns.clear();
+    this.publicPeer?.destroy(); this.publicPeer = null;
     this.peer?.destroy();
   }
+}
+
+// Ask every public spot whether a game is there.
+export async function findPublicGames(): Promise<PublicGame[]> {
+  const peer = new Peer();
+  await waitOpen(peer).catch((e) => { throw new Error(friendlyError(e)); });
+  const found: PublicGame[] = [];
+  const pending = new Map<number, () => void>();
+  peer.on('error', (e: any) => {
+    // "Could not connect to peer knockout-party-public-3": that spot is empty.
+    const m = /public-(\d+)/.exec(String(e?.message ?? ''));
+    if (m) pending.get(Number(m[1]))?.();
+  });
+  await Promise.all(Array.from({ length: PUBLIC_SLOTS }, (_, i) => new Promise<void>((res) => {
+    let done = false;
+    const c = peer.connect(PUBLIC_PREFIX + i, { reliable: true });
+    const finish = () => { if (done) return; done = true; clearTimeout(timer); try { c.close(); } catch { /* ignore */ } res(); };
+    const timer = setTimeout(finish, 5000);
+    pending.set(i, finish);
+    c.on('open', () => c.send({ t: 'info?' }));
+    c.on('data', (d) => { const m = d as Msg; if (m?.t === 'info' && m.code) found.push(m as unknown as PublicGame); finish(); });
+    c.on('error', finish);
+  })));
+  peer.destroy();
+  return found;
 }
 
 export class NetClient {

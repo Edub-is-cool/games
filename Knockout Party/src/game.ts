@@ -274,6 +274,11 @@ export class Match {
         this.snd('ko'); this.shake(0.35);
         if (!this.cfg.demo) this.log(`${f.name} hit the ground hard!`);
       },
+      onStomp: (by, victim, at) => {
+        this.particles.burst(at, 0xffe14d, 18, 5);
+        this.snd('ko'); this.shake(0.4);
+        if (!this.cfg.demo) this.log(`${by.name} landed right on ${victim.name}!`);
+      },
       onSwing: () => { if (!this.cfg.demo && Math.random() < 0.5) this.snd('whoosh'); },
     };
   }

@@ -30,6 +30,7 @@ export interface FighterContext {
   onHit(attacker: Fighter, target: Fighter, at: THREE.Vector3, power: number, ko: boolean): void;
   onSwing(f: Fighter): void;
   onFallKO(f: Fighter, at: THREE.Vector3): void;
+  onStomp(by: Fighter, victim: Fighter, at: THREE.Vector3): void;
 }
 
 type V = { x: number; y: number; z: number };
@@ -324,8 +325,17 @@ export class Fighter {
     if (this.swimming || !airborne) {
       if (this.falling && !this.swimming && toi < 50) {
         const drop = this.peakY - (p.y - toi + standH); // how far above standing height we were
-        // Landing hurts less in low gravity (the moon).
-        if (drop * (g / -GRAVITY) > 1.8 * s && !ko && this.fallSafeT <= 0) { this.knockOut(2.5); ctx.onFallKO(this, p.clone()); }
+        // Landed on another fighter after a real fall? They're knocked out and we're fine.
+        const under = hit ? tag(hit.collider.parent()!) : undefined;
+        const victim = under?.kind === 'fighter' && under.fighterId !== this.id ? ctx.fighters.find((o) => o.id === under.fighterId && o.alive && !o.removed) : undefined;
+        if (victim && this.peakY - p.y > 1.0 * s && !ko) {
+          if (!victim.isKO()) victim.knockOut(3);
+          victim.lastHitBy = this; victim.sinceHit = 0;
+          ctx.onStomp(this, victim, victim.headPos());
+        } else if (drop * (g / -GRAVITY) > 1.8 * s && !ko && this.fallSafeT <= 0) {
+          // Landing hurts less in low gravity (the moon).
+          this.knockOut(2.5); ctx.onFallKO(this, p.clone());
+        }
       }
       this.falling = false;
       this.peakY = p.y;

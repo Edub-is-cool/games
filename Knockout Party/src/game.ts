@@ -57,7 +57,6 @@ export class Match {
   particles: Particles;
   ended = false;
   private endCheckT = 0;
-  private koStarT = 0;
   private unstepped = false;
   // Online: set by the host to send events to other players; inputs for online players come from `netInput`.
   emit?: (ev: { t: string; [k: string]: any }) => void;
@@ -240,6 +239,7 @@ export class Match {
         hazardHit: (f, at) => { this.particles.burst(at, 0xffffff, 14, 5); this.snd('crush'); this.shake(0.6); this.log(`${f.name} got squashed!`); },
         announce: (t) => { if (!this.cfg.demo) this.toast(t); },
         roundTime: () => this.roundT,
+        horde: () => this.cfg.mode === 'horde',
         sound: (name) => this.snd(name as keyof typeof sfx),
         draw: () => { if (this.phase === 'fight' && this.cfg.mode !== 'horde') this.finishRound(undefined); },
         splash: (at, big) => { this.particles.burst(at, 0xdff4ff, big ? 16 : 6, big ? 5 : 2.5, 'puff'); },
@@ -293,12 +293,6 @@ export class Match {
         f.outTimer += dt;
         if (f.outTimer > 1.5) f.destroy(this.r.scene);
       }
-    }
-    // KO stars spinning over dazed heads.
-    this.koStarT -= dt;
-    if (this.koStarT <= 0) {
-      this.koStarT = 0.18;
-      for (const f of this.fighters) if (f.alive && f.isKO()) this.particles.burst(f.headPos().add(new THREE.Vector3(0, 0.45 * f.s, 0)), 0xffe14d, 1, 1.2);
     }
   }
 

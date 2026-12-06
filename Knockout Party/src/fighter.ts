@@ -673,14 +673,8 @@ export class Fighter {
       const other = this.arms.find((b) => b !== a && b.joint);
       if (other && hand.y < this.handPos(other).y + 0.08 * this.s) return;
     }
-    const w = this.physics.world;
-    const shape = new RAPIER.Ball(0.14 * this.s);
-    let found: RAPIER.Collider | null = null;
-    w.intersectionsWithShape(hand, { x: 0, y: 0, z: 0, w: 1 }, shape, (c) => { found = c; return false; },
-      undefined, undefined, undefined, undefined, (c) => !c.isSensor() && !!c.parent() && !this.owns(c.parent()!));
-    const c = found as RAPIER.Collider | null;
-    if (c) { this.attach(a, c.parent()!, hand); return; }
-    // Auto-grab: knocked-out fighters lying nearby are easy to pick up, no exact aim needed.
+    // Knocked-out fighters lying nearby come first, no exact aim needed (so a hand reaching down
+    // for one doesn't end up grabbing the floor next to them).
     const ko = this.nearestKOPart(hand, 1.0 * this.s, true);
     if (ko) {
       const center = v3(ko.rb.translation());
@@ -689,6 +683,13 @@ export class Fighter {
       this.attach(a, ko.rb, center.addScaledVector(toHand.normalize(), ko.radius * 0.9));
       return;
     }
+    const w = this.physics.world;
+    const shape = new RAPIER.Ball(0.14 * this.s);
+    let found: RAPIER.Collider | null = null;
+    w.intersectionsWithShape(hand, { x: 0, y: 0, z: 0, w: 1 }, shape, (c) => { found = c; return false; },
+      undefined, undefined, undefined, undefined, (c) => !c.isSensor() && !!c.parent() && !this.owns(c.parent()!));
+    const c = found as RAPIER.Collider | null;
+    if (c) { this.attach(a, c.parent()!, hand); return; }
     // Grab assist: snap onto whatever is just in front of the hand. Fighters first, then objects and walls.
     const near = (want: (c: RAPIER.Collider) => boolean) => {
       const pr = w.projectPoint(hand, true, undefined, undefined, undefined, undefined,

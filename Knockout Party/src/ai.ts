@@ -100,8 +100,11 @@ export class Bot {
       return;
     }
 
+    // Someone knocked out close by? That's the moment to grab them: no stunts or hanging back now.
+    const koNear = fighters.some((o) => o !== f && o.alive && !o.removed && o.team !== f.team && o.isKO() && o.pos().distanceTo(me) < 5);
+    if (koNear) { this.antic = 'none'; this.pauseT = 0; }
     // Dumb, risky stunts now and then (more often on lower difficulties).
-    if (this.antics(dt, fighters, arena, T.dumb)) return;
+    else if (this.antics(dt, fighters, arena, T.dumb)) return;
 
     // Never stay on a bot while a human enemy is still in the round.
     if (this.target?.isBot && fighters.some((o) => !o.isBot && o.alive && !o.removed && o.team !== f.team)) this.think = 0;
@@ -112,7 +115,7 @@ export class Bot {
     }
     // Sometimes stop and hang back for a moment instead of attacking nonstop.
     this.pauseT -= dt;
-    if (this.pauseT <= 0 && Math.random() < T.pause * dt) this.pauseT = 0.6 + Math.random() * 1.2;
+    if (this.pauseT <= 0 && !koNear && Math.random() < T.pause * dt) this.pauseT = 0.6 + Math.random() * 1.2;
     this.close = false;
     // Don't follow someone down onto the subway tracks: wait on the platform for them instead.
     if (arena.climbOut && this.target && this.target.pos().y < (arena.floorY ?? 0) + 0.5 && me.y > (arena.floorY ?? 0) + 0.7) this.target = null;
@@ -159,7 +162,9 @@ export class Bot {
       const wantGrab = this.target.isKO() || this.plan === 'grab';
       if (d < 1.5) {
         if (wantGrab) {
-          inp.armL = inp.armR = true;
+          // Stuck holding the floor or a crate instead of them? Let go for a moment and grab again.
+          const wrongHold = f.holdingAnything() && !f.holds(this.target);
+          inp.armL = inp.armR = !wrongHold;
           this.planT += dt;
           if (this.planT > 2) { this.plan = 'chase'; this.planT = 0; }
         } else if (this.target.isDown()) {

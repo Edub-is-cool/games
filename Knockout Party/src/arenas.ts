@@ -36,6 +36,7 @@ export interface ArenaFx {
   roundTime(): number; // seconds into the current round (or Horde wave)
   sound(name: string): void;
   draw(): void; // end the round as a draw (jungle platform fell)
+  horde(): boolean; // playing Horde (players are team 0, goons team 1)
 }
 
 export interface ArenaDef {
@@ -546,8 +547,10 @@ function makeSharks(b: Builder, count: number, waterY: number, center: THREE.Vec
         for (const sh of list) sh.mesh.position.y = y;
         if (fighters.length) { fx.announce('🦈 Sharks in the water!'); fx.sound('horn'); }
       }
-      const frenzy = rt > frenzyAt;
-      if (!frenzy) warned = false;
+      // In Horde, sharks stay in the water while only 2 or fewer players are left standing.
+      const fewLeft = fx.horde() && fighters.filter((f) => f.alive && !f.removed && f.team === 0).length <= 2;
+      const frenzy = rt > frenzyAt && !fewLeft;
+      if (rt <= frenzyAt) warned = false;
       else if (!warned && fighters.length) { warned = true; fx.announce('🦈 The sharks are getting hungry!'); }
       for (const sh of list) {
         sh.rest -= dt;
@@ -567,6 +570,7 @@ function makeSharks(b: Builder, count: number, waterY: number, center: THREE.Vec
         }
         if (sh.leap) {
           const L = sh.leap;
+          if (L.phase === 'approach' && fewLeft) { sh.leap = null; continue; } // called off: too few players left
           if (L.phase === 'approach') {
             // Swim fast to the launch spot under the victim.
             const to = L.from.clone().sub(pos).setY(0);
@@ -1088,12 +1092,12 @@ const furnace: ArenaDef = {
       spawns, edgeDist,
       outMsg: (v, by) => (by ? `${by} threw ${v} in the incinerator!` : `${v} fell in the incinerator!`),
       update(dt, t, fighters, fx) {
-        // Cycle (11 s): closed, warning (covers rattle), open.
-        const c = t % 11;
-        const next = c < 3.5 ? 'closed' : c < 5 ? 'warn' : 'open';
+        // Cycle (20 s): closed 11 s, warning 2.5 s (covers rattle), open 6.5 s.
+        const c = t % 20;
+        const next = c < 11 ? 'closed' : c < 13.5 ? 'warn' : 'open';
         if (next !== state) { state = next; if (next === 'warn') fx.announce('🔥 The incinerator is opening!'); }
         const want = state === 'open' ? 1 : 0;
-        open += (want - open) * Math.min(1, dt * 2.5);
+        open += (want - open) * Math.min(1, dt * 1.3); // slow, heavy swing
         // Warning: the covers judder a tiny bit downward (never up, so nobody trips on them).
         const rattle = state === 'warn' ? Math.abs(Math.sin(t * 40)) * 0.04 : 0;
         for (const cv of covers) {

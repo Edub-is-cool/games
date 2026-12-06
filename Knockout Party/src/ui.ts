@@ -293,9 +293,11 @@ export class UI {
   private rows(): string[] {
     const r = ['me', 'mode'];
     if (this.cfg.mode !== 'horde') r.push('rounds');
-    r.push('bots', 'difficulty', 'arena');
-    if (this.net) r.push('public');
+    // Same order as the rows on screen, so up / down on a controller visits every one of them.
+    r.push('bots', 'difficulty');
     if (this.cfg.mode === 'crews') r.push('teams');
+    r.push('arena');
+    if (this.net) r.push('public');
     r.push('start');
     return r;
   }
@@ -500,9 +502,12 @@ export class UI {
     let html = `<h2>Lobby</h2>`;
     if (this.net) html += `<div class="room">Room code<b>${this.net.code}</b>· ${this.net.count()} online · ${this.net.publicPeer ? '🌍 public: anyone can find this game' : 'share the code so friends can join'}</div>`;
     html += `<div class="lobby-grid"><div class="settings">`;
-    const chip = (k: string, what: string) => `<span class="chip"><kbd>${k}</kbd>${what}</span>`;
+    // The hat / face / outfit buttons, if every local player uses the same ones; otherwise each card shows its own.
+    const local = this.players.filter((p) => !p.remote).map((p) => this.lookKeys(p.deviceId));
+    const same = local.length > 0 && local.every((k) => k.hat === local[0].hat && k.face === local[0].face && k.outfit === local[0].outfit);
+    const chip = (k: 'hat' | 'face' | 'outfit', what: string) => `<span class="chip">${same ? `<kbd>${local[0][k]}</kbd>` : ''}${what}</span>`;
     html += `<div class="row me-row" data-row="me"><span class="lbl">Your fighter</span><span class="chips">${
-      this.cfg.mode === 'horde' ? '<span class="chip">Everyone is blue</span>' : `<span class="chip">◀ ▶ ${this.cfg.mode === 'crews' ? 'team' : 'color'}</span>`}${chip('A', 'hat')}${chip('X', 'face')}${chip('Y', 'outfit')}</span><span class="cursors">${cursorsOn('me')}</span></div>`;
+      this.cfg.mode === 'horde' ? '<span class="chip">Everyone is blue</span>' : `<span class="chip">◀ ▶ ${this.cfg.mode === 'crews' ? 'team' : 'color'}</span>`}${chip('hat', 'hat')}${chip('face', 'face')}${chip('outfit', 'outfit')}</span><span class="cursors">${cursorsOn('me')}</span></div>`;
     html += setting('mode', 'Mode', { brawl: 'Brawl', crews: 'Crews', horde: 'Horde' }[this.cfg.mode]);
     html += `<div class="mode-desc">${modeDesc}</div>`;
     if (this.cfg.mode !== 'horde') html += setting('rounds', 'Rounds to win', String(this.cfg.roundsToWin));
@@ -583,7 +588,8 @@ export class UI {
   // Which buttons change hat / face / outfit for this device.
   private lookKeys(devId: string) {
     const dev = allDevices().find((d) => d.id === devId);
-    if (dev?.layout) { const n = BUTTON_NAMES[dev.layout]; return { hat: n.confirm, face: n.headbutt, outfit: n.lift }; }
+    // (In menus a Switch's X changes the face and Y the outfit, even though Y also headbutts in a match.)
+    if (dev?.layout) { const n = BUTTON_NAMES[dev.layout]; return { hat: n.confirm, face: dev.layout === 'switch' ? 'X' : n.headbutt, outfit: n.lift }; }
     return devId === 'kb2' ? { hat: '/', face: 'L', outfit: 'P' } : { hat: '␣', face: 'F', outfit: 'R' };
   }
 

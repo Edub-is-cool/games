@@ -57,6 +57,13 @@ interface Arm {
 
 let nextId = 0;
 
+
+// Easter egg: a player named "Da (fake) Queen" or "Da (fake) King" (only the letters count) gets the royal headbutt.
+export function isRoyalName(name: string) {
+  const n = name.toLowerCase().replace(/[^a-z]/g, '');
+  return n === 'dafakequeen' || n === 'dafakeking';
+}
+
 export class Fighter {
   id: number;
   slot: number;
@@ -126,7 +133,7 @@ export class Fighter {
     this.toughness = this.kind === 'boss' ? 3 : this.kind === 'goon' ? 0.9 : 1;
     // Easter egg: a player named "Da (fake) Queen" has a super headbutt.
     // (Forgiving: only the letters count, so capitals, spaces and brackets don't matter.)
-    this.superHeadbutt = !spec.isBot && spec.name.toLowerCase().replace(/[^a-z]/g, '') === 'dafakequeen';
+    this.superHeadbutt = !spec.isBot && isRoyalName(spec.name);
     this.facing.set(Math.sin(yaw), 0, Math.cos(yaw));
     this.build(pos, yaw);
     this.buildMeshes();
@@ -328,11 +335,14 @@ export class Fighter {
         // Landed on another fighter after a real fall? They're knocked out and we're fine.
         const under = hit ? tag(hit.collider.parent()!) : undefined;
         const victim = under?.kind === 'fighter' && under.fighterId !== this.id ? ctx.fighters.find((o) => o.id === under.fighterId && o.alive && !o.removed) : undefined;
-        if (victim && this.peakY - p.y > 1.0 * s && !ko) {
+        // Fighters just dropped in (a new Horde wave, a respawn) land harmlessly: no stomp knockouts.
+        if (victim && this.fallSafeT > 0) {
+          // landed on someone right after spawning: nothing happens
+        } else if (victim && this.peakY - p.y > 1.0 * s && !ko) {
           if (!victim.isKO()) victim.knockOut(3);
           victim.lastHitBy = this; victim.sinceHit = 0;
           ctx.onStomp(this, victim, victim.headPos());
-        } else if (drop * (g / -GRAVITY) > 1.8 * s && !ko && this.fallSafeT <= 0) {
+        } else if (drop * (g / -GRAVITY) > 5.4 * s && !ko && this.fallSafeT <= 0) {
           // Landing hurts less in low gravity (the moon).
           this.knockOut(2.5); ctx.onFallKO(this, p.clone());
         }

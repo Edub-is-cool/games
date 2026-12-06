@@ -1,6 +1,7 @@
 // Menus: title, lobby (join, match settings, bots), pause, results, controls, settings.
 // Everything works with a controller alone, a keyboard, or the mouse.
 import { allDevices, Device, setLayout, PAD_LAYOUTS, LAYOUT_NAMES, BUTTON_NAMES, PadLayout } from './input';
+import { isRoyalName } from './fighter';
 import { Match, MatchConfig, Mode, RosterEntry, TEAM_COLORS, TEAM_NAMES, esc } from './game';
 import { Renderer, Quality } from './render';
 import { ARENAS } from './arenas';
@@ -493,28 +494,27 @@ export class UI {
     const setting = (key: string, label: string, value: string) => `
       <div class="row" data-row="${key}">
         <span class="lbl">${label}</span>
-        <span class="val"><button class="arrow ui-clickable" data-act="set" data-key="${key}" data-dir="-1">◀</button>
-        <b>${value}</b><button class="arrow ui-clickable" data-act="set" data-key="${key}" data-dir="1">▶</button></span>
+        <span class="val"><button class="arrow ui-clickable" data-act="set" data-key="${key}" data-dir="-1">◀</button><b>${value}</b><button class="arrow ui-clickable" data-act="set" data-key="${key}" data-dir="1">▶</button></span>
         <span class="cursors">${cursorsOn(key)}</span>
       </div>`;
     let html = `<h2>Lobby</h2>`;
     if (this.net) html += `<div class="room">Room code<b>${this.net.code}</b>· ${this.net.count()} online · ${this.net.publicPeer ? '🌍 public: anyone can find this game' : 'share the code so friends can join'}</div>`;
     html += `<div class="lobby-grid"><div class="settings">`;
-    html += `<div class="row" data-row="me"><span class="lbl">Your fighter</span><span class="val small">${
-      (this.cfg.mode === 'brawl' ? '◀ ▶ color' : this.cfg.mode === 'crews' ? '◀ ▶ team' : 'Everyone is blue') + ' · A hat · X face · Y outfit'}</span><span class="cursors">${cursorsOn('me')}</span></div>`;
+    const chip = (k: string, what: string) => `<span class="chip"><kbd>${k}</kbd>${what}</span>`;
+    html += `<div class="row me-row" data-row="me"><span class="lbl">Your fighter</span><span class="chips">${
+      this.cfg.mode === 'horde' ? '<span class="chip">Everyone is blue</span>' : `<span class="chip">◀ ▶ ${this.cfg.mode === 'crews' ? 'team' : 'color'}</span>`}${chip('A', 'hat')}${chip('X', 'face')}${chip('Y', 'outfit')}</span><span class="cursors">${cursorsOn('me')}</span></div>`;
     html += setting('mode', 'Mode', { brawl: 'Brawl', crews: 'Crews', horde: 'Horde' }[this.cfg.mode]);
     html += `<div class="mode-desc">${modeDesc}</div>`;
     if (this.cfg.mode !== 'horde') html += setting('rounds', 'Rounds to win', String(this.cfg.roundsToWin));
-    html += setting('bots', 'Computer players', `${this.bots}`);
+    html += setting('bots', 'Bots', `${this.bots}`);
     html += setting('difficulty', 'Bot difficulty', this.cfg.difficulty[0].toUpperCase() + this.cfg.difficulty.slice(1));
+    if (this.cfg.mode === 'crews') html += setting('teams', 'Bot teams', `${this.crewTeams}`);
     html += setting('arena', 'Arena', arenaName ?? 'Random');
-    if (this.cfg.mode === 'crews') html += setting('teams', 'Fill bots into', `${this.crewTeams} teams`);
     if (this.net) html += setting('public', 'Public game', this.publicBusy ? '…' : this.net.publicPeer ? '🌍 On' : 'Off');
     html += `<div class="row start-row" data-row="start"><button class="big ui-clickable" data-act="start">Start match</button><span class="cursors">${cursorsOn('start')}</span></div>`;
     const prob = problem || this.startProblem();
     html += `<div class="problem">${esc(prob)}</div>`;
-    html += `<div class="hint">Press a button on a controller (USB or Bluetooth) or Space / Slash on the keyboard to join · Using a Switch or PlayStation controller? Press −, Create or View (or click the 🎮 line on your card) to switch · B / Esc to leave · Start or + to begin · Keyboard looks: Space hat, F face, R outfit</div>`;
-    html += `</div><div class="cards">`;
+    html += `</div><div class="cards-col"><div class="cards">`;
     const bt = this.cfg.mode === 'crews' ? this.botTeams() : [];
     this.players.forEach((p, i) => {
       const color = this.cfg.mode === 'crews' ? TEAM_COLORS[p.team] : this.cfg.mode === 'horde' ? 0x3d8bff : p.color;
@@ -542,7 +542,14 @@ export class UI {
       html += `<div class="card bot" style="--c:${hex(color)}"><img class="avatar" src="${img}" alt="" />
         <div class="name">${BOT_NAMES[i]}</div>${teamLine}<div class="dev">Computer · ${this.cfg.difficulty}</div></div>`;
     }
-    for (let i = this.players.length + this.bots; i < MAX; i++) html += `<div class="card empty"><div class="join">Press any button<br/>to join</div></div>`;
+    for (let i = this.players.length + this.bots; i < MAX; i++) {
+      const first = i === this.players.length + this.bots;
+      html += `<div class="card empty${first ? ' first' : ''}"><div class="plus">+</div>${first ? '<div class="join">Press any button<br/>to join</div>' : ''}</div>`;
+    }
+    html += `</div><div class="lobby-tips">
+      <span><b>Join</b> any controller button · Space or / on the keyboard</span>
+      <span><b>Leave</b> B · Esc</span><span><b>Start</b> Start · +</span>
+      <span><b>Controller type</b> click 🎮 on your card</span></div>`;
     html += `</div></div><button class="ui-clickable back-btn" data-act="back">◀ Back</button>`;
     // Redrawing while someone is typing a name must not move their cursor or change their text.
     const typing = keepTyping(this.panels.lobby, 'data-dev');
@@ -924,9 +931,6 @@ function cleanChat(text: string): string {
   return t;
 }
 
-export function isRoyalName(name: string) {
-  return name.toLowerCase().replace(/[^a-z]/g, '') === 'dafakequeen';
-}
 
 function hex(c: number) { return '#' + c.toString(16).padStart(6, '0'); }
 function cap(s: string) { return s[0].toUpperCase() + s.slice(1); }

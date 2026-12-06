@@ -494,10 +494,13 @@ interface Shark {
   leapCd: number;
 }
 const FRENZY_AT = 60; // seconds into a round before the sharks start leaping onto land
+const SHARKS_AT = 30; // seconds into a round (or Horde wave) before sharks show up at all
 
 function makeSharks(b: Builder, count: number, waterY: number, center: THREE.Vector3, radius: number, edgeDist: (p: THREE.Vector3) => number,
-  opts: { frenzyAt?: number; onLeap?: (at: THREE.Vector3) => void; leapGap?: number } = {}) {
+  opts: { activeAt?: number; frenzyAt?: number; onLeap?: (at: THREE.Vector3) => void; leapGap?: number } = {}) {
   const frenzyAt = opts.frenzyAt ?? FRENZY_AT;
+  const activeAt = opts.activeAt ?? SHARKS_AT;
+  let arrived = false;
   const list: Shark[] = [];
   for (let i = 0; i < count; i++) {
     const mesh = makeShark();
@@ -529,6 +532,20 @@ function makeSharks(b: Builder, count: number, waterY: number, center: THREE.Vec
     meshes: list.map((s) => s.mesh),
     update(dt: number, t: number, fighters: Fighter[], fx: ArenaFx) {
       const rt = fx.roundTime();
+      // Early in a round there are no sharks: they wait deep down (out of sight) and only arrive later.
+      if (rt < activeAt) {
+        arrived = false;
+        for (const sh of list) {
+          sh.target = null; sh.leap = null; sh.rest = 0; sh.leapCd = 2 + list.indexOf(sh) * 1.5;
+          sh.mesh.position.set(center.x + Math.cos(sh.angle) * sh.radius, waterY - 8, center.z + Math.sin(sh.angle) * sh.radius);
+        }
+        return;
+      }
+      if (!arrived) {
+        arrived = true;
+        for (const sh of list) sh.mesh.position.y = y;
+        if (fighters.length) { fx.announce('🦈 Sharks in the water!'); fx.sound('horn'); }
+      }
       const frenzy = rt > frenzyAt;
       if (!frenzy) warned = false;
       else if (!warned && fighters.length) { warned = true; fx.announce('🦈 The sharks are getting hungry!'); }
@@ -1287,7 +1304,8 @@ const boat: ArenaDef = {
     const ocean = makeOcean(b, waterY);
     let damage = 0;
     const sharks = makeSharks(b, 3, waterY, new THREE.Vector3(0, 0, 0), 12.5, (p) => rectEdgeDist(p, deck), {
-      frenzyAt: 12, // hungry early
+      activeAt: 25, // they show up a bit sooner here...
+      frenzyAt: 35, // ...and get hungry soon after
       leapGap: 1.6,
       onLeap: (at) => { if (Math.abs(at.x) < 9 && Math.abs(at.z) < 4) damage++; },
     });
@@ -1687,9 +1705,17 @@ const moon: ArenaDef = {
     const b = new Builder(physics, scene);
     const R = 13;
     const dust = patternTexture('#a9abb2', '#9c9ea6', 10, 0.04, 'checker'); dust.repeat.set(5, 5);
-    const ground = b.cylinder(0, -0.6, 0, R, 1.2, toyMaterial(0xffffff, { map: dust, roughness: 1, clearcoat: 0 }), 64);
-    withOutline(ground, 0.05);
-    const under = new THREE.Mesh(new THREE.SphereGeometry(R, 40, 20, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), toyMaterial(0x7d7f88, { clearcoat: 0 }));
+    // The ground disc has a rounded rim (no sharp edge), and so does its collider.
+    const RIM = 0.6; // half the disc's thickness: the edge is a full half-round
+    const top = new THREE.Mesh(new THREE.CircleGeometry(R - RIM, 64), toyMaterial(0xffffff, { map: dust, roughness: 1, clearcoat: 0 }));
+    top.rotation.x = -Math.PI / 2; top.receiveShadow = true; b.add(top);
+    const profile: THREE.Vector2[] = [new THREE.Vector2(0, 0)];
+    for (let i = 0; i <= 16; i++) { const a = Math.PI / 2 - (i / 16) * Math.PI; profile.push(new THREE.Vector2(R - RIM + Math.cos(a) * RIM, -RIM + Math.sin(a) * RIM)); }
+    profile.push(new THREE.Vector2(0, -2 * RIM));
+    const rim = new THREE.Mesh(new THREE.LatheGeometry(profile.reverse(), 96), toyMaterial(0xa3a5ad, { roughness: 1, clearcoat: 0 }));
+    rim.position.y = -0.002; rim.castShadow = true; rim.receiveShadow = true; withOutline(rim, 0.05); b.add(rim);
+    b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.roundCylinder(0.01, R - RIM, RIM - 0.01).setTranslation(0, -RIM, 0).setFriction(0.9).setCollisionGroups(worldGroups()), physics.ground));
+    const under = new THREE.Mesh(new THREE.SphereGeometry(R - 0.4, 40, 20, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), toyMaterial(0x7d7f88, { clearcoat: 0 }));
     under.scale.y = 0.5; under.position.y = -1.2; b.add(under);
     // Craters: raised rims (solid little bumps) round darker dips.
     const rimMat = toyMaterial(0x8e9098, { roughness: 1, clearcoat: 0 });

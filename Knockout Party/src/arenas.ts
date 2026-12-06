@@ -21,6 +21,7 @@ export interface ArenaInstance {
   indoor?: boolean;
   climbOut?: boolean; // bots that end up below the floor (subway tracks, outside the boxing ring) climb back up
   floorY?: number;    // height of the main floor (the boxing ring is raised)
+  duckNow?(p: THREE.Vector3): number; // non-zero (a hazard id) when a fighter here should lie flat right now (Rush Hour's signs)
   update(dt: number, t: number, fighters: Fighter[], fx: ArenaFx): void;
   dispose(): void;
 }
@@ -888,6 +889,8 @@ const recycler: ArenaDef = {
   build(physics, scene) {
     const b = new Builder(physics, scene);
     const W = 22, D = 15;
+    const ROLLER_Y = -1.45;  // roller centers: their tops are ~0.9 m below the floor, so you have to jump or climb out
+    const CHEW_TIME = 3.2;   // seconds on the rollers before you're pulled through (knocked out: twice as fast)
     const pits: Rect[] = [
       { x: 0, z: 0, w: 4.4, d: 2.6 },
       { x: -7, z: -3.6, w: 3.2, d: 2.2 },
@@ -908,12 +911,18 @@ const recycler: ArenaDef = {
       b.box(pit.x, 0.02, pit.z + pit.d / 2 + 0.15, pit.w + 0.6, 0.05, 0.3, stripe, { collide: false });
       b.box(pit.x - pit.w / 2 - 0.15, 0.02, pit.z, 0.3, 0.05, pit.d, stripe, { collide: false });
       b.box(pit.x + pit.w / 2 + 0.15, 0.02, pit.z, 0.3, 0.05, pit.d, stripe, { collide: false });
-      b.box(pit.x, -2, pit.z - pit.d / 2 - 0.1, pit.w, 3, 0.2, dark, { collide: false });
-      b.box(pit.x, -2, pit.z + pit.d / 2 + 0.1, pit.w, 3, 0.2, dark, { collide: false });
-      // Two spiked rollers spinning toward each other.
+      // Solid pit walls: something to grab and climb out by.
+      b.box(pit.x, -2, pit.z - pit.d / 2 - 0.1, pit.w + 0.4, 3, 0.2, dark, { square: true });
+      b.box(pit.x, -2, pit.z + pit.d / 2 + 0.1, pit.w + 0.4, 3, 0.2, dark, { square: true });
+      for (const sx of [-1, 1]) b.box(pit.x + sx * (pit.w / 2 + 0.1), -2, pit.z, 0.2, 3, pit.d, dark, { square: true });
+      // Two spiked rollers spinning toward each other. They're solid: you land on them, and they chew
+      // you down bit by bit (see update) while you try to climb out.
       const off = pit.d * 0.24, rad = Math.min(0.55, pit.d * 0.21);
       for (const sz of [-1, 1]) {
-        const g = new THREE.Group(); g.position.set(pit.x, -1.0, pit.z + sz * off);
+        b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cylinder((pit.w - 0.2) / 2, rad)
+          .setRotation(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI / 2)))
+          .setTranslation(pit.x, ROLLER_Y, pit.z + sz * off).setFriction(0.3).setCollisionGroups(worldGroups()), physics.ground));
+        const g = new THREE.Group(); g.position.set(pit.x, ROLLER_Y, pit.z + sz * off);
         const drum = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, pit.w - 0.2, 24), drumMat);
         drum.rotation.z = Math.PI / 2; g.add(drum);
         const rows = Math.max(3, Math.round(pit.w / 1.1));
@@ -939,8 +948,8 @@ const recycler: ArenaDef = {
     const spawns = [...ringSpawns(30, 6.2), ...ringSpawns(20, 4.2), ...ringSpawns(12, 8.5)].filter((p) => edgeDist(p) > 1.3 && Math.abs(p.x) < W / 2 - 1 && Math.abs(p.z) < D / 2 - 1).slice(0, 15);
     const inPit = new Map<number, number>();
     return {
-      id: 'recycler', name: 'The Recycler', killY: -6, center: new THREE.Vector3(0, 0, 0), props: b.props, indoor: true,
-      spawns, edgeDist,
+      id: 'recycler', name: 'The Recycler', killY: -6, center: new THREE.Vector3(0, 0, 0), props: b.props, indoor: true, climbOut: true,
+      spawns, edgeDist, state: { chew: inPit },
       outMsg: (v, by) => (by ? `${by} fed ${v} to the grinder!` : `${v} fell in the grinder!`),
       update(dt, t, fighters, fx) {
         for (const r of rollers) r.g.rotation.x += dt * 6 * r.dir;
@@ -948,23 +957,42 @@ const recycler: ArenaDef = {
         for (const f of fighters) {
           if (!f.alive || f.removed) continue;
           const p = f.pos();
-          const k = pits.findIndex((pit) => Math.abs(p.x - pit.x) < pit.w / 2 && Math.abs(p.z - pit.z) < pit.d / 2 && p.y < 0.2);
-          if (k >= 0) {
+          const k = pits.findIndex((pit) => Math.abs(p.x - pit.x) < pit.w / 2 + 0.1 && Math.abs(p.z - pit.z) < pit.d / 2 + 0.1 && p.y < 0.3);
+          // On the rollers: they drag you to the middle and down, and chew. Climb or jump out before the meter fills.
+          const onRollers = k >= 0 && f.parts.some((pt) => pt.rb.translation().y < ROLLER_Y + 0.85);
+          if (onRollers) {
             const pit = pits[k];
             busy[k] = true;
-            const n = (inPit.get(f.id) ?? 0) + dt;
+            const n = (inPit.get(f.id) ?? 0) + dt * (f.isKO() ? 2 : 1);
             inPit.set(f.id, n);
-            // Pull down between the rollers and grind.
-            for (const part of f.parts) part.rb.applyImpulse({ x: 0, y: -part.mass * 25 * dt, z: (pit.z - part.rb.translation().z) * part.mass * 10 * dt }, true);
-            if (Math.random() < 0.5) fx.burst(new THREE.Vector3(p.x, 0.1, p.z), Math.random() < 0.5 ? 0xffffff : f.color, 1);
-            if (n > 0.35) { fx.burst(new THREE.Vector3(p.x, 0.3, p.z), f.color, 20); fx.eliminate(f, 'grind'); inPit.delete(f.id); }
-          } else inPit.delete(f.id);
+            const bite = 1 + n / CHEW_TIME; // the pull gets stronger the longer you're in
+            for (const part of f.parts) {
+              const tp = part.rb.translation();
+              part.rb.applyImpulse({ x: (Math.random() - 0.5) * part.mass * 6 * dt, y: -part.mass * 12 * bite * dt, z: (pit.z - tp.z) * part.mass * 14 * dt }, true);
+            }
+            if (Math.random() < 0.6) fx.burst(new THREE.Vector3(p.x, ROLLER_Y + 0.6, p.z), Math.random() < 0.5 ? 0xffd27a : f.color, 1);
+            if (Math.random() < dt * 3) fx.shake(0.12);
+            const left = Math.max(0, 1 - n / CHEW_TIME), bars = Math.ceil(left * 5);
+            f.setBadge('⚙️' + '▮'.repeat(bars) + '▯'.repeat(5 - bars));
+            if (n >= CHEW_TIME) {
+              fx.burst(new THREE.Vector3(p.x, 0.3, p.z), f.color, 30); fx.shake(0.6); f.setBadge(null);
+              fx.eliminate(f, 'grind'); inPit.delete(f.id);
+            }
+          } else if (inPit.has(f.id)) {
+            // Out of the rollers' reach: the meter drains again.
+            const n = inPit.get(f.id)! - dt * 1.5;
+            if (n <= 0 || k < 0) { inPit.delete(f.id); f.setBadge(null); }
+            else { inPit.set(f.id, n); f.setBadge('⚙️' + '▮'.repeat(Math.ceil((1 - n / CHEW_TIME) * 5)) + '▯'.repeat(5 - Math.ceil((1 - n / CHEW_TIME) * 5))); }
+          }
         }
         glows.forEach((g, i) => (g.intensity = busy[i] ? 25 : 0));
-        // Props that fall in get spat back out.
+        // Props that fall in get chewed for a moment, then spat back out.
         for (const pr of b.props) {
           const tp = pr.rb.translation();
-          if (tp.y < -1) { pr.rb.setTranslation({ x: 0, y: 3, z: 5.5 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); }
+          if (tp.y < -0.3) {
+            pr.rb.applyImpulse({ x: (Math.random() - 0.5) * pr.rb.mass() * 0.3, y: Math.random() * pr.rb.mass() * 0.25, z: 0 }, true);
+            if (Math.random() < dt / 1.5 || tp.y < ROLLER_Y - 1) { pr.rb.setTranslation({ x: 0, y: 3, z: 5.5 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); }
+          }
         }
       },
       dispose: () => b.dispose(),
@@ -1216,13 +1244,14 @@ const hotdogs: ArenaDef = {
 // ---------------- 9. Shark Bait (ocean, a small boat the sharks slowly sink) ----------------
 
 const boat: ArenaDef = {
-  id: 'boat', name: 'Shark Bait', hazard: 'A little boat the sharks keep jumping on, until it sinks',
+  id: 'boat', name: 'Shark Bait', hazard: 'A boat the sharks keep jumping on, until it sinks',
   sky: [0x3a8fe0, 0xffe0c8, 0xf7d7c0],
   build(physics, scene) {
     const b = new Builder(physics, scene);
     const waterY = -0.6;
     // Everything on the boat is one kinematic body, so it can bob, list and sink with fighters on it.
-    const deck: Rect[] = [{ x: -0.5, z: 0, w: 8, d: 4 }, { x: 4.4, z: 0, w: 1.8, d: 2.6 }];
+    // About 1.6× the first version: a 13 × 6.5 m deck plus the bow.
+    const deck: Rect[] = [{ x: -0.8, z: 0, w: 13, d: 6.5 }, { x: 7.1, z: 0, w: 2.8, d: 4.2 }];
     const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0, 0));
     rb.userData = { kind: 'world' } satisfies BodyTag;
     b.bodies.push(rb);
@@ -1233,37 +1262,40 @@ const boat: ArenaDef = {
       return mesh;
     };
     const hullMat = toyMaterial(0xffffff, { roughness: 0.4 });
-    const plank = patternTexture('#c99a62', '#b98a52', 8, 0.02, 'planks'); plank.repeat.set(2.5, 1.2);
-    const hull = part(new THREE.Mesh(new RoundedBoxGeometry(8, 1.3, 4, 3, 0.2), hullMat), -0.5, -0.65, 0, RAPIER.ColliderDesc.cuboid(4, 0.65, 2));
+    const plank = patternTexture('#c99a62', '#b98a52', 8, 0.02, 'planks'); plank.repeat.set(4, 2);
+    const hull = part(new THREE.Mesh(new RoundedBoxGeometry(13, 1.5, 6.5, 3, 0.25), hullMat), -0.8, -0.75, 0, RAPIER.ColliderDesc.cuboid(6.5, 0.75, 3.25));
     withOutline(hull, 0.04);
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(8.04, 0.2, 4.04), toyMaterial(0xd6372e)); stripe.position.y = -0.2; hull.add(stripe);
-    const bow = part(new THREE.Mesh(new THREE.CylinderGeometry(0.01, 1.3, 2.2, 3, 1), hullMat), 4.3, -0.65, 0);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(13.04, 0.25, 6.54), toyMaterial(0xd6372e)); stripe.position.y = -0.25; hull.add(stripe);
+    const bow = part(new THREE.Mesh(new THREE.CylinderGeometry(0.01, 2.1, 3.4, 3, 1), hullMat), 7.0, -0.75, 0);
     bow.rotation.set(0, 0, -Math.PI / 2); bow.scale.set(1, 1, 0.75); withOutline(bow, 0.03);
-    physics.world.createCollider(RAPIER.ColliderDesc.cuboid(0.9, 0.65, 1.3).setTranslation(4.4, -0.65, 0).setFriction(0.9).setCollisionGroups(worldGroups()), rb);
-    part(new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.06, 3.8), toyMaterial(0xffffff, { map: plank, roughness: 0.8, clearcoat: 0 })), -0.5, 0.01, 0);
+    physics.world.createCollider(RAPIER.ColliderDesc.cuboid(1.4, 0.75, 2.1).setTranslation(7.1, -0.75, 0).setFriction(0.9).setCollisionGroups(worldGroups()), rb);
+    part(new THREE.Mesh(new THREE.BoxGeometry(12.8, 0.06, 6.3), toyMaterial(0xffffff, { map: plank, roughness: 0.8, clearcoat: 0 })), -0.8, 0.01, 0);
     // A little cabin to climb on, a mast, and low rails in a few places.
-    const cabin = part(new THREE.Mesh(new RoundedBoxGeometry(2.4, 1.6, 2.6, 3, 0.12), toyMaterial(0x4f9bd9)), -2.7, 0.8, 0, RAPIER.ColliderDesc.cuboid(1.2, 0.8, 1.3));
+    const cabin = part(new THREE.Mesh(new RoundedBoxGeometry(3.4, 1.8, 3.6, 3, 0.14), toyMaterial(0x4f9bd9)), -4.6, 0.9, 0, RAPIER.ColliderDesc.cuboid(1.7, 0.9, 1.8));
     withOutline(cabin, 0.03);
-    const roof = part(new THREE.Mesh(new RoundedBoxGeometry(2.7, 0.15, 2.9, 2, 0.05), toyMaterial(0xffd23f)), -2.7, 1.67, 0);
+    const roof = part(new THREE.Mesh(new RoundedBoxGeometry(3.8, 0.16, 4, 2, 0.05), toyMaterial(0xffd23f)), -4.6, 1.88, 0);
     withOutline(roof, 0.03);
-    part(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 4, 10), toyMaterial(0x6b4a30)), 1.2, 2, 0);
-    const flag = part(new THREE.Mesh(new THREE.PlaneGeometry(1, 0.6), toyMaterial(0xff5d73, { side: THREE.DoubleSide })), 1.7, 3.6, 0);
+    part(new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 5.5, 10), toyMaterial(0x6b4a30)), 1.6, 2.75, 0, RAPIER.ColliderDesc.cylinder(2.75, 0.13));
+    const flag = part(new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.85), toyMaterial(0xff5d73, { side: THREE.DoubleSide })), 2.3, 5, 0);
     flag.castShadow = false;
     const rail = toyMaterial(0xe9d8a6);
-    for (const z of [-1.9, 1.9]) part(new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.35, 0.1), rail), 1.6, 0.18, z, RAPIER.ColliderDesc.cuboid(1.3, 0.18, 0.05));
-    b.crate(0.5, 0.6, 1); b.barrel(2.4, 0.7, -0.9, 0xd6372e); b.ball(-0.8, 0.7, -1, 0xffd23f);
+    for (const [x, z] of [[2.5, -3.1], [2.5, 3.1], [-1.5, -3.1]]) part(new THREE.Mesh(new THREE.BoxGeometry(3, 0.35, 0.1), rail), x, 0.18, z, RAPIER.ColliderDesc.cuboid(1.5, 0.18, 0.05));
+    // A lifeboat-crate stack and coiled rope for cover.
+    part(new THREE.Mesh(new RoundedBoxGeometry(1.4, 0.8, 1.4, 2, 0.08), toyMaterial(0x8d6e63)), 4.6, 0.4, 1.8, RAPIER.ColliderDesc.cuboid(0.7, 0.4, 0.7));
+    const coil = part(new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.14, 8, 20), toyMaterial(0xe9d8a6)), -1.6, 0.14, 2.2); coil.rotation.x = Math.PI / 2;
+    b.crate(0.5, 0.6, 1.5); b.crate(-1.2, 0.6, -1.8, 0.6); b.barrel(3.6, 0.7, -1.4, 0xd6372e); b.barrel(-2.4, 0.7, 2.2, 0x3a7bd5); b.ball(-0.4, 0.7, -0.6, 0xffd23f);
     const ocean = makeOcean(b, waterY);
     let damage = 0;
-    const sharks = makeSharks(b, 3, waterY, new THREE.Vector3(0, 0, 0), 9, (p) => rectEdgeDist(p, deck), {
+    const sharks = makeSharks(b, 3, waterY, new THREE.Vector3(0, 0, 0), 12.5, (p) => rectEdgeDist(p, deck), {
       frenzyAt: 12, // hungry early
       leapGap: 1.6,
-      onLeap: (at) => { if (Math.abs(at.x) < 6 && Math.abs(at.z) < 3.5) damage++; },
+      onLeap: (at) => { if (Math.abs(at.x) < 9 && Math.abs(at.z) < 4) damage++; },
     });
     let lastDamage = 0;
     return {
       movers: [g, ...sharks.meshes],
       id: 'boat', name: 'Shark Bait', killY: waterY - 3, center: new THREE.Vector3(0, 0, 0), props: b.props,
-      spawns: [[-0.5, 1.2], [-0.5, -1.2], [1, 0], [2.5, 1], [2.5, -1], [-1.3, 0.6], [3.8, 0], [0.3, -1.4], [-2.7, 0.2], [1.8, 0.3]].map(([x, z]) => new THREE.Vector3(x, x === -2.7 ? 1.8 : 0.15, z)),
+      spawns: [[-1, 2.2], [-1, -2.2], [1.5, 1], [3.5, 2.2], [3.5, -0.6], [-2.4, 0], [5.8, 0], [0.3, -2.4], [-4.6, 0.4], [1, 2.6], [-3, -2.4], [2.5, -2.3]].map(([x, z]) => new THREE.Vector3(x, x === -4.6 ? 2.1 : 0.15, z)),
       edgeDist: (p) => rectEdgeDist(p, deck),
       outMsg: (v, by, how) => wetMsg(v, by, how),
       update(dt, t, fighters, fx) {
@@ -1886,4 +1918,301 @@ const jungle: ArenaDef = {
   },
 };
 
-export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring];
+
+// ---------------- 15. Rush Hour (on top of two trucks speeding down a highway) ----------------
+
+function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void) {
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  draw(cv.getContext('2d')!);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+
+const highway: ArenaDef = {
+  id: 'highway', name: 'Rush Hour', hazard: 'Two trucks speeding down the highway. Lie flat when a road sign comes, and don\'t fall onto the road!',
+  sky: [0x3d8de0, 0xd8ecff, 0xc4def5],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const SPEED = 30;                  // how fast the road goes by (only for show: the trucks really stay put)
+    const TOP = 3, CAB_TOP = 2;        // trailer roof height, cab roof height (low enough to hide under a sign)
+    const TL = 13, TW = 3, TX = -1;    // trailer length, width, center (relative to the truck)
+    const CL = 2.6, CW = 2.8, CX = 7.2; // cab
+    const SIGN_BOTTOM = 4.1;           // anyone standing on a trailer gets hit; lying flat or standing on a cab is safe
+
+    // ----- road and roadside -----
+    const roadTex = canvasTex(512, 256, (g) => {
+      g.fillStyle = '#4a4d55'; g.fillRect(0, 0, 512, 256);
+      for (let i = 0; i < 2500; i++) { g.fillStyle = Math.random() < 0.5 ? '#43464e' : '#52555d'; g.fillRect(Math.random() * 512, Math.random() * 256, 2, 2); }
+      g.fillStyle = '#f2f2f2';
+      for (const y of [44, 212]) g.fillRect(0, y, 512, 6);           // solid edge lines
+      g.fillStyle = '#ffd23f'; g.fillRect(0, 125, 512, 6);             // center line
+      g.fillStyle = '#f2f2f2';
+      for (const y of [84, 168]) for (let x = 0; x < 512; x += 128) g.fillRect(x, y, 64, 5); // lane dashes
+    });
+    roadTex.wrapS = THREE.RepeatWrapping;
+    const ROAD_LEN = 400, TILE = 16;
+    roadTex.repeat.set(ROAD_LEN / TILE, 1);
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_LEN, 16), toyMaterial(0xffffff, { map: roadTex, roughness: 0.9, clearcoat: 0 }));
+    road.rotation.x = -Math.PI / 2; road.receiveShadow = true; b.add(road);
+    const grassTex = patternTexture('#7cc35b', '#72b852', 16, 0.04);
+    grassTex.repeat.set(ROAD_LEN / 8, 8);
+    for (const sz of [-1, 1]) {
+      const grass = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_LEN, 70), toyMaterial(0xffffff, { map: grassTex, roughness: 1, clearcoat: 0 }));
+      grass.rotation.x = -Math.PI / 2; grass.position.set(0, -0.02, sz * 43); grass.receiveShadow = true; b.add(grass);
+    }
+    // The ground stops falling fighters (they get swept away down the road; see update).
+    b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cuboid(200, 0.5, 80).setTranslation(0, -0.5, 0).setFriction(0.2).setCollisionGroups(worldGroups()), physics.ground));
+    // Guard rails along both sides.
+    const railMat = toyMaterial(0xc9ced8, { metalness: 0.7, roughness: 0.3 });
+    for (const sz of [-1, 1]) b.box(0, 0.55, sz * 8.3, ROAD_LEN, 0.3, 0.12, railMat, { collide: false, square: true });
+    // Far-away hills and a city skyline (they don't move, like scenery far away).
+    const hillMat = toyMaterial(0x5aa34a, { roughness: 1, clearcoat: 0 });
+    for (let i = 0; i < 9; i++) {
+      const h = new THREE.Mesh(new THREE.SphereGeometry(18 + (i % 3) * 6, 20, 12), hillMat);
+      h.scale.y = 0.45; h.position.set(-110 + i * 28, -2, -70 - (i % 2) * 12); b.add(h);
+    }
+    const winTex = windowTexture('#6f86b5'); winTex.repeat.set(2, 3);
+    for (let i = 0; i < 10; i++) {
+      const hgt = 14 + ((i * 37) % 17);
+      const bl = new THREE.Mesh(new THREE.BoxGeometry(7, hgt, 7), toyMaterial(0xffffff, { map: winTex, roughness: 0.6 }));
+      bl.position.set(-60 + i * 13, hgt / 2 - 1, -95); b.add(bl);
+    }
+
+    // Things that rush past (positions come from the clock, so online players see the same).
+    type Passer = { o: THREE.Object3D; base: number; speed: number; span: number };
+    const passers: Passer[] = [];
+    const pass = (o: THREE.Object3D, base: number, speed = SPEED, span = 240) => { b.add(o); passers.push({ o, base, speed, span }); };
+    const poleMat = toyMaterial(0x8a919e, { metalness: 0.6, roughness: 0.35 });
+    const lampMat = new THREE.MeshStandardMaterial({ color: 0xfff6d0, emissive: 0xfff0b0, emissiveIntensity: 0.4 });
+    for (let i = 0; i < 8; i++) {   // street lights on the far side
+      const g = new THREE.Group(); g.position.set(0, 0, -9.3);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 7, 10), poleMat); pole.position.y = 3.5; pole.castShadow = true; g.add(pole);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 2), poleMat); arm.position.set(0, 6.95, 1); g.add(arm);
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.15, 0.3), lampMat); lamp.position.set(0, 6.85, 1.9); g.add(lamp);
+      pass(g, i * 30);
+    }
+    const trunkMat = toyMaterial(0x8a5a3b), leafMats = [toyMaterial(0x3fa34d), toyMaterial(0x2f8f45), toyMaterial(0x5bbf5a)];
+    for (let i = 0; i < 14; i++) {  // trees on both sides
+      const g = new THREE.Group(); const far = i % 2 === 0;
+      g.position.set(0, 0, far ? -13 - (i % 3) * 2.5 : 12 + (i % 3) * 2);
+      const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, 2.2, 8), trunkMat); tr.position.y = 1.1; tr.castShadow = true; g.add(tr);
+      const top = new THREE.Mesh(new THREE.IcosahedronGeometry(1.6 + (i % 4) * 0.3, 1), leafMats[i % 3]); top.position.y = 3.2; top.castShadow = true; g.add(top);
+      if (!far) g.scale.setScalar(0.7);
+      pass(g, i * 17 + (far ? 0 : 8));
+    }
+    const bushMat = toyMaterial(0x4caf50);
+    for (let i = 0; i < 12; i++) {  // low bushes on the near side (nothing tall between the camera and the trucks)
+      const bush = new THREE.Mesh(new THREE.IcosahedronGeometry(0.7, 1), bushMat); bush.scale.y = 0.6; bush.position.set(0, 0.3, 9.5 + (i % 2));
+      pass(bush, i * 20 + 5);
+    }
+    const bbTex = canvasTex(512, 192, (g) => {
+      g.fillStyle = '#ff5d73'; g.fillRect(0, 0, 512, 192);
+      g.fillStyle = '#fff'; g.font = 'bold 64px sans-serif'; g.textAlign = 'center'; g.fillText('HOT DOGS', 256, 90);
+      g.font = 'bold 40px sans-serif'; g.fillText('NEXT EXIT ➜', 256, 150);
+    });
+    for (let i = 0; i < 2; i++) {   // billboards on the far side
+      const g = new THREE.Group(); g.position.set(0, 0, -16);
+      for (const px of [-2, 2]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(0.25, 6, 0.25), poleMat); leg.position.set(px, 3, 0); g.add(leg); }
+      const board = new THREE.Mesh(new THREE.BoxGeometry(8, 3, 0.2), [poleMat, poleMat, poleMat, poleMat, toyMaterial(0xffffff, { map: bbTex, roughness: 0.6 }), poleMat]);
+      board.position.y = 6.5; board.castShadow = true; g.add(board);
+      pass(g, i * 120 + 40);
+    }
+    // Cars going the other way on their own road beyond the far rail.
+    const carCols = [0x3d8bff, 0xffd23f, 0x7c4dff, 0xffffff, 0x2ec4b6];
+    for (let i = 0; i < 5; i++) {
+      const g = new THREE.Group(); g.position.set(0, 0, -11.3 - (i % 2) * 2.2);
+      const bodyM = toyMaterial(carCols[i], { metalness: 0.3, roughness: 0.3 });
+      const body = new THREE.Mesh(new RoundedBoxGeometry(3.6, 0.8, 1.7, 3, 0.2), bodyM); body.position.y = 0.7; body.castShadow = true; g.add(body);
+      const roof = new THREE.Mesh(new RoundedBoxGeometry(1.9, 0.6, 1.5, 3, 0.2), toyMaterial(0x9fd8ff, { metalness: 0.2, roughness: 0.1 })); roof.position.set(-0.2, 1.3, 0); g.add(roof);
+      withOutline(body, 0.03);
+      for (const wx of [-1.1, 1.1]) for (const wz of [-0.85, 0.85]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.25, 14), toyMaterial(0x222222)); w.rotation.x = Math.PI / 2; w.position.set(wx, 0.33, wz); g.add(w); }
+      g.rotation.y = Math.PI;
+      pass(g, i * 70, -2 * SPEED - 14 * (i % 3), 360);
+    }
+    const farRoad = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_LEN, 6), toyMaterial(0x4a4d55, { roughness: 0.9, clearcoat: 0 }));
+    farRoad.rotation.x = -Math.PI / 2; farRoad.position.set(0, 0.01, -12.4); farRoad.receiveShadow = true; b.add(farRoad);
+
+    // ----- the trucks -----
+    const wheelMat = toyMaterial(0x1f1f24, { roughness: 0.8, clearcoat: 0 }), hubMat = toyMaterial(0xd0d4dc, { metalness: 0.7, roughness: 0.3 });
+    const chromeMat = toyMaterial(0xdfe3ea, { metalness: 0.9, roughness: 0.2 });
+    const glassMat = toyMaterial(0x9fd8ff, { metalness: 0.2, roughness: 0.08, emissive: 0x1a3550, emissiveIntensity: 0.3 });
+    const makeTruck = (color: number, cabColor: number, label: string, labelBg: string, z: number) => {
+      const g = new THREE.Group(); g.position.set(0, 0, z); b.add(g);
+      const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0, z));
+      rb.userData = { kind: 'world' } satisfies BodyTag;
+      b.bodies.push(rb);
+      const col = (hx: number, hy: number, hz: number, x: number, y: number, zz = 0) =>
+        physics.world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, zz).setFriction(1).setCollisionGroups(worldGroups()), rb);
+      // Trailer: a big box with the company name on both sides.
+      const sideTex = canvasTex(1024, 160, (c) => {
+        c.fillStyle = labelBg; c.fillRect(0, 0, 1024, 160);
+        c.fillStyle = '#ffffff'; c.fillRect(0, 128, 1024, 14);
+        c.font = 'bold 92px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(label, 512, 66);
+      });
+      const tMat = toyMaterial(color, { roughness: 0.45 });
+      const sideMat = toyMaterial(0xffffff, { map: sideTex, roughness: 0.45 });
+      const trailer = new THREE.Mesh(new THREE.BoxGeometry(TL, 2, TW), [tMat, tMat, tMat, tMat, sideMat, sideMat]);
+      trailer.position.set(TX, TOP - 1, 0); trailer.castShadow = true; trailer.receiveShadow = true; withOutline(trailer, 0.04); g.add(trailer);
+      const roofTex = patternTexture('#e8ebf0', '#d5d9e0', 13, 0.02, 'planks'); roofTex.repeat.set(1, 1);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(TL - 0.1, 0.06, TW - 0.1), toyMaterial(0xffffff, { map: roofTex, roughness: 0.7, clearcoat: 0.1 }));
+      roof.position.set(TX, TOP + 0.03, 0); roof.receiveShadow = true; g.add(roof);
+      col(TL / 2, 1, TW / 2, TX, TOP - 1);
+      // A vent box on the roof (cover from a punch, not from a sign).
+      const vent = new THREE.Mesh(new RoundedBoxGeometry(1, 0.45, 1, 2, 0.08), chromeMat); vent.position.set(TX - 3.5, TOP + 0.22, 0); vent.castShadow = true; g.add(vent);
+      col(0.5, 0.22, 0.5, TX - 3.5, TOP + 0.22);
+      // Chassis and wheels.
+      const chassis = new THREE.Mesh(new THREE.BoxGeometry(TL + CL + 0.4, 0.35, TW - 0.6), toyMaterial(0x2b2d33)); chassis.position.set(TX + CL / 2 + 0.2, 0.85, 0); g.add(chassis);
+      const wheels: THREE.Mesh[] = [];
+      for (const wx of [TX - TL / 2 + 1.2, TX - TL / 2 + 2.4, TX + TL / 2 - 1.5, CX + 0.4]) for (const wz of [-1, 1]) {
+        const w = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.4, 20), wheelMat); w.rotation.x = Math.PI / 2;
+        w.position.set(wx, 0.5, wz * (TW / 2 - 0.25)); w.castShadow = true;
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.42, 6), hubMat); w.add(hub);
+        g.add(w); wheels.push(w);
+      }
+      // Cab: roof at CAB_TOP, windshield, grille, lights, exhaust stacks.
+      const cabMat = toyMaterial(cabColor, { metalness: 0.25, roughness: 0.3 });
+      const cab = new THREE.Mesh(new RoundedBoxGeometry(CL, CAB_TOP - 0.6, CW, 3, 0.18), cabMat);
+      cab.position.set(CX, (CAB_TOP + 0.6) / 2, 0); cab.castShadow = true; withOutline(cab, 0.04); g.add(cab);
+      col(CL / 2, (CAB_TOP - 0.6) / 2, CW / 2, CX, (CAB_TOP + 0.6) / 2);
+      const wind = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.6, CW - 0.4), glassMat); wind.position.set(CX + CL / 2 + 0.01, CAB_TOP - 0.45, 0); g.add(wind);
+      for (const sz of [-1, 1]) { const sw = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.5, 0.05), glassMat); sw.position.set(CX + 0.5, CAB_TOP - 0.45, sz * (CW / 2 + 0.01)); g.add(sw); }
+      const grille = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.55, CW - 0.6), chromeMat); grille.position.set(CX + CL / 2 + 0.02, 0.95, 0); g.add(grille);
+      for (const sz of [-1, 1]) {
+        const hl = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffffdd })); hl.position.set(CX + CL / 2 + 0.03, 0.95, sz * (CW / 2 - 0.2)); g.add(hl);
+        const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 1.3, 10), chromeMat); stack.position.set(CX - CL / 2 + 0.1, CAB_TOP + 0.4, sz * (CW / 2 - 0.05)); g.add(stack);
+      }
+      const bumper = new THREE.Mesh(new RoundedBoxGeometry(0.2, 0.25, CW + 0.1, 2, 0.06), chromeMat); bumper.position.set(CX + CL / 2 + 0.1, 0.55, 0); g.add(bumper);
+      return { g, rb, z, wheels, x: 0, cz: z };
+    };
+    const trucks = [
+      makeTruck(0xff6b6b, 0xd63a3a, 'SNACK EXPRESS', '#d63a3a', -2.3),
+      makeTruck(0x5ac8fa, 0x2e86de, 'BOUNCY MOVERS', '#2e86de', 2.3),
+    ];
+    const truckAt = (i: number, t: number) => {
+      const sway = 0.35 * Math.sin(t * 0.55);
+      return { x: (i ? -1 : 1) * 1.1 * Math.sin(t * 0.21), z: (i ? 1 : -1) * (2.3 + sway), y: 0.025 * Math.sin(t * 9 + i * 2) };
+    };
+
+    // ----- the overhead sign (one gantry that comes by again and again) -----
+    const gantry = new THREE.Group(); gantry.position.set(-300, 0, 0); b.add(gantry);
+    for (const sz of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.25, 6, 12), poleMat); post.position.set(0, 3, sz * 8.6); post.castShadow = true; gantry.add(post);
+    }
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 17.6), poleMat); beam.position.set(0, 5.9, 0); beam.castShadow = true; gantry.add(beam);
+    const signTex = canvasTex(1024, 128, (c) => {
+      c.fillStyle = '#1f7a3a'; c.fillRect(0, 0, 1024, 128);
+      c.strokeStyle = '#fff'; c.lineWidth = 8; c.strokeRect(10, 10, 1004, 108);
+      c.fillStyle = '#fff'; c.font = 'bold 76px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText('PARTY TOWN  ➜  EXIT 8', 512, 68);
+    });
+    const signFace = toyMaterial(0xffffff, { map: signTex, roughness: 0.5 }), signEdge = toyMaterial(0x1f7a3a);
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.15, 1.5, 12), [signFace, signFace, signEdge, signEdge, signEdge, signEdge]);
+    panel.position.set(0, SIGN_BOTTOM + 0.75, 0); panel.castShadow = true; withOutline(panel, 0.04); gantry.add(panel);
+    const sign = { state: 'wait' as 'wait' | 'warn' | 'run', timer: 6, x: -300, prevX: -300, passes: 0, id: 0, hit: new Set<number>() };
+    const SIGN_SPEED = 34, SIGN_START = 70;
+
+    // ----- loose props on the trailers -----
+    b.crate(-4.5, TOP + 0.5, -2.3); b.crate(2.5, TOP + 0.5, 2.3); b.barrel(1.5, TOP + 0.6, -2.3, 0xe0533b); b.barrel(-3.5, TOP + 0.6, 2.3, 0xffd23f);
+    const propHome = b.props.map((p) => { const t = p.rb.translation(); return { x: t.x, z: t.z > 0 ? 1 : 0 }; });
+
+    const rects = () => trucks.flatMap((tk) => [
+      { x: tk.x + TX, z: tk.cz, w: TL, d: TW },
+      { x: tk.x + CX, z: tk.cz, w: CL, d: CW },
+    ]);
+    const edgeDist = (p: THREE.Vector3) => rectEdgeDist(p, rects());
+    const spawns: THREE.Vector3[] = [];
+    for (const [i, z] of [-2.3, 2.3].entries()) {
+      for (const x of [-6, -3.2, -0.6, 2, 4.4]) spawns.push(new THREE.Vector3(x + TX + 1, TOP + 0.1, z + (i ? -0.4 : 0.4) * ((x * 7) % 2 > 1 ? 1 : -1)));
+      spawns.push(new THREE.Vector3(CX, CAB_TOP + 0.1, z));
+    }
+    const onRoad = new Map<number, number>();
+    const tmp = new THREE.Vector3();
+
+    return {
+      movers: [trucks[0].g, trucks[1].g, gantry],
+      id: 'highway', name: 'Rush Hour', killY: -4, center: new THREE.Vector3(0, TOP, 0), props: b.props,
+      spawns, edgeDist,
+      state: { trucks, sign },
+      duckNow: (p) => sign.state === 'run' && p.y > TOP - 0.3 && sign.x - p.x > -0.4 && sign.x - p.x < SIGN_SPEED * 0.85 ? sign.id : 0,
+      outMsg: (v, by, how) => how === 'sign' ? (by ? `${by} fed ${v} to a road sign!` : `${v} met a road sign!`)
+        : (by ? `${by} threw ${v} onto the highway!` : `${v} fell onto the highway!`),
+      update(dt, t, fighters, fx) {
+        // Road and scenery rush by.
+        roadTex.offset.x = (SPEED * t / TILE) % 1;
+        grassTex.offset.x = (SPEED * t / 8) % 1;
+        for (const ps of passers) {
+          const span = ps.span;
+          ps.o.position.x = ((((ps.base - ps.speed * t) % span) + span) % span) - span / 2;
+        }
+        // Trucks drift together and apart, and one creeps ahead of the other now and then.
+        trucks.forEach((tk, i) => {
+          const at = truckAt(i, t);
+          tk.x = at.x; tk.cz = at.z;
+          tk.rb.setNextKinematicTranslation({ x: at.x, y: at.y, z: at.z });
+          tk.g.position.set(at.x, at.y, at.z);
+          for (const w of tk.wheels) w.rotation.y = -(SPEED * t) / 0.5;
+        });
+        // The overhead sign.
+        sign.timer -= dt;
+        if (sign.state === 'wait' && sign.timer <= 0) {
+          sign.state = 'warn'; sign.timer = 1.3;
+          fx.announce('🪧 Low sign ahead: lie down!'); fx.sound('horn');
+        } else if (sign.state === 'warn' && sign.timer <= 0) {
+          sign.state = 'run'; sign.x = sign.prevX = SIGN_START; sign.id++; sign.hit.clear();
+        }
+        if (sign.state === 'run') {
+          sign.prevX = sign.x;
+          sign.x -= SIGN_SPEED * dt;
+          const lo = sign.x - 0.4, hi = sign.prevX + 0.4;
+          for (const f of fighters) {
+            if (!f.alive || f.removed || sign.hit.has(f.id)) continue;
+            const hp = f.headPos(), bp = f.pos();
+            const tall = Math.max(hp.y + 0.2, bp.y + 0.25);
+            const inX = (hp.x > lo && hp.x < hi) || (bp.x > lo && bp.x < hi);
+            if (inX && tall > SIGN_BOTTOM && Math.abs(bp.z) < 6) {
+              sign.hit.add(f.id);
+              fx.burst(hp.clone(), 0xffffff, 14); fx.shake(0.5); fx.sound('crush');
+              f.knockOut(2.5);
+              f.applyImpulseAll(tmp.set(-11, 4, (Math.random() - 0.5) * 3));
+              fx.announce(`🪧 ${f.name} got smacked by a sign!`);
+            }
+          }
+          for (const pr of b.props) {
+            const tp = pr.rb.translation();
+            if (tp.x > lo && tp.x < hi && tp.y + 0.35 > SIGN_BOTTOM) pr.rb.applyImpulse({ x: -10 * pr.rb.mass(), y: 2 * pr.rb.mass(), z: 0 }, true);
+          }
+          if (sign.x < -60) { sign.state = 'wait'; sign.passes++; sign.timer = Math.max(4, 9 - sign.passes * 0.5); sign.x = -300; }
+        }
+        gantry.position.x = sign.x;
+        // Fall onto the road and it sweeps you away.
+        for (const f of fighters) {
+          if (!f.alive || f.removed) continue;
+          const p = f.pos();
+          if (p.y < 1.45 && Math.abs(p.z) < 40) {
+            const tOn = (onRoad.get(f.id) ?? 0) + dt;
+            onRoad.set(f.id, tOn);
+            if (tOn < dt * 1.5) { fx.burst(p.clone(), 0x9a9aa0, 12); fx.shake(0.3); if (!f.isKO()) f.knockOut(2); }
+            for (const part of f.parts) {
+              const v = part.rb.linvel();
+              part.rb.applyImpulse({ x: (-SPEED * 0.8 - v.x) * part.rb.mass() * 0.12, y: 0, z: 0 }, true);
+            }
+            if (tOn > 0.6) fx.eliminate(f, 'road');
+          } else onRoad.delete(f.id);
+        }
+        // Props that fall off come back on top of a trailer.
+        b.props.forEach((pr, i) => {
+          const tp = pr.rb.translation();
+          if (tp.y < 1.2 || Math.abs(tp.x) > 30) {
+            const tk = trucks[propHome[i].z];
+            pr.rb.setTranslation({ x: tk.x + TX + (Math.random() - 0.5) * 8, y: TOP + 2, z: tk.cz }, true);
+            pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); pr.rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+          }
+        });
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, highway, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring];

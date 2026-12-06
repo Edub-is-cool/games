@@ -35,6 +35,8 @@ export class Bot {
   anticT = 0;
   anticDir = new THREE.Vector3(1, 0, 0);
   carryLimit = 1.5 + Math.random() * 3; // bots sometimes throw too early and miss
+  duckFor = 0;      // which hazard (arena.duckNow id) this bot last decided about
+  duckMiss = false; // ...and whether it forgot to duck for it
 
   constructor(public f: Fighter, public diff: Difficulty) {
     if (f.kind === 'normal') f.power *= TUNING[diff].power;
@@ -69,6 +71,17 @@ export class Bot {
       }
     }
     if (f.isKO()) { inp.armL = inp.armR = false; inp.moveX = inp.moveY = 0; return; }
+
+    // Something low is about to sweep over (Rush Hour's road signs): lie flat. Dumber bots sometimes forget.
+    const duckId = arena.duckNow?.(me) ?? 0;
+    if (duckId) {
+      if (duckId !== this.duckFor) { this.duckFor = duckId; this.duckMiss = Math.random() < T.dumb * 1.4; }
+      if (!this.duckMiss) {
+        inp.duck = true; inp.moveX = inp.moveY = 0; inp.sprint = false; inp.lift = false;
+        if (!f.holdingAnything()) inp.armL = inp.armR = false;
+        return;
+      }
+    }
 
     // In the water (or down on the subway tracks): head for the edge, reach for it, and climb out once holding on.
     if (f.swimming || (arena.climbOut && me.y < (arena.floorY ?? 0) + 0.5 && arena.edgeDist(me) < 0.5)) {

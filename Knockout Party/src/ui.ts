@@ -82,6 +82,7 @@ export class UI {
   private clientNext = 0;
   private clientLobby: any = null;
   private netPaused = false;
+  private chatLast = new Map<string, number>(); // sender -> last message time (rate limit)
   private publicBusy = false;
   controlsLayout: PadLayout = 'xbox';
 
@@ -107,6 +108,62 @@ export class UI {
     });
     this.startDemo();
     this.show('title');
+    // Chat: Enter (or T) opens the chat box when online; Enter sends, Esc cancels.
+    const box = this.el('chat-input') as HTMLInputElement;
+    window.addEventListener('keydown', (e) => {
+      if (!(this.net || this.client) || this.el('chat').classList.contains('hidden')) return;
+      const t = (e.target as HTMLElement)?.tagName;
+      if (t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT') return;
+      if (e.code === 'Enter' || e.code === 'KeyT') { e.preventDefault(); box.focus(); }
+    });
+    box.addEventListener('keydown', (e) => {
+      if (e.code === 'Enter') { e.preventDefault(); this.sendChat(box.value); box.value = ''; box.blur(); }
+      if (e.code === 'Escape') { box.value = ''; box.blur(); }
+    });
+  }
+
+  // ---------------- online chat ----------------
+
+  private myChatName(): string {
+    if (this.net) { const p = this.players.find((x) => !x.remote); return p ? this.nameOf(p) : 'Host'; }
+    const mine = this.clientLobby?.players?.find((p: any) => this.client && String(p.key).startsWith(`net:${this.client.peer.id}:`));
+    return mine?.name ?? 'Player';
+  }
+  private myChatColor(): number {
+    if (this.net) { const p = this.players.find((x) => !x.remote); return p?.color ?? 0xffd23f; }
+    const mine = this.clientLobby?.players?.find((p: any) => this.client && String(p.key).startsWith(`net:${this.client.peer.id}:`));
+    return mine?.color ?? 0xffd23f;
+  }
+
+  sendChat(text: string) {
+    const clean = cleanChat(text);
+    if (!clean) return;
+    if (this.client) this.client.send({ t: 'chat', from: this.myChatName(), text: clean, color: this.myChatColor() });
+    else if (this.net) this.relayChat('host', this.myChatName(), clean, this.myChatColor());
+  }
+
+  // Host: check, show and pass a chat message on to everyone.
+  private relayChat(peer: string, from: string, text: string, color?: number) {
+    const now = performance.now();
+    if (now - (this.chatLast.get(peer) ?? 0) < 800) return; // one message every 0.8 s per player
+    this.chatLast.set(peer, now);
+    const clean = cleanChat(text), name = cleanChat(from).slice(0, 16) || 'Player';
+    if (!clean) return;
+    const c = color ?? this.players.find((p) => p.deviceId.startsWith(`net:${peer}:`))?.color ?? 0xffd23f;
+    this.showChat(name, clean, c);
+    this.net?.broadcast({ t: 'chat', from: name, text: clean, color: c });
+  }
+
+  private showChat(from: string, text: string, color = 0xffd23f) {
+    const log = this.el('chat-log');
+    const line = document.createElement('div');
+    line.className = 'chat-line';
+    line.style.setProperty('--c', hex(color));
+    line.innerHTML = `<b>${esc(from)}:</b> ${esc(text)}`;
+    log.appendChild(line);
+    while (log.children.length > 7) log.firstChild!.remove();
+    setTimeout(() => line.classList.add('old'), 12000);
+    setTimeout(() => line.remove(), 13500);
   }
 
   // ---------------- screens ----------------
@@ -117,6 +174,7 @@ export class UI {
     this.panels.pause.classList.add('hidden');
     this.panels.netpause.classList.add('hidden');
     document.body.classList.toggle('guest', !!this.client);
+    this.el('chat').classList.toggle('hidden', !(this.net || this.client) || !['lobby', 'netlobby', 'game', 'results'].includes(s));
     document.body.classList.toggle('in-game', s === 'game');
     if (s === 'lobby') this.renderLobby();
     if (s === 'netlobby') this.renderNetLobby();
@@ -134,6 +192,13 @@ export class UI {
 
   update(dt: number) {
     const devs = allDevices();
+    if ((this.net || this.client) && !this.el('chat').classList.contains('hidden')) {
+      for (const d of devs) {
+        if (!d.layout) continue;
+        const q = d.dpad.up ? 'GG!' : d.dpad.right ? 'Nice one!' : d.dpad.down ? 'Oops!' : d.dpad.left ? 'Ha ha!' : '';
+        if (q && (this.screen === 'game' || this.screen === 'results')) this.sendChat(q);
+      }
+    }
     if (this.client) { this.clientUpdate(dt, devs); return; }
     if (this.net && this.match && (this.screen === 'game' || this.screen === 'results') && this.net.count()) {
       this.snapT += dt;
@@ -172,6 +237,7 @@ export class UI {
       case 'host': this.hostGame(); break;
       case 'join': this.joinGame(); break;
       case 'find-public': this.findPublic(); break;
+      case 'quick-chat': this.sendChat(el.dataset.text ?? ''); break;
       case 'join-public': (this.el('join-code') as HTMLInputElement).value = el.dataset.code ?? ''; this.joinGame(); break;
       case 'net-resume': this.netPaused = false; this.panels.netpause.classList.add('hidden'); break;
       case 'net-leave': this.leaveOnline('You left the game.'); break;
@@ -638,6 +704,9 @@ export class UI {
       const dir = m.dir === -1 ? -1 : 1;
       if (m.c === 'mine') this.changeMine(p, dir);
       else if (m.c === 'hat' || m.c === 'face' || m.c === 'outfit') this.cycleLook(p, m.c, dir, false);
+    } else if (m.t === 'chat') {
+      this.relayChat(peer, String(m.from ?? 'Player'), String(m.text ?? ''));
+      return;
     } else if (m.t === 'name') {
       const p = this.players.find((x) => x.deviceId === key(m.i));
       if (p) this.takeTyped(p, String(m.name ?? ''), this.nameOf(p));
@@ -703,6 +772,7 @@ export class UI {
   private clientMessage(m: Msg) {
     switch (m.t) {
       case 'lobby': this.clientLobby = m.s; if (this.screen === 'netlobby') this.renderNetLobby(); break;
+      case 'chat': this.showChat(m.from, m.text, m.color); break;
       case 'start':
         this.view?.dispose();
         this.stopDemo();
@@ -844,6 +914,14 @@ function keepTyping(root: HTMLElement, attr: string): (() => void) | null {
     n.focus();
     if (s0 !== null && s1 !== null) n.setSelectionRange(s0, s1);
   };
+}
+
+// Chat filter: trims, shortens, and masks a list of rude words.
+const RUDE = ['fuck', 'shit', 'bitch', 'cunt', 'dick', 'pussy', 'asshole', 'bastard', 'slut', 'whore', 'nigger', 'nigga', 'fag', 'retard', 'damn', 'crap', 'piss'];
+function cleanChat(text: string): string {
+  let t = text.replace(/\s+/g, ' ').trim().slice(0, 120);
+  for (const w of RUDE) t = t.replace(new RegExp(w.split('').join('[\\W_]*'), 'gi'), (m) => '*'.repeat(m.length));
+  return t;
 }
 
 export function isRoyalName(name: string) {

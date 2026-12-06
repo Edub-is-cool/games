@@ -169,9 +169,11 @@ export class Match {
     this.roster.forEach((e, i) => {
       const f = this.rosterFighter.get(i);
       if (!first && (!f || !f.alive)) {
+        const kos = f?.koCount ?? 0; // in Horde, knockouts add up over the whole game, not per wave
         if (f && !f.removed) f.destroy(this.r.scene);
         this.fighters = this.fighters.filter((x) => x !== f);
-        this.spawn({ name: e.name, color: HORDE_BLUE, team: 0, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit }, spawns[i % spawns.length], i, 4);
+        const nf = this.spawn({ name: e.name, color: HORDE_BLUE, team: 0, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit }, spawns[i % spawns.length], i, 4);
+        if (nf) nf.koCount = kos;
       }
     });
     this.fighters = this.fighters.filter((f) => !f.removed);

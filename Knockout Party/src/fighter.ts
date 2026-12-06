@@ -360,6 +360,9 @@ export class Fighter {
     const speed = (lying ? 1.0 : inp.sprint ? 4.3 : 3.0) * Math.sqrt(s) * carrying * (this.hbT >= HB_WIND + HB_STRIKE ? 0.45 : 1);
     if (strength > 0) {
       const want = moving ? move.clone().multiplyScalar(speed) : new THREE.Vector3();
+      // Standing on something that moves by itself (a truck, a raft): move along with it.
+      const under = hit && toi < standH + 0.45 * s ? hit.collider.parent() : null;
+      if (under && under.isKinematic()) { const gv = under.linvel(); want.x += gv.x; want.z += gv.z; }
       const dv = want.sub(new THREE.Vector3(v.x, 0, v.z));
       const accel = this.grounded || lying ? 10 : 2.2;
       const f = dv.multiplyScalar(accel * M);
@@ -644,7 +647,10 @@ export class Fighter {
 
   knockOut(t: number) {
     // Each knockout this round lasts longer than the last (fighters are rebuilt every round).
-    this.koT = Math.min(10, t + 1.2 * this.koCount);
+    // +1.2 s per earlier knockout until it reaches 10 s, then +1 s per knockout (no cap).
+    let d = t;
+    for (let i = 0; i < this.koCount; i++) d += d < 10 ? 1.2 : 1;
+    this.koT = d;
     this.koCount++;
     this.hbT = -1;
     this.daze = 0;

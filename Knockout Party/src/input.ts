@@ -44,6 +44,7 @@ export interface Device {
   layout?: PadLayout;  // controllers only: which button labels to use
   padName?: string;    // the browser's name for the controller (layout choice is saved per name)
   select: boolean;     // View / Create / Switch − pressed this frame (lobby: change controller type)
+  dpad: { up: boolean; down: boolean; left: boolean; right: boolean }; // D-pad presses only (online: quick chat)
 }
 
 // Controller layouts. Gameplay goes by button POSITION on every controller, like Gang Beasts:
@@ -109,7 +110,7 @@ function makeDevice(id: string, label: string): Device {
   return {
     id, label, input: emptyInput(),
     menu: { up: false, down: false, left: false, right: false, confirm: false, back: false, start: false, x: false, y: false },
-    names: false, pause: false, anyPressed: false, select: false,
+    names: false, pause: false, anyPressed: false, select: false, dpad: { up: false, down: false, left: false, right: false },
   };
 }
 
@@ -215,6 +216,7 @@ function pollPads() {
     d.menu.x = edge(F.headbutt); d.menu.y = edge(F.lift);
     d.pause = edge(9);
     d.select = edge(8);
+    d.dpad = { up: edge(12), down: edge(13), left: edge(14), right: edge(15) };
     d.anyPressed = [0, 1, 2, 3, 4, 5, 7, 9].some(edge);
     prevButtons.set(id, now);
   }

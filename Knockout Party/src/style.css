@@ -215,3 +215,11 @@ body:not(.guest) .guest-only { display: none; }
 .stat-row { display: flex; justify-content: space-between; font-size: 15px; padding: 3px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
 .stat-row b { color: #fff; }
 .share-row { width: min(820px, 94vw); background: rgba(255, 255, 255, 0.06); border-radius: 12px; padding: 8px 14px; }
+
+.set-pads { width: min(560px, 92vw); display: flex; flex-direction: column; gap: 6px; }
+.pad-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: rgba(255, 255, 255, 0.06); border-radius: 12px; padding: 8px 12px; font-size: 15px; }
+.pad-row small { opacity: 0.55; margin-left: 6px; }
+.layout-pick { display: inline-flex; gap: 4px; flex-wrap: wrap; justify-content: center; }
+.layout-pick .tiny { font-size: 11px; padding: 2px 6px; opacity: 0.7; }
+.layout-pick .tiny.on { background: #ffd23f; opacity: 1; font-weight: 700; }
+.sel-hint { opacity: 0.6; }

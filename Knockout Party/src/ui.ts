@@ -224,6 +224,7 @@ export class UI {
 
   update(dt: number) {
     const devs = allDevices();
+    if (this.screen === 'settings' && devs.filter((d) => d.layout).length !== this.padCount) this.renderSettings();
     if ((this.net || this.client) && !this.el('chat').classList.contains('hidden')) {
       for (const d of devs) {
         if (!d.layout) continue;
@@ -367,6 +368,12 @@ export class UI {
         break;
       }
       case 'leave': this.leave(el.dataset.dev!); break;
+      case 'set-layout': {
+        const dev = allDevices().find((x) => x.id === el.dataset.dev);
+        if (dev?.layout) { setLayout(dev, el.dataset.l as PadLayout); sfx.click(); }
+        if (this.screen === 'settings') this.renderSettings(); else this.renderLobby();
+        break;
+      }
       case 'layout': {
         const dev = allDevices().find((x) => x.id === el.dataset.dev);
         if (dev?.layout) { setLayout(dev, cycle(PAD_LAYOUTS, dev.layout)); this.renderLobby(); }
@@ -664,7 +671,7 @@ export class UI {
     html += `</div><div class="lobby-tips">
       <span><b>Join</b> any controller button · Space or / on the keyboard</span>
       <span><b>Leave</b> B · Esc</span><span><b>Start</b> Start · +</span>
-      <span><b>Controller type</b> click 🎮 on your card</span></div>`;
+      <span><b>Controller type</b> buttons on your card, or Settings</span></div>`;
     html += `</div></div><button class="ui-clickable back-btn" data-act="back">◀ Back</button>`;
     // Redrawing while someone is typing a name must not move their cursor or change their text.
     const typing = keepTyping(this.panels.lobby, 'data-dev');
@@ -710,7 +717,7 @@ export class UI {
     if (pl?.remote) return `<div class="dev">P${i + 1} · 🌐 ${esc(pl.remote)}</div>`;
     if (!dev?.layout) return `<div class="dev">P${i + 1} · ${esc(dev?.label ?? devId)}</div>`;
     const sel = BUTTON_NAMES[dev.layout].select;
-    return `<button class="layout-btn ui-clickable" data-act="layout" data-dev="${devId}" title="Change controller type">P${i + 1} · 🎮 ${LAYOUT_NAMES[dev.layout]} <span>(${sel} to change)</span></button>`;
+    return `<div class="dev">P${i + 1} · 🎮 controller type <span class="sel-hint">(or ${sel})</span></div>${this.layoutButtons(devId)}`;
   }
 
   private renderControls() {
@@ -1193,6 +1200,20 @@ export class UI {
   private renderSettings() {
     this.el('set-quality').textContent = `Graphics: ${cap(this.r.quality)}`;
     this.el('set-sound').textContent = `Sound effects: ${sfxOn() ? 'On' : 'Off'}`;
+    // Controllers: set each one's type by hand (Xbox / PlayStation / Switch); remembered per controller.
+    const pads = allDevices().filter((d) => d.layout);
+    this.padCount = pads.length;
+    this.el('set-pads').innerHTML = `<div class="stat-title">🎮 Controllers</div>` + (pads.length
+      ? pads.map((d, i) => `<div class="pad-row"><span title="${esc(d.padName ?? '')}">Controller ${i + 1} <small>${esc((d.padName ?? '').replace(/\s*\(.*$/, '').slice(0, 32))}</small></span>${this.layoutButtons(d.id)}</div>`).join('')
+      : `<p class="hint">No controller connected. Plug one in (or pair it by Bluetooth) and press a button on it.</p>`);
+    this.focus.settings.draw();
+  }
+  private padCount = -1;
+
+  // Xbox / PlayStation / Switch buttons for one controller (the current type is highlighted).
+  private layoutButtons(devId: string) {
+    const dev = allDevices().find((d) => d.id === devId);
+    return `<span class="layout-pick">${PAD_LAYOUTS.map((l) => `<button class="ui-clickable tiny${dev?.layout === l ? ' on' : ''}" data-act="set-layout" data-dev="${devId}" data-l="${l}">${LAYOUT_NAMES[l]}</button>`).join('')}</span>`;
   }
 }
 

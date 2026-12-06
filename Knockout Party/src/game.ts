@@ -20,6 +20,8 @@ export interface RosterEntry {
   hat: Hat;
   face: Face;
   outfit: Outfit;
+  royal?: boolean;      // developer powers (see admin.ts)
+  strongGrip?: boolean;
 }
 
 export interface MatchConfig {
@@ -117,7 +119,7 @@ export class Match {
     const spawns = [...this.arena.spawns].sort(() => Math.random() - 0.5);
     this.roster.forEach((e, i) => {
       const color = this.cfg.mode === 'crews' ? TEAM_COLORS[e.team] : this.cfg.mode === 'horde' ? HORDE_BLUE : e.color;
-      this.spawn({ name: e.name, color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit }, spawns[i % spawns.length], i);
+      this.spawn({ name: e.name, color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, royal: e.royal, strongGrip: e.strongGrip }, spawns[i % spawns.length], i);
     });
     if (this.cfg.mode === 'horde') {
       this.wave = 0;
@@ -171,7 +173,7 @@ export class Match {
         const kos = f?.koCount ?? 0; // in Horde, knockouts add up over the whole game, not per wave
         if (f && !f.removed) f.destroy(this.r.scene);
         this.fighters = this.fighters.filter((x) => x !== f);
-        const nf = this.spawn({ name: e.name, color: HORDE_BLUE, team: 0, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit }, spawns[i % spawns.length], i, 4);
+        const nf = this.spawn({ name: e.name, color: HORDE_BLUE, team: 0, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, royal: e.royal, strongGrip: e.strongGrip }, spawns[i % spawns.length], i, 4);
         if (nf) nf.koCount = kos;
       }
     });

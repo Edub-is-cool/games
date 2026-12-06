@@ -20,6 +20,8 @@ export interface FighterSpec {
   hat?: Hat;
   face?: Face;
   outfit?: Outfit;
+  royal?: boolean;      // developer power: royal headbutt
+  strongGrip?: boolean; // developer power: grip never runs out
 }
 
 // Things the fighter needs from the match each step.
@@ -135,7 +137,7 @@ export class Fighter {
     this.toughness = this.kind === 'boss' ? 3 : this.kind === 'goon' ? 0.9 : 1;
     // Easter egg: a player named "Da (fake) Queen" has a super headbutt.
     // (Forgiving: only the letters count, so capitals, spaces and brackets don't matter.)
-    this.superHeadbutt = !spec.isBot && isRoyalName(spec.name);
+    this.superHeadbutt = !spec.isBot && (isRoyalName(spec.name) || !!spec.royal);
     this.facing.set(Math.sin(yaw), 0, Math.cos(yaw));
     this.build(pos, yaw);
     this.buildMeshes();
@@ -598,7 +600,7 @@ export class Fighter {
     // Swapping hands doesn't reset it: grip only comes back once both hands have been off for a moment.
     if (this.arms.some((a) => a.joint)) {
       this.freeT = 0;
-      this.grip -= dt * (inp.lift ? 22 : 16);
+      if (!this.spec.strongGrip) this.grip -= dt * (inp.lift ? 22 : 16);
       if (this.grip <= 0) {
         this.grip = 0;
         for (const a of this.arms) { this.release(a, false); a.grabCd = 1.1; }

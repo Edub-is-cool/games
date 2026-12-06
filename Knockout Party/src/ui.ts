@@ -11,6 +11,7 @@ import { sfx, setSfx, sfxOn } from './sfx';
 import { NetHost, NetClient, Msg, packInput, findPublicGames } from './net';
 import { NetView, buildSnapshot } from './netview';
 import { Accounts, prettyCode, Friend, Invite } from './account';
+import { Admin, verifyProof, AdminPrefs } from './admin';
 
 const COLOR_NAMES: Record<number, string> = {
   0xff5d73: 'Pink', 0xff9f43: 'Orange', 0xffd23f: 'Yellow', 0x7bd389: 'Mint', 0x2ec4b6: 'Teal', 0x4dabf7: 'Blue',
@@ -89,6 +90,12 @@ export class UI {
   controlsLayout: PadLayout = 'xbox';
   // Account and friends (see account.ts)
   accounts = new Accounts();
+  // Developer master account (see admin.ts)
+  admin = new Admin();
+  private adminPeers = new Set<string>();                 // hosting: joined players who proved they hold the master key
+  private adminPeerPrefs = new Map<string, AdminPrefs>(); // ...and the powers they've switched on
+  private challenges = new Map<string, string>();         // hosting: the random challenge we sent each peer
+  private bannedPeers = new Set<string>();
   private friendMsg = '';
 
   constructor(public r: Renderer) {
@@ -119,6 +126,7 @@ export class UI {
     this.accounts.onRequest = (f) => this.notify(`<b>${esc(f.name)}</b> wants to be friends`, [['Accept', `fr-accept" data-code="${f.code}`], ['Later', 'notify-close']]);
     this.accounts.onInvite = (inv) => this.notify(`<b>${esc(inv.from.name)}</b> invited you to their game`, [['Join', `fr-join" data-room="${esc(inv.room)}`], ['No thanks', 'notify-close']]);
     this.accounts.goOnline();
+    this.admin.init().then(() => { if (this.screen === 'friends') this.renderFriends(); });
     let tick = 0;
     setInterval(() => { tick++; if (this.screen === 'friends' || tick % 3 === 0) this.accounts.refresh(); }, 10000); // every 10 s on the Friends screen, else every 30 s
     // Chat: Enter (or T) opens the chat box when online; Enter sends, Esc cancels.
@@ -160,7 +168,9 @@ export class UI {
     const now = performance.now();
     if (now - (this.chatLast.get(peer) ?? 0) < 800) return; // one message every 0.8 s per player
     this.chatLast.set(peer, now);
-    const clean = cleanChat(text), name = cleanChat(from).slice(0, 16) || 'Player';
+    const clean = cleanChat(text);
+    let name = cleanChat(from).slice(0, 16) || 'Player';
+    if (peer === 'host' ? this.admin.valid : this.adminPeers.has(peer)) name = '🛡️ ' + name; // verified developer
     if (!clean) return;
     const c = color ?? this.players.find((p) => p.deviceId.startsWith(`net:${peer}:`))?.color ?? 0xffd23f;
     this.showChat(name, clean, c);
@@ -290,6 +300,20 @@ export class UI {
         this.show('online'); this.joinGame(); break;
       }
       case 'notify-close': this.closeNotify(el); break;
+      case 'admin-load': {
+        const v = (this.el('admin-key') as HTMLInputElement).value;
+        this.friendMsg = 'Checking…'; this.renderFriends();
+        this.admin.load(v).then((ok) => { this.friendMsg = ok ? '🛡️ Master key loaded: developer powers on.' : "That isn't the master key."; if (ok) (this.el('admin-key') as HTMLInputElement | null)?.blur(); this.renderFriends(); });
+        break;
+      }
+      case 'admin-forget': this.admin.forget(); this.friendMsg = 'Master key removed from this computer.'; this.renderFriends(); break;
+      case 'admin-pref': {
+        const k = el.dataset.k as keyof AdminPrefs;
+        this.admin.setPref(k, !this.admin.prefs[k]);
+        this.client?.send({ t: 'admin-prefs', ...this.admin.prefs }); // tell the host we're playing with (if we've joined a game)
+        this.renderFriends(); break;
+      }
+      case 'admin-kick': this.client?.send({ t: 'admin-cmd', c: 'kick', key: el.dataset.key }); sfx.click(); break;
       case 'suggest': this.show('suggest'); this.el('sg-status').textContent = ''; break;
       case 'sg-send': this.sendSuggestion(); break;
       case 'sg-copy': this.copySuggestion(); break;
@@ -472,7 +496,7 @@ export class UI {
   }
 
   private buildRoster(): RosterEntry[] {
-    const roster: RosterEntry[] = this.players.map((p) => ({ name: this.nameOf(p), color: p.color, team: p.team, isBot: false, deviceId: p.deviceId, hat: p.hat, face: p.face, outfit: p.outfit }));
+    const roster: RosterEntry[] = this.players.map((p) => { const pw = this.powersOf(p); return { name: this.nameOf(p), color: p.color, team: p.team, isBot: false, deviceId: p.deviceId, hat: p.hat, face: p.face, outfit: p.outfit, royal: !!pw?.royal, strongGrip: !!pw?.grip }; });
     const used = new Set(roster.map((e) => e.color));
     const bt = this.botTeams();
     for (let i = 0; i < this.bots; i++) {
@@ -584,7 +608,7 @@ export class UI {
       html += `<div class="card" style="--c:${hex(color)}">
         <img class="avatar ui-clickable" data-act="me" data-dev="${p.deviceId}" src="${img}" alt="" />
         <input class="name ui-clickable" data-dev="${p.deviceId}" value="${esc(this.nameOf(p))}" data-auto="${esc(p.custom ? '' : this.nameOf(p))}" maxlength="16" />
-        ${isRoyalName(this.nameOf(p)) ? '<div class="royal">👑 Royal headbutt unlocked</div>' : ''}${teamLine}${this.deviceLine(p.deviceId, i)}
+        ${this.isAdminPlayer(p) ? '<div class="royal dev-badge">🛡️ Developer</div>' : ''}${isRoyalName(this.nameOf(p)) ? '<div class="royal">👑 Royal headbutt unlocked</div>' : ''}${teamLine}${this.deviceLine(p.deviceId, i)}
         <div class="looks">
           <button class="look ui-clickable" data-act="hat" data-dev="${p.deviceId}"><kbd>${keys.hat}</kbd>${HAT_NAMES[p.hat]}</button>
           <button class="look ui-clickable" data-act="face" data-dev="${p.deviceId}"><kbd>${keys.face}</kbd>${FACE_NAMES[p.face]}</button>
@@ -724,6 +748,11 @@ export class UI {
     try { await net.start(); } catch (e: any) { this.status(e.message); return; }
     this.net = net;
     net.onJoin = (peer) => {
+      if (this.bannedPeers.has(peer)) { net.send(peer, { t: 'kicked' }); setTimeout(() => net.conns.get(peer)?.close(), 300); return; }
+      // Ask every newcomer to prove they're the developer (only the real master key can answer).
+      const ch = Math.random().toString(36).slice(2) + Date.now();
+      this.challenges.set(peer, ch);
+      net.send(peer, { t: 'challenge', n: ch });
       sfx.join();
       net.send(peer, { t: 'lobby', s: this.lobbyState() });
       if (this.match && (this.screen === 'game' || this.screen === 'results')) this.syncLateJoiner(peer);
@@ -752,6 +781,31 @@ export class UI {
   }
 
   // A friend joined while a match is running: show them the current round right away.
+  // The developer's players: a joined player who proved the master key, or our own first player if this browser has it.
+  private isAdminPlayer(p: LobbyPlayer) {
+    if (p.remote) return this.adminPeers.has(p.deviceId.split(':')[1]);
+    return this.admin.valid && p === this.players.find((x) => !x.remote);
+  }
+  // Developer powers that player has switched on (only the developer's first player gets them).
+  private powersOf(p: LobbyPlayer): AdminPrefs | null {
+    if (!this.isAdminPlayer(p)) return null;
+    if (p.remote) return p.deviceId.endsWith(':0') ? this.adminPeerPrefs.get(p.deviceId.split(':')[1]) ?? null : null;
+    return this.admin.prefs;
+  }
+  // Developer kick (hosting): remove that computer's players, close their connection, don't let them back in.
+  private kick(key: string) {
+    if (key.startsWith('net:')) {
+      const peer = key.split(':')[1];
+      if (this.adminPeers.has(peer)) return; // developers can't kick each other
+      this.bannedPeers.add(peer);
+      this.net?.send(peer, { t: 'kicked' });
+      setTimeout(() => this.net?.conns.get(peer)?.close(), 300);
+      this.players = this.players.filter((p) => !p.deviceId.startsWith(`net:${peer}:`));
+      if (this.match) for (const f of this.match.fighters) if (f.alive && f.spec.deviceId?.startsWith(`net:${peer}:`)) this.match.eliminate(f, 'kick');
+    } else this.players = this.players.filter((p) => p.deviceId !== key);
+    this.renderLobby();
+  }
+
   private syncLateJoiner(peer: string) {
     const m = this.match!, net = this.net!;
     net.send(peer, { t: 'start' });
@@ -772,6 +826,16 @@ export class UI {
       const dir = m.dir === -1 ? -1 : 1;
       if (m.c === 'mine') this.changeMine(p, dir);
       else if (m.c === 'hat' || m.c === 'face' || m.c === 'outfit') this.cycleLook(p, m.c, dir, false);
+    } else if (m.t === 'admin-proof') {
+      const ch = this.challenges.get(peer);
+      if (ch) verifyProof(`${ch}:${peer}`, String(m.sig ?? '')).then((ok) => { if (ok) { this.adminPeers.add(peer); this.renderLobby(); } });
+      return;
+    } else if (m.t === 'admin-prefs') {
+      this.adminPeerPrefs.set(peer, { royal: !!m.royal, grip: !!m.grip });
+      return;
+    } else if (m.t === 'admin-cmd') {
+      if (this.adminPeers.has(peer) && m.c === 'kick') this.kick(String(m.key ?? ''));
+      return;
     } else if (m.t === 'chat') {
       this.relayChat(peer, String(m.from ?? 'Player'), String(m.text ?? ''));
       return;
@@ -791,7 +855,7 @@ export class UI {
       code: this.net?.code, mode: this.cfg.mode, rounds: this.cfg.roundsToWin, difficulty: this.cfg.difficulty,
       arena: this.cfg.arena === 'random' ? 'Random' : ARENAS.find((a) => a.id === this.cfg.arena)?.name,
       problem: this.startProblem(),
-      players: this.players.map((p) => ({ key: p.deviceId, name: this.nameOf(p), color: shown(p), team: p.team, hat: p.hat, face: p.face, outfit: p.outfit,
+      players: this.players.map((p) => ({ key: p.deviceId, name: this.nameOf(p), color: shown(p), team: p.team, hat: p.hat, face: p.face, outfit: p.outfit, admin: this.isAdminPlayer(p),
         label: p.remote ? p.remote.replace(/^Online · /, '') : (allDevices().find((d) => d.id === p.deviceId)?.label ?? 'Host') + ' (host)' })),
       bots: Array.from({ length: this.bots }, (_, i) => ({ name: BOT_NAMES[i], color: this.cfg.mode === 'crews' ? TEAM_COLORS[bt[i]] : this.cfg.mode === 'horde' ? 0x3d8bff : free[i] ?? PALETTE[i], team: bt[i] ?? 0, ...BOT_LOOKS[i] })),
     };
@@ -841,6 +905,14 @@ export class UI {
     switch (m.t) {
       case 'lobby': this.clientLobby = m.s; if (this.screen === 'netlobby') this.renderNetLobby(); break;
       case 'chat': this.showChat(m.from, m.text, m.color); break;
+      case 'challenge':
+        // The host wants proof we're the developer: sign their challenge with the master key (if we have it).
+        if (this.admin.valid && this.client) {
+          const c = this.client;
+          this.admin.sign(`${m.n}:${c.peer.id}`).then((sig) => { if (sig) { c.send({ t: 'admin-proof', sig }); c.send({ t: 'admin-prefs', ...this.admin.prefs }); } });
+        }
+        break;
+      case 'kicked': this.leaveOnline('A developer removed you from this game.'); break;
       case 'start':
         this.view?.dispose();
         this.stopDemo();
@@ -926,7 +998,8 @@ export class UI {
       html += `<div class="card${isMine ? ' mine' : ''}" style="--c:#${p.color.toString(16).padStart(6, '0')}">
         <img class="avatar" src="${previewImage({ color: p.color, hat: p.hat, face: p.face, outfit: p.outfit })}" alt="" />
         ${isMine ? `<input class="name ui-clickable" data-netname="${idx}" value="${esc(p.name)}" maxlength="16" />` : `<div class="name">${esc(p.name)}</div>`}
-        <div class="dev">P${i + 1} · ${esc(p.label)}${isMine ? ' · you' : ''}</div>
+        ${p.admin ? '<div class="royal dev-badge">🛡️ Developer</div>' : ''}<div class="dev">P${i + 1} · ${esc(p.label)}${isMine ? ' · you' : ''}</div>
+        ${!isMine && !p.admin && this.admin.valid ? `<button class="ui-clickable tiny" data-act="admin-kick" data-key="${esc(p.key)}">🛡️ Kick</button>` : ''}
         ${isMine ? `<div class="looks">
           ${st.mode === 'horde' ? '' : `<div class="mine-row"><button class="arrow ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="mine" data-dir="-1">◀</button><span>${st.mode === 'crews' ? 'Team' : 'Color'}</span><button class="arrow ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="mine" data-dir="1">▶</button></div>`}
           <button class="look ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="hat">🎩 ${HAT_NAMES[p.hat as Hat]}</button>
@@ -986,6 +1059,17 @@ export class UI {
       <div class="menu row-menu"><button class="ui-clickable" data-act="fr-refresh">Refresh</button><button class="ui-clickable" data-act="acct-backup">Copy backup code</button></div>
       <div class="acct-restore"><input id="acct-restore-code" class="ui-clickable" placeholder="Paste a backup code to load another account" autocomplete="off" /><button class="ui-clickable tiny" data-act="acct-restore">Load backup</button></div>
       <p class="hint">Friends see when you're online and can join the game you're host of. When you're hosting, an Invite button shows next to friends who are online.</p>`;
+    }
+    // The developer's master account.
+    if (this.admin.valid) {
+      const pr = this.admin.prefs, onOff = (b: boolean) => (b ? 'On' : 'Off');
+      html += `<div class="admin-box"><b>🛡️ Master account</b>
+        <div class="admin-row"><span>Royal headbutt (every headbutt is a knockout)</span><button class="ui-clickable tiny" data-act="admin-pref" data-k="royal">${onOff(pr.royal)}</button></div>
+        <div class="admin-row"><span>Unlimited grip</span><button class="ui-clickable tiny" data-act="admin-pref" data-k="grip">${onOff(pr.grip)}</button></div>
+        <div class="hint">Works in your games and in other people's (their game checks your key). You also get a 🛡️ Developer badge, and a Kick button on other players' cards in online games.</div>
+        <button class="ui-clickable tiny" data-act="admin-forget">Forget the master key on this computer</button></div>`;
+    } else {
+      html += `<div class="acct-restore admin-load"><input id="admin-key" class="ui-clickable" type="password" placeholder="Master key (developer only)" autocomplete="off" /><button class="ui-clickable tiny" data-act="admin-load">Load</button></div>`;
     }
     html += `<button class="ui-clickable back-btn" data-act="back">◀ Back</button>`;
     const typed = new Map([...el.querySelectorAll<HTMLInputElement>('input[id]')].map((i) => [i.id, i.value] as const));

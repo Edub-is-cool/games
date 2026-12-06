@@ -72,9 +72,12 @@ export function setLayout(dev: Device, layout: PadLayout) {
   if (dev.padName) { savedLayouts[dev.padName] = layout; localStorage.setItem('kp-pad-layouts', JSON.stringify(savedLayouts)); }
 }
 
+// Switch controllers: Nintendo's own (vendor 057e) report "Pro Controller" / "Joy-Con"; other names cover more of them.
+const isSwitchName = (n: string) => ['pro controller', 'switch', 'joy-con', 'joycon', 'joy con', 'nintendo', '057e'].some((k) => n.includes(k));
+
 function detectLayout(name: string): PadLayout {
   const n = name.toLowerCase();
-  if (n.includes('pro controller') || n.includes('switch') || n.includes('joy-con') || n.includes('057e')) return 'switch';
+  if (isSwitchName(n)) return 'switch';
   if (n.includes('dualsense') || n.includes('dualshock') || n.includes('playstation') || n.includes('054c')) return 'playstation';
   return 'xbox';
 }
@@ -128,7 +131,7 @@ function padLabel(name: string) {
   const n = name.toLowerCase();
   if (n.includes('xbox') || n.includes('xinput') || n.includes('045e')) return 'Xbox controller';
   if (n.includes('dualsense') || n.includes('dualshock') || n.includes('playstation') || n.includes('054c')) return 'PlayStation controller';
-  if (n.includes('pro controller') || n.includes('switch') || n.includes('joy-con') || n.includes('057e')) return 'Switch controller';
+  if (isSwitchName(n)) return 'Switch controller';
   return 'Controller';
 }
 

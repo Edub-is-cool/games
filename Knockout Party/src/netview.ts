@@ -140,12 +140,39 @@ export class NetView {
       case 'banner': showBanner(m.text, m.cls); break;
       case 'feed': feedLog(m.text); break;
       case 'hud': document.getElementById('hud')!.innerHTML = m.html; break;
+      case 'zone': this.showZone(m); break;
     }
   }
 
   onSnapshot(buf: ArrayBuffer) {
     this.snaps.push(parse(buf));
     if (this.snaps.length > 12) this.snaps.shift();
+  }
+
+  // King of the Hill: draw the hill where the host says, in its current color (k: 0 empty, 1 contested, 2 held).
+  private zone: THREE.Group | null = null;
+  private zoneMats: THREE.MeshBasicMaterial[] = [];
+  private zoneK = 0;
+  private showZone(m: Msg) {
+    if (!this.zone) {
+      const g = new THREE.Group();
+      const ring = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false });
+      const col = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false });
+      const rm = new THREE.Mesh(new THREE.RingGeometry(m.r - 0.18, m.r, 48), ring); rm.rotation.x = -Math.PI / 2; rm.position.y = 0.06; g.add(rm);
+      const cm = new THREE.Mesh(new THREE.CylinderGeometry(m.r, m.r, 3, 48, 1, true), col); cm.position.y = 1.5; g.add(cm);
+      this.r.scene.add(g); this.zone = g; this.zoneMats = [ring, col];
+    }
+    this.zone.position.set(m.x, m.y, m.z);
+    for (const mt of this.zoneMats) mt.color.setHex(m.c);
+    this.zoneK = m.k;
+    this.zoneMats[1].opacity = m.k ? 0.2 : 0.1;
+  }
+  private clearZone() {
+    if (!this.zone) return;
+    this.r.scene.remove(this.zone);
+    this.zone.traverse((o) => { const mm = o as THREE.Mesh; if (mm.isMesh) mm.geometry.dispose(); });
+    for (const mt of this.zoneMats) mt.dispose();
+    this.zone = null; this.zoneMats = [];
   }
 
   private buildArena(id: string) {
@@ -159,6 +186,7 @@ export class NetView {
   }
 
   private clearWorld() {
+    this.clearZone();
     for (const v of this.views.values()) v.dispose(this.r.scene);
     this.views.clear();
     this.arena?.dispose();
@@ -223,6 +251,7 @@ export class NetView {
     }
     this.physics.step();
     this.particles.update(dt);
+    if (this.zone) { this.zone.rotation.y += dt * 0.5; this.zoneMats[0].opacity = this.zoneK === 1 ? 0.55 + 0.45 * Math.sin(performance.now() / 70) : this.zoneK ? 0.95 : 0.75; }
     const show = namesHeld();
     let focus: THREE.Vector3[] = [];
     for (const v of this.views.values()) {

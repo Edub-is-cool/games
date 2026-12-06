@@ -30,7 +30,8 @@ export class Bot {
   close = false;
   climbPhase = 0;
   crossing = false;
-  ledge: THREE.Vector3 | null = null; // a spot at the edge above someone hanging on: stand there and punch down
+  ledge: THREE.Vector3 | null = null;
+  hill: { pos: THREE.Vector3; r: number } | null = null; // King of the Hill: where the hill is (set by the match) // a spot at the edge above someone hanging on: stand there and punch down
   boost = 1;                              // comeback balance: < 1 when ahead, > 1 when behind
   winsOf: (f: Fighter) => number = () => 0; // round wins of a fighter's side (set by the match)
   antic: Antic = 'none';
@@ -252,6 +253,19 @@ export class Bot {
         inp.moveX = dir.x; inp.moveY = -dir.z;
       } else { inp.moveX = 0; inp.moveY = 0; }
     }
+    // King of the Hill: get onto the hill, and fight whoever's on it (or about to be).
+    if (this.hill && this.plan !== 'carry' && !this.ledge && this.plan !== 'recover') {
+      const hp = this.hill.pos, r = this.hill.r;
+      const meIn = Math.hypot(me.x - hp.x, me.z - hp.z) < r * 0.75;
+      const t = this.target, tNear = t && t.alive && Math.hypot(t.pos().x - hp.x, t.pos().z - hp.z) < r + 1.5;
+      if (!tNear) {
+        if (!meIn) {
+          const d = hp.clone().sub(me).setY(0); const dist = d.length(); d.normalize();
+          inp.moveX = d.x; inp.moveY = -d.z; inp.sprint = T.sprint && dist > 3;
+          inp.armL = inp.armR = false;
+        } else { inp.moveX = inp.moveY = 0; } // hold the hill
+      }
+    }
     // Walls count like edges: steer away from any wall close by (but keep going if the goal is right there).
     if ((Math.abs(inp.moveX) + Math.abs(inp.moveY)) > 0.3 && this.plan !== 'carry' && !this.crossing) {
       const push = wallPush(f, me);
@@ -343,6 +357,7 @@ export class Bot {
       else if (dist < 1.3) score *= 0.6;                       // ...but not if a bot's in your face
       if (this.f.lastHitBy === o && this.f.sinceHit < 1.2) score *= 0.6; // hit back (briefly)
       score /= 1 + 0.3 * Math.max(0, this.winsOf(o) - this.winsOf(this.f)); // gang up on whoever's ahead
+      if (this.hill) { const hp = this.hill.pos, d = Math.hypot(o.pos().x - hp.x, o.pos().z - hp.z); score *= d < this.hill.r + 1 ? 0.3 : 2.5; } // King of the Hill: whoever's on the hill
       if (o.isKO()) score *= 0.1;                  // knocked out (bot or person): grab them and throw them off, before anyone still standing
       else if (o.isDown()) score *= 0.55;          // lying down: go after them
       if (o === this.target) score *= o.isBot ? 0.9 : 0.75; // stick with the current target a bit (less so with bots)

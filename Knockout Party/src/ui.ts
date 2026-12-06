@@ -10,7 +10,7 @@ import { HATS, FACES, OUTFITS, HAT_NAMES, FACE_NAMES, OUTFIT_NAMES, Hat, Face, O
 import { sfx, setSfx, sfxOn } from './sfx';
 import { NetHost, NetClient, Msg, packInput, findPublicGames } from './net';
 import { NetView, buildSnapshot } from './netview';
-import { Accounts, prettyCode, Friend, Invite } from './account';
+import { Accounts, prettyCode, Friend, Invite, Stats } from './account';
 import { Admin, verifyProof, AdminPrefs } from './admin';
 
 const COLOR_NAMES: Record<number, string> = {
@@ -33,7 +33,7 @@ const BOT_LOOKS: { hat: Hat; face: Face; outfit: Outfit }[] = [
 ];
 const cycle = <T,>(list: T[], v: T, dir = 1) => list[(list.indexOf(v) + dir + list.length) % list.length];
 
-type Screen = 'title' | 'lobby' | 'controls' | 'settings' | 'online' | 'game' | 'results' | 'netlobby' | 'suggest' | 'friends';
+type Screen = 'title' | 'lobby' | 'controls' | 'settings' | 'online' | 'game' | 'results' | 'netlobby' | 'suggest' | 'friends' | 'stats';
 
 // A simple focus list for a menu panel.
 class FocusList {
@@ -64,6 +64,7 @@ export class UI {
     roundsToWin: Number(localStorage.getItem('kp-rounds') || 3),
     difficulty: (localStorage.getItem('kp-diff') as Difficulty) || 'normal',
     arena: localStorage.getItem('kp-arena') || 'random',
+    hillPoints: Number(localStorage.getItem('kp-hill') || 60),
   };
   bots = Number(localStorage.getItem('kp-bots') ?? 3);
   crewTeams = Number(localStorage.getItem('kp-crewteams') || 2);
@@ -99,9 +100,10 @@ export class UI {
   private accountPeers = new Set<string>(); // hosting: joined computers that sent an account (needed to play)
   private friendMsg = '';
   private confirmDelete = false;
+  private viewingStats: { name: string; code: string; stats: Stats | null } | null = null; // a friend's stats on the Stats screen
 
   constructor(public r: Renderer) {
-    for (const id of ['title', 'lobby', 'controls', 'settings', 'online', 'results', 'pause', 'netlobby', 'netpause', 'suggest', 'friends']) {
+    for (const id of ['title', 'lobby', 'controls', 'settings', 'online', 'results', 'pause', 'netlobby', 'netpause', 'suggest', 'friends', 'stats']) {
       this.panels[id] = this.el('scr-' + id);
       this.focus[id] = new FocusList(this.panels[id]);
     }
@@ -209,6 +211,7 @@ export class UI {
     if (s === 'settings') this.renderSettings();
     if (s === 'controls') this.renderControls();
     if (s === 'friends') { this.renderFriends(); this.accounts.refresh(); }
+    if (s === 'stats') this.renderStats();
     this.focus[s]?.draw();
   }
 
@@ -278,6 +281,18 @@ export class UI {
       }
       case 'controls': this.show('controls'); break;
       case 'friends': this.friendMsg = ''; this.show('friends'); break;
+      case 'stats': this.viewingStats = null; this.show('stats'); break;
+      case 'stats-back': this.viewingStats = null; this.show('friends'); break;
+      case 'stats-share': this.accounts.setShareStats(this.accounts.acct?.shareStats === false); this.renderStats(); break;
+      case 'fr-stats': {
+        const code = el.dataset.code!;
+        this.friendMsg = 'Getting their stats…'; this.renderFriends();
+        this.accounts.friendStats(code).then((r) => {
+          if (!r) { this.friendMsg = "Couldn't reach them (they may have gone offline)."; this.renderFriends(); return; }
+          this.friendMsg = ''; this.viewingStats = { name: r.name, code, stats: r.stats }; this.show('stats');
+        });
+        break;
+      }
       case 'acct-create': this.accounts.create((this.el('acct-new-name') as HTMLInputElement).value); sfx.join(); break;
       case 'acct-copy': navigator.clipboard?.writeText(prettyCode(this.accounts.acct?.code ?? '')); this.friendMsg = 'Friend code copied!'; this.renderFriends(); break;
       case 'acct-backup': navigator.clipboard?.writeText(this.accounts.backupCode()); this.friendMsg = 'Backup code copied. Paste it into Load backup on another computer to use this account there.'; this.renderFriends(); break;
@@ -440,8 +455,8 @@ export class UI {
   }
 
   private changeMine(p: LobbyPlayer, dir: number) {
-    if (this.cfg.mode === 'brawl') {
-      // Skip colors other players already have: no two players share a color in Brawl.
+    if (this.cfg.mode === 'brawl' || this.cfg.mode === 'hill') {
+      // Skip colors other players already have: no two players share a color in Brawl (or King of the Hill).
       const taken = new Set(this.players.filter((o) => o !== p).map((o) => o.color));
       let c = p.color;
       for (let i = 0; i < PALETTE.length; i++) { c = cycle(PALETTE, c, dir); if (!taken.has(c)) break; }
@@ -461,8 +476,9 @@ export class UI {
 
   private changeSetting(key: string, dir: number) {
     const cyc = <T,>(list: T[], v: T) => list[(list.indexOf(v) + dir + list.length) % list.length];
-    if (key === 'mode') this.cfg.mode = cyc<Mode>(['brawl', 'crews', 'horde'], this.cfg.mode);
-    if (key === 'rounds') this.cfg.roundsToWin = Math.max(1, Math.min(10, this.cfg.roundsToWin + dir));
+    if (key === 'mode') this.cfg.mode = cyc<Mode>(['brawl', 'crews', 'horde', 'hill'], this.cfg.mode);
+    if (key === 'rounds' && this.cfg.mode === 'hill') { this.cfg.hillPoints = cyc([30, 45, 60, 90, 120], this.cfg.hillPoints ?? 60); localStorage.setItem('kp-hill', String(this.cfg.hillPoints)); }
+    else if (key === 'rounds') this.cfg.roundsToWin = Math.max(1, Math.min(10, this.cfg.roundsToWin + dir));
     if (key === 'bots') this.bots = Math.max(0, Math.min(MAX - this.players.length, this.bots + dir));
     if (key === 'difficulty') this.cfg.difficulty = cyc<Difficulty>(['easy', 'normal', 'hard'], this.cfg.difficulty);
     if (key === 'arena') this.cfg.arena = cyc(['random', ...ARENAS.map((a) => a.id)], this.cfg.arena);
@@ -515,7 +531,7 @@ export class UI {
       used.add(color);
       roster.push({ name: BOT_NAMES[i], color, team: bt[i], isBot: true, ...BOT_LOOKS[i] });
     }
-    if (this.cfg.mode === 'brawl') roster.forEach((e, i) => (e.team = i));
+    if (this.cfg.mode === 'brawl' || this.cfg.mode === 'hill') roster.forEach((e, i) => (e.team = i)); // everyone for themselves
     if (this.cfg.mode === 'horde') roster.forEach((e) => (e.team = 0));
     return roster;
   }
@@ -547,8 +563,11 @@ export class UI {
     this.stopDemo();
     const net = this.net;
     net?.broadcast({ t: 'start' });
-    this.match = new Match(this.r, { ...this.cfg }, roster, (res) => { net?.broadcast({ t: 'end', title: res.title, lines: res.lines, winners: res.winners }); this.recordStats(res.winners, roster.find((e) => !e.isBot && !e.deviceId?.startsWith('net:'))?.name); this.showResults(res.title, res.lines); },
+    this.match = new Match(this.r, { ...this.cfg }, roster, (res) => { net?.broadcast({ t: 'end', title: res.title, lines: res.lines, winners: res.winners, wave: res.wave }); this.recordStats(res.winners, roster.find((e) => !e.isBot && !e.deviceId?.startsWith('net:'))?.name, this.cfg.mode, res.wave); this.showResults(res.title, res.lines); },
       net ? { emit: (ev) => net.broadcast(ev), netInput: (id) => net.inputs.get(id) } : undefined);
+    // Knockouts / times out / rounds won count for the account owner (the first player on this computer).
+    const owner = roster.find((e) => !e.isBot && !e.deviceId?.startsWith('net:'))?.deviceId;
+    this.match.onStat = (what, dev) => { if (owner && dev === owner) this.accounts.count(what); };
     this.show('game');
   }
 
@@ -559,9 +578,9 @@ export class UI {
   }
 
   // Account stats: one more match, and a win if the account owner (first player on this computer) was on the winning side.
-  private recordStats(winners: string[] | undefined, ownerName: string | undefined) {
+  private recordStats(winners: string[] | undefined, ownerName: string | undefined, mode: string, wave = 0) {
     if (!ownerName || !this.accounts.acct) return;
-    this.accounts.recordMatch(!!winners?.includes(ownerName));
+    this.accounts.recordMatch(mode, !!winners?.includes(ownerName), wave);
   }
 
   private showResults(title: string, lines: string[]) {
@@ -582,7 +601,7 @@ export class UI {
     const cursorsOn = (row: string) => this.players.filter((p) => !p.remote && rows[p.row] === row)
       .map((p) => `<span class="cursor" style="--c:${hex(p.color)}">P${this.players.indexOf(p) + 1}</span>`).join('');
     const arenaName = this.cfg.arena === 'random' ? 'Random' : ARENAS.find((a) => a.id === this.cfg.arena)?.name;
-    const modeDesc = { brawl: 'Everyone for themselves. Last one standing wins the round.', crews: 'Up to 4 teams. Last crew standing wins the round.', horde: 'Team up against waves of goons. A boss every 5th wave.' }[this.cfg.mode];
+    const modeDesc = { brawl: 'Everyone for themselves. Last one standing wins the round.', crews: 'Up to 4 teams. Last crew standing wins the round.', horde: 'Team up against waves of goons. A boss every 5th wave.', hill: 'Stand on the hill alone to score a point a second. First to the target wins. The hill moves!' }[this.cfg.mode];
     const setting = (key: string, label: string, value: string) => `
       <div class="row" data-row="${key}">
         <span class="lbl">${label}</span>
@@ -598,9 +617,10 @@ export class UI {
     const chip = (k: 'hat' | 'face' | 'outfit', what: string) => `<span class="chip">${same ? `<kbd>${local[0][k]}</kbd>` : ''}${what}</span>`;
     html += `<div class="row me-row" data-row="me"><span class="lbl">Your fighter</span><span class="chips">${
       this.cfg.mode === 'horde' ? '<span class="chip">Everyone is blue</span>' : `<span class="chip">◀ ▶ ${this.cfg.mode === 'crews' ? 'team' : 'color'}</span>`}${chip('hat', 'hat')}${chip('face', 'face')}${chip('outfit', 'outfit')}</span><span class="cursors">${cursorsOn('me')}</span></div>`;
-    html += setting('mode', 'Mode', { brawl: 'Brawl', crews: 'Crews', horde: 'Horde' }[this.cfg.mode]);
+    html += setting('mode', 'Mode', { brawl: 'Brawl', crews: 'Crews', horde: 'Horde', hill: 'King of the Hill' }[this.cfg.mode]);
     html += `<div class="mode-desc">${modeDesc}</div>`;
-    if (this.cfg.mode !== 'horde') html += setting('rounds', 'Rounds to win', String(this.cfg.roundsToWin));
+    if (this.cfg.mode === 'hill') html += setting('rounds', 'Points to win', String(this.cfg.hillPoints ?? 60));
+    else if (this.cfg.mode !== 'horde') html += setting('rounds', 'Rounds to win', String(this.cfg.roundsToWin));
     html += setting('bots', 'Bots', `${this.bots}`);
     html += setting('difficulty', 'Bot difficulty', this.cfg.difficulty[0].toUpperCase() + this.cfg.difficulty.slice(1));
     if (this.cfg.mode === 'crews') html += setting('teams', 'Bot teams', `${this.crewTeams}`);
@@ -877,7 +897,7 @@ export class UI {
     const free = PALETTE.filter((c) => !used.has(c));
     const shown = (p: LobbyPlayer) => (this.cfg.mode === 'crews' ? TEAM_COLORS[p.team] : this.cfg.mode === 'horde' ? 0x3d8bff : p.color);
     return {
-      code: this.net?.code, mode: this.cfg.mode, rounds: this.cfg.roundsToWin, difficulty: this.cfg.difficulty,
+      code: this.net?.code, mode: this.cfg.mode, rounds: this.cfg.roundsToWin, hillPoints: this.cfg.hillPoints, difficulty: this.cfg.difficulty,
       arena: this.cfg.arena === 'random' ? 'Random' : ARENAS.find((a) => a.id === this.cfg.arena)?.name,
       problem: this.startProblem(),
       players: this.players.map((p) => ({ key: p.deviceId, name: this.nameOf(p), color: shown(p), team: p.team, hat: p.hat, face: p.face, outfit: p.outfit, admin: this.isAdminPlayer(p),
@@ -949,7 +969,7 @@ export class UI {
       case 'end': {
         // Our first player's name in the host's lobby (for account stats).
         const me = this.client ? this.clientLobby?.players?.find((p: any) => p.key === `net:${this.client!.peer.id}:0`) : null;
-        if (me) this.recordStats(m.winners, me.name);
+        if (me) this.recordStats(m.winners, me.name, this.clientLobby?.mode ?? 'brawl', m.wave ?? 0);
         this.el('res-title').textContent = m.title;
         this.el('res-lines').innerHTML = (m.lines as string[]).map((l) => `<div>${esc(l)}</div>`).join('');
         sfx.win();
@@ -1015,9 +1035,9 @@ export class UI {
     const el = this.panels.netlobby;
     if (!st || !c) { el.innerHTML = `<h2>Joining…</h2>`; return; }
     const mine = new Set([...this.clientLocal.values()].map((i) => `net:${c.peer.id}:${i}`));
-    const modeName = { brawl: 'Brawl', crews: 'Crews', horde: 'Horde' }[st.mode as Mode];
+    const modeName = { brawl: 'Brawl', crews: 'Crews', horde: 'Horde', hill: 'King of the Hill' }[st.mode as Mode];
     let html = `<h2>Online lobby</h2><div class="room">Room code<b>${esc(st.code ?? c.code)}</b>· the host picks the settings and starts the match</div>`;
-    html += `<div class="netinfo">${modeName}${st.mode !== 'horde' ? ` · first to ${st.rounds}` : ''} · ${st.bots.length} computer players (${st.difficulty}) · Arena: ${esc(st.arena ?? 'Random')}</div>`;
+    html += `<div class="netinfo">${modeName}${st.mode === 'hill' ? ` · first to ${st.hillPoints ?? 60} points` : st.mode !== 'horde' ? ` · first to ${st.rounds}` : ''} · ${st.bots.length} computer players (${st.difficulty}) · Arena: ${esc(st.arena ?? 'Random')}</div>`;
     html += `<div class="cards wide-cards">`;
     st.players.forEach((p: any, i: number) => {
       const isMine = mine.has(p.key);
@@ -1065,7 +1085,7 @@ export class UI {
     } else {
       const st = a.stats;
       html += `<div class="acct-card">
-        <div><input id="acct-name" class="ui-clickable" maxlength="16" value="${esc(a.name)}" /><div class="acct-stats">${st.matches} match${st.matches === 1 ? '' : 'es'} · ${st.wins} win${st.wins === 1 ? '' : 's'} · ${A.online ? '<span class="dot on"></span>online' : '<span class="dot"></span>offline (open in another tab?)'}</div></div>
+        <div><input id="acct-name" class="ui-clickable" maxlength="16" value="${esc(a.name)}" /><div class="acct-stats">${st.matches} match${st.matches === 1 ? '' : 'es'} · ${st.wins} win${st.wins === 1 ? '' : 's'} <button class="ui-clickable tiny" data-act="stats">📊 Stats</button> · ${A.online ? '<span class="dot on"></span>online' : '<span class="dot"></span>offline (open in another tab?)'}</div></div>
         <div class="acct-code"><span>Your friend code</span><b>${prettyCode(a.code)}</b><button class="ui-clickable tiny" data-act="acct-copy">Copy</button></div>
       </div>
       <div class="join-row"><input id="fr-code" class="ui-clickable" maxlength="9" placeholder="FRIEND CODE" autocomplete="off" spellcheck="false" /><button class="ui-clickable" data-act="fr-add">Add friend</button></div>`;
@@ -1078,6 +1098,7 @@ export class UI {
         html += `<div class="fr-row"><span class="dot${s?.online ? ' on' : ''}"></span><b>${esc(f.name)}</b><span class="code">${prettyCode(f.code)}</span><span class="grow">${what}</span>
           ${s?.hosting && !this.net && !this.client ? `<button class="ui-clickable tiny" data-act="fr-join" data-room="${esc(s.hosting)}">Join</button>` : ''}
           ${s?.online && this.net ? `<button class="ui-clickable tiny" data-act="fr-invite" data-code="${f.code}">Invite</button>` : ''}
+          ${s?.online ? `<button class="ui-clickable tiny" data-act="fr-stats" data-code="${f.code}" title="See their stats">📊</button>` : ''}
           <button class="ui-clickable tiny" data-act="fr-remove" data-code="${f.code}">Remove</button></div>`;
       }
       for (const f of a.outgoing) html += `<div class="fr-row"><span class="dot"></span><b>${esc(f.name)}</b><span class="code">${prettyCode(f.code)}</span><span class="grow">request sent, waiting…</span><button class="ui-clickable tiny" data-act="fr-remove" data-code="${f.code}">Cancel</button></div>`;
@@ -1110,6 +1131,31 @@ export class UI {
     this.focus.friends.i = keepFocus; this.focus.friends.draw();
     const nameBox = el.querySelector<HTMLInputElement>('#acct-name');
     nameBox?.addEventListener('change', () => this.accounts.rename(nameBox.value));
+  }
+
+  // The full stats screen, by category.
+  private renderStats() {
+    const a = this.accounts.acct, el = this.panels.stats, v = this.viewingStats;
+    const back = `<button class="ui-clickable back-btn" data-act="stats-back">◀ Back</button>`;
+    if (!a) { el.innerHTML = `<h2>Stats</h2><p>Make an account on the Friends screen to keep stats.</p>${back}`; return; }
+    if (v && !v.stats) { el.innerHTML = `<h2>${esc(v.name)}'s stats</h2><p>🔒 ${esc(v.name)} keeps their stats private.</p>${back}`; this.focus.stats.draw(); return; }
+    const s = v ? v.stats! : a.stats;
+    const rate = (w: number, m: number) => (m ? `${Math.round((100 * w) / m)}%` : '–');
+    const box = (title: string, icon: string, rows: [string, string | number][]) =>
+      `<div class="stat-box"><div class="stat-title">${icon} ${title}</div>${rows.map(([k, v]) => `<div class="stat-row"><span>${k}</span><b>${v}</b></div>`).join('')}</div>`;
+    const mode = (m: { matches: number; wins: number }) => [['Matches', m.matches], ['Wins', m.wins], ['Win rate', rate(m.wins, m.matches)]] as [string, string | number][];
+    el.innerHTML = `<h2>${v ? `${esc(v.name)}'s stats` : 'Stats'}</h2><div class="stat-name">${esc(v ? v.name : a.name)} <span>${prettyCode(v ? v.code : a.code)}</span></div>
+      <div class="stat-grid">
+        ${box('Overall', '🏆', [['Matches', s.matches], ['Wins', s.wins], ['Win rate', rate(s.wins, s.matches)], ['Rounds won', s.rounds], ['Knockouts landed', s.kos], ['Times knocked off', s.outs]])}
+        ${box('Brawl', '🥊', mode(s.brawl))}
+        ${box('Crews', '👥', mode(s.crews))}
+        ${box('King of the Hill', '⛰️', mode(s.hill))}
+        ${box('Horde', '🧟', [['Games', s.horde.matches], ['Best wave', s.horde.bestWave]])}
+      </div>
+      ${v ? '' : `<div class="admin-row share-row"><span>Let friends see my stats</span><button class="ui-clickable tiny" data-act="stats-share">${a.shareStats === false ? 'No' : 'Yes'}</button></div>
+      <p class="hint">Stats count for the first player on this computer (or the first player you add when joining online). Rounds, knockouts and times knocked off count in games on this computer and games you host.</p>`}
+      ${back}`;
+    this.focus.stats.draw();
   }
 
   // A small popup in the corner (friend requests, invites) with buttons.

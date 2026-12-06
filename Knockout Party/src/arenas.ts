@@ -2260,7 +2260,7 @@ const highway: ArenaDef = {
     return {
       movers: [trucks[0].g, trucks[1].g, gantry],
       id: 'highway', name: 'Rush Hour', killY: -4, center: new THREE.Vector3(0, TOP, 0), props: b.props,
-      cameraDir: new THREE.Vector3(-1, 0.7, 0).normalize(), // from behind the trucks: the road (and the signs) come at you
+      cameraDir: new THREE.Vector3(-1, 0.45, 0).normalize(), // low, from behind the trucks: the road (and the signs) come at you (not lower: the sign gantry passes just under the camera)
       spawns, edgeDist,
       state: { trucks, sign },
       duckNow: (p) => sign.state === 'run' && p.y > TOP - 0.3 && sign.x - p.x > -0.4 && sign.x - p.x < SIGN_SPEED * 0.85 ? sign.id : 0,

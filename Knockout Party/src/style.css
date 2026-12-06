@@ -203,3 +203,15 @@ body:not(.guest) .guest-only { display: none; }
 
 .chat-line.dev { background: linear-gradient(90deg, rgba(120, 84, 0, 0.9), rgba(60, 40, 0, 0.85)); border: 2px solid #ffd23f; color: #ffe27a; box-shadow: 0 0 12px rgba(255, 210, 63, 0.6); font-weight: 700; }
 .chat-line.dev b { color: #ffd23f; text-shadow: 0 0 6px rgba(255, 210, 63, 0.8); }
+
+/* ---------- stats ---------- */
+#scr-stats { background: #241a3d; backdrop-filter: none; overflow-y: auto; justify-content: flex-start; padding-top: 70px; }
+.stat-name { font-size: 22px; }
+.stat-name span { font-size: 14px; opacity: 0.6; letter-spacing: 2px; margin-left: 8px; }
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; width: min(820px, 94vw); }
+.stat-box { background: rgba(255, 255, 255, 0.06); border: 3px solid rgba(255, 210, 63, 0.5); border-radius: 16px; padding: 12px 16px; }
+.stat-box:first-child { border-color: #ffd23f; }
+.stat-title { font-size: 18px; color: #ffd23f; margin-bottom: 6px; }
+.stat-row { display: flex; justify-content: space-between; font-size: 15px; padding: 3px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+.stat-row b { color: #fff; }
+.share-row { width: min(820px, 94vw); background: rgba(255, 255, 255, 0.06); border-radius: 12px; padding: 8px 14px; }

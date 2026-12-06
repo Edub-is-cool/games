@@ -9,7 +9,7 @@ import { Renderer, Particles } from './render';
 import { device, namesHeld, FighterInput } from './input';
 import { sfx } from './sfx';
 
-export type Mode = 'brawl' | 'crews' | 'horde';
+export type Mode = 'brawl' | 'crews' | 'horde' | 'hill';
 
 export interface RosterEntry {
   name: string;
@@ -29,6 +29,7 @@ export interface MatchConfig {
   roundsToWin: number;
   difficulty: Difficulty;
   arena: string;        // arena id or 'random'
+  hillPoints?: number;  // King of the Hill: points to win (1 point per second alone on the hill)
   demo?: boolean;       // title-screen background match
 }
 
@@ -36,7 +37,7 @@ export const TEAM_COLORS = [0xff4d4d, 0x3d8bff, 0x3ccf5a, 0xffc933];
 export const TEAM_NAMES = ['Red', 'Blue', 'Green', 'Yellow'];
 export const HORDE_BLUE = 0x3d8bff;
 
-export interface MatchResult { title: string; lines: string[]; winners?: string[]; } // winners: names on the winning side
+export interface MatchResult { title: string; lines: string[]; winners?: string[]; wave?: number; } // winners: names on the winning side
 
 type Phase = 'countdown' | 'fight' | 'roundEnd' | 'matchEnd' | 'waveBreak';
 
@@ -65,6 +66,19 @@ export class Match {
   netInput?: (deviceId: string) => FighterInput | undefined;
   private lastArena = '';
   private hud: HTMLElement;
+  // King of the Hill
+  hillScore: number[] = [];
+  zone: { pos: THREE.Vector3; r: number } | null = null;
+  private zoneMesh: THREE.Group | null = null;
+  private zoneRing: THREE.MeshBasicMaterial | null = null;
+  private zoneColumn: THREE.MeshBasicMaterial | null = null;
+  private zoneT = 0;
+  private zoneWarned = false;
+  private hudT = 0;
+  private respawns: { i: number; t: number }[] = [];
+  private zoneState = { color: 0xffffff, contested: false };
+  // Account stats: called with a fighter's device when it lands a knockout, gets knocked out of the round, or its side wins a round.
+  onStat?: (what: 'kos' | 'outs' | 'rounds', deviceId: string | undefined) => void;
   private banner: HTMLElement;
   private feed: HTMLElement;
 
@@ -79,6 +93,7 @@ export class Match {
       this.emit?.({ t: 'fx', a: [+pos.x.toFixed(2), +pos.y.toFixed(2), +pos.z.toFixed(2), color, count, speed, kind] });
     };
     this.wins = new Array(Math.max(roster.length, 4)).fill(0);
+    this.hillScore = new Array(roster.length).fill(0);
     this.hud = document.getElementById('hud')!;
     this.banner = document.getElementById('banner')!;
     this.feed = document.getElementById('feed')!;
@@ -103,6 +118,95 @@ export class Match {
     this.arena?.dispose();
     this.physics?.free();
     this.particles.clear();
+    if (this.zoneMesh) { this.r.scene.remove(this.zoneMesh); this.zoneMesh.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } }); }
+    this.zoneMesh = null; this.zone = null; this.respawns = [];
+  }
+
+  // ---------------- King of the Hill ----------------
+
+  // Put the hill somewhere new: one of the arena's standing spots (or its middle), safely away from the edge.
+  private placeZone() {
+    const old = this.zone?.pos;
+    const cands = [this.arena.center.clone(), ...this.arena.spawns.map((s) => s.clone())].filter((p) => this.arena.edgeDist(p.clone().setY(p.y + 0.5)) > 1.2);
+    const pool = cands.length ? cands : [this.arena.center.clone()];
+    const far = old ? pool.filter((p) => p.distanceTo(old) > 4) : pool;
+    const pos = (far.length ? far : pool)[Math.floor(Math.random() * (far.length ? far : pool).length)].clone();
+    const r = 2.3;
+    this.zone = { pos, r };
+    this.zoneT = 25; this.zoneWarned = false;
+    if (!this.zoneMesh) {
+      const g = new THREE.Group();
+      this.zoneRing = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false });
+      this.zoneColumn = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(r - 0.18, r, 48), this.zoneRing); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.06; g.add(ring);
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 3, 48, 1, true), this.zoneColumn); col.position.y = 1.5; g.add(col);
+      this.r.scene.add(g); this.zoneMesh = g;
+    }
+    this.zoneMesh.position.copy(pos);
+    this.emit?.({ t: 'zone', x: pos.x, y: pos.y, z: pos.z, r, c: 0xffffff, k: 0 });
+  }
+  private inZone(f: Fighter) {
+    if (!this.zone || !f.alive || f.removed || f.isKO()) return false;
+    const p = f.pos(), z = this.zone.pos;
+    return Math.hypot(p.x - z.x, p.z - z.z) < this.zone.r && p.y > z.y - 0.5 && p.y < z.y + 3;
+  }
+  private rosterIndexOf(f: Fighter) { for (const [i, rf] of this.rosterFighter) if (rf === f) return i; return -1; }
+
+  private updateHill(dt: number) {
+    if (!this.zone) return;
+    // The hill moves every 25 s (with a warning).
+    this.zoneT -= dt;
+    if (this.zoneT < 3 && !this.zoneWarned) { this.zoneWarned = true; this.toast('⛰️ The hill is about to move!'); }
+    if (this.zoneT <= 0) { this.placeZone(); this.snd('beep', true); }
+    // One fighter alone on the hill scores; two or more = contested, nobody scores.
+    const inside = this.fighters.filter((f) => this.inZone(f));
+    const contested = inside.length > 1;
+    let color = 0xffffff;
+    if (inside.length === 1) {
+      const f = inside[0], i = this.rosterIndexOf(f);
+      color = f.color;
+      if (i >= 0) {
+        const before = Math.floor(this.hillScore[i]);
+        this.hillScore[i] += dt;
+        if (Math.floor(this.hillScore[i]) !== before && Math.floor(this.hillScore[i]) % 10 === 0) this.snd('beep', false);
+        if (this.hillScore[i] >= (this.cfg.hillPoints ?? 60)) {
+          this.setPhase('matchEnd');
+          this.setBanner(`${f.name} is King of the Hill!`, 'win');
+          this.snd('win');
+          setTimeout(() => this.endMatch(this.roster[i].team), 2600);
+        }
+      }
+    } else if (contested) color = 0xff3b3b;
+    const pulse = contested ? 0.55 + 0.45 * Math.sin(this.simT * 14) : inside.length ? 0.95 : 0.75;
+    this.zoneRing!.color.setHex(color); this.zoneRing!.opacity = pulse;
+    this.zoneColumn!.color.setHex(color); this.zoneColumn!.opacity = inside.length ? 0.2 : 0.1;
+    this.zoneMesh!.rotation.y += dt * 0.5;
+    // Bots need to know where the hill is.
+    for (const b of this.bots.values()) b.hill = this.zone;
+    // HUD and online players' hill a few times a second.
+    this.hudT -= dt;
+    if (this.hudT <= 0 || color !== this.zoneState.color || contested !== this.zoneState.contested) {
+      if (this.hudT <= 0) { this.hudT = 0.25; this.renderHud(); }
+      this.zoneState = { color, contested };
+      const z = this.zone.pos;
+      this.emit?.({ t: 'zone', x: z.x, y: z.y, z: z.z, r: this.zone.r, c: color, k: contested ? 1 : inside.length ? 2 : 0 });
+    }
+  }
+
+  // King of the Hill: fallen fighters come back after a few seconds.
+  private updateRespawns(dt: number) {
+    for (const rs of [...this.respawns]) {
+      rs.t -= dt;
+      if (rs.t > 0) continue;
+      this.respawns = this.respawns.filter((x) => x !== rs);
+      const e = this.roster[rs.i], old = this.rosterFighter.get(rs.i);
+      if (old && !old.removed) old.destroy(this.r.scene);
+      this.fighters = this.fighters.filter((x) => x !== old);
+      const spawns = this.arena.spawns.filter((p) => !this.zone || p.distanceTo(this.zone.pos) > 2.5);
+      const at = (spawns.length ? spawns : this.arena.spawns)[Math.floor(Math.random() * (spawns.length ? spawns.length : this.arena.spawns.length))];
+      this.spawn({ name: e.name, color: e.color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, royal: e.royal, strongGrip: e.strongGrip }, at, rs.i, 2);
+      this.renderHud();
+    }
   }
 
   startRound() {
@@ -128,6 +232,7 @@ export class Match {
     } else {
       this.setPhase('countdown');
     }
+    if (this.cfg.mode === 'hill') this.placeZone();
     const focus = this.fighters.map((f) => f.pos());
     this.r.updateCamera(focus, 1, 9, true);
     this.renderHud();
@@ -280,7 +385,7 @@ export class Match {
         if (a.superHeadbutt && power > 2 && !a.spec.royal) { this.particles.burst(at, 0xffc93c, 30, 9); this.shake(0.8); if (!this.cfg.demo) this.log(`👑 ${a.name} used the royal headbutt!`); }
         if (this.cfg.demo) return;
         this.snd('punch', Math.min(1.2, power));
-        if (ko) { this.snd('ko'); this.shake(0.5); if (!this.cfg.demo) this.log(`${a.name} knocked out ${t.name}!`); }
+        if (ko) { this.snd('ko'); this.shake(0.5); if (!this.cfg.demo) this.log(`${a.name} knocked out ${t.name}!`); this.onStat?.('kos', a.spec.deviceId); }
         else if (power > 1.1) this.shake(0.15);
       },
       onFallKO: (f, at) => {
@@ -313,6 +418,7 @@ export class Match {
   winsFor(f: Fighter): number {
     if (this.cfg.mode === 'horde') return 0;
     if (this.cfg.mode === 'crews') return this.wins[f.team] ?? 0;
+    if (this.cfg.mode === 'hill') { const i = this.rosterIndexOf(f); return i >= 0 ? Math.floor(this.hillScore[i] / 15) : 0; } // bots gang up on whoever's ahead
     for (const [i, rf] of this.rosterFighter) if (rf === f) return this.wins[i] ?? 0;
     return 0;
   }
@@ -325,6 +431,8 @@ export class Match {
     for (const o of this.fighters) o.dropFighter(f);
     f.dropAll();
     f.label.visible = false;
+    if (this.cfg.mode === 'hill') { const i = this.rosterIndexOf(f); if (i >= 0) this.respawns.push({ i, t: 3 }); }
+    if (!this.cfg.demo) this.onStat?.('outs', f.spec.deviceId);
     if (!this.cfg.demo) {
       this.snd('gong'); // every time someone is out
       const by = f.lastHitBy && f.lastHitBy !== f && f.sinceHit < 6 ? f.lastHitBy : null;
@@ -343,7 +451,7 @@ export class Match {
     const demo = this.cfg.demo;
     if (this.phase === 'countdown') {
       const n = 3 - Math.floor(this.phaseT / 0.8);
-      const word = this.cfg.mode === 'horde' ? `Wave ${this.wave}` : 'BRAWL!';
+      const word = this.cfg.mode === 'horde' ? `Wave ${this.wave}` : this.cfg.mode === 'hill' ? 'TAKE THE HILL!' : 'BRAWL!';
       if (!demo) this.setBanner(n > 0 ? String(n) : word, n > 0 ? '' : 'go');
       if (!demo && Math.floor(this.phaseT / 0.8) !== Math.floor((this.phaseT - dt) / 0.8) && n >= 0) this.snd('beep', n === 0);
       if (this.phaseT > 3.0) { this.setPhase('fight'); this.setBanner(''); }
@@ -358,6 +466,7 @@ export class Match {
         else this.endCheckT = 0;
         return;
       }
+      if (this.cfg.mode === 'hill') { this.updateHill(dt); this.updateRespawns(dt); return; }
       const sides = this.aliveSides();
       if (sides.length <= 1) {
         this.endCheckT += dt;
@@ -393,6 +502,7 @@ export class Match {
     }
     const idx = this.cfg.mode === 'crews' ? team : this.roster.findIndex((e) => e.team === team);
     this.wins[idx]++;
+    for (const e of this.roster) if (e.team === team) this.onStat?.('rounds', e.deviceId);
     this.renderHud();
     this.snd('win');
     if (this.wins[idx] >= this.cfg.roundsToWin) {
@@ -414,7 +524,7 @@ export class Match {
     setTimeout(() => {
       if (this.ended) return;
       this.ended = true;
-      this.onEnd({ title: 'Horde over', lines: [`Waves survived: ${survived}`, `Best: ${Math.max(best, survived)}`] });
+      this.onEnd({ title: 'Horde over', lines: [`Waves survived: ${survived}`, `Best: ${Math.max(best, survived)}`], wave: survived });
     }, 2600);
   }
 
@@ -424,6 +534,8 @@ export class Match {
     const lines: string[] = [];
     if (this.cfg.mode === 'crews') {
       for (let t = 0; t < 4; t++) if (this.roster.some((e) => e.team === t)) lines.push(`${TEAM_NAMES[t]} Crew — ${this.wins[t]}`);
+    } else if (this.cfg.mode === 'hill') {
+      this.roster.map((e, i) => ({ e, w: Math.floor(this.hillScore[i]) })).sort((a, b) => b.w - a.w).forEach(({ e, w }) => lines.push(`${e.name} — ${w} points`));
     } else {
       this.roster.map((e, i) => ({ e, w: this.wins[i] })).sort((a, b) => b.w - a.w).forEach(({ e, w }) => lines.push(`${e.name} — ${w}`));
     }
@@ -467,6 +579,10 @@ export class Match {
         html += chip(`${TEAM_NAMES[t]} (${alive})`, TEAM_COLORS[t], '★'.repeat(this.wins[t]) || '–', alive === 0);
       }
       html += '</div>';
+    } else if (this.cfg.mode === 'hill') {
+      const goal = this.cfg.hillPoints ?? 60;
+      html = `<div class="hud-title">King of the Hill · first to ${goal} points</div><div class="chips">` +
+        this.roster.map((e, i) => chip(e.name, e.color, String(Math.floor(this.hillScore[i])), !this.rosterFighter.get(i)?.alive)).join('') + '</div>';
     } else {
       html = `<div class="hud-title">Brawl · Round ${this.round} · first to ${this.cfg.roundsToWin}</div><div class="chips">` +
         this.roster.map((e, i) => chip(e.name, e.color, '★'.repeat(this.wins[i]) || '–', !this.rosterFighter.get(i)?.alive)).join('') + '</div>';

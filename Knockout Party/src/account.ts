@@ -11,13 +11,28 @@ const PREFIX = 'knockout-party-user-';
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O
 
 export interface Friend { code: string; name: string; }
+export interface ModeStats { matches: number; wins: number; }
+export interface Stats {
+  matches: number; wins: number;               // all modes
+  rounds: number;                              // rounds won (Brawl / Crews)
+  kos: number;                                 // knockouts you landed
+  outs: number;                                // times you were knocked off / out
+  brawl: ModeStats; crews: ModeStats; hill: ModeStats;
+  horde: { matches: number; bestWave: number };
+}
+export function emptyStats(): Stats {
+  return { matches: 0, wins: 0, rounds: 0, kos: 0, outs: 0, brawl: { matches: 0, wins: 0 }, crews: { matches: 0, wins: 0 }, hill: { matches: 0, wins: 0 }, horde: { matches: 0, bestWave: 0 } };
+}
+// Older accounts only had matches/wins: fill in the rest.
+const fixStats = (s: any): Stats => { const e = emptyStats(); return { ...e, ...(s ?? {}), brawl: { ...e.brawl, ...(s?.brawl ?? {}) }, crews: { ...e.crews, ...(s?.crews ?? {}) }, hill: { ...e.hill, ...(s?.hill ?? {}) }, horde: { ...e.horde, ...(s?.horde ?? {}) } }; };
 export interface Account {
   code: string;        // 8 letters, your friend code
   name: string;
   friends: Friend[];
   incoming: Friend[];  // requests waiting for you to accept
   outgoing: Friend[];  // requests you sent that haven't been accepted yet
-  stats: { matches: number; wins: number };
+  stats: Stats;
+  shareStats?: boolean; // friends can see your stats (default yes)
 }
 export interface FriendStatus { online: boolean; name?: string; hosting?: string | null; }
 export interface Invite { from: Friend; room: string; }
@@ -35,7 +50,7 @@ export function loadAccount(): Account | null {
   try {
     const a = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (!a?.code) return null;
-    return { friends: [], incoming: [], outgoing: [], stats: { matches: 0, wins: 0 }, ...a };
+    return { friends: [], incoming: [], outgoing: [], ...a, stats: fixStats(a.stats) };
   } catch { return null; }
 }
 
@@ -54,7 +69,7 @@ export class Accounts {
   // ---------------- the account ----------------
 
   create(name: string) {
-    this.acct = { code: newCode(), name: name.trim().slice(0, 16) || 'Player', friends: [], incoming: [], outgoing: [], stats: { matches: 0, wins: 0 } };
+    this.acct = { code: newCode(), name: name.trim().slice(0, 16) || 'Player', friends: [], incoming: [], outgoing: [], stats: emptyStats() };
     this.save();
     this.goOnline();
   }
@@ -66,7 +81,7 @@ export class Accounts {
       const a = JSON.parse(decodeURIComponent(escape(atob(code.trim()))));
       if (!a?.code || typeof a.code !== 'string') return false;
       this.peer?.destroy(); this.peer = null; this.online = false;
-      this.acct = { friends: [], incoming: [], outgoing: [], stats: { matches: 0, wins: 0 }, ...a };
+      this.acct = { friends: [], incoming: [], outgoing: [], ...a, stats: fixStats(a.stats) };
       this.save();
       this.goOnline();
       return true;
@@ -82,12 +97,17 @@ export class Accounts {
     this.acct = null;
     this.onChange();
   }
-  recordMatch(won: boolean) {
+  recordMatch(mode: string, won: boolean, wave = 0) {
     if (!this.acct) return;
-    this.acct.stats.matches++;
-    if (won) this.acct.stats.wins++;
+    const s = this.acct.stats;
+    s.matches++;
+    if (won) s.wins++;
+    if (mode === 'horde') { s.horde.matches++; s.horde.bestWave = Math.max(s.horde.bestWave, wave); }
+    else if (mode === 'brawl' || mode === 'crews' || mode === 'hill') { s[mode].matches++; if (won) s[mode].wins++; }
     this.save();
   }
+  // Little things counted during a match (only for the account owner's fighter).
+  count(what: 'kos' | 'outs' | 'rounds') { if (!this.acct) return; this.acct.stats[what]++; this.save(); }
 
   // ---------------- being online ----------------
 
@@ -127,6 +147,11 @@ export class Accounts {
     } else if (m.t === 'friend-ok') {
       if (a.outgoing.some((f) => f.code === from.code) || isFriend) this.makeFriend(from);
       c.close();
+    } else if (m.t === 'stats?') {
+      // A friend wants to see our stats: only friends ask, and only if we share them (on unless turned off).
+      const share = a.shareStats !== false;
+      c.send({ t: 'stats', name: a.name, share: isFriend && share, stats: isFriend && share ? a.stats : null });
+      setTimeout(() => c.close(), 800);
     } else if (m.t === 'bye') {
       // They deleted their account: take them off our lists.
       a.friends = a.friends.filter((f) => f.code !== from.code);
@@ -194,6 +219,13 @@ export class Accounts {
     const a = this.acct; if (!a) return;
     a.friends = a.friends.filter((x) => x.code !== code); a.outgoing = a.outgoing.filter((x) => x.code !== code);
     this.status.delete(code); this.save();
+  }
+  setShareStats(on: boolean) { if (!this.acct) return; this.acct.shareStats = on; this.save(); }
+  // Ask a friend for their stats: { name, stats } if they share them, { name, stats: null } if not, or null if they're offline.
+  async friendStats(code: string): Promise<{ name: string; stats: Stats | null } | null> {
+    const r = await this.ask(code, { t: 'stats?' });
+    if (r?.t !== 'stats') return null;
+    return { name: String(r.name ?? 'Friend').slice(0, 16), stats: r.share && r.stats ? fixStats(r.stats) : null };
   }
   async invite(code: string, room: string) { await this.ask(code, { t: 'invite', room }, false); }
 

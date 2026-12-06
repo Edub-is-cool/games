@@ -112,6 +112,7 @@ export class Fighter {
   throwPower = 1;   // bots throw weaker than people
   throwAim = 0;     // random sideways error on throws (radians)
   grip = 100;       // grip strength: drains while holding on; at 0 your hands let go
+  freeT = 0;        // how long both hands have been free (grip only comes back after a proper let-go)
   climbT = 0;       // time left on the current hand-over-hand climb pull
   waterT = 0;       // seconds spent in the water (swim, then drown)
   swimming = false; // set by ocean arenas each step
@@ -594,13 +595,18 @@ export class Fighter {
     }
 
     // --- grip: you can't hold on forever ---
+    // Swapping hands doesn't reset it: grip only comes back once both hands have been off for a moment.
     if (this.arms.some((a) => a.joint)) {
+      this.freeT = 0;
       this.grip -= dt * (inp.lift ? 22 : 16);
       if (this.grip <= 0) {
         this.grip = 0;
         for (const a of this.arms) { this.release(a, false); a.grabCd = 1.1; }
       }
-    } else this.grip = Math.min(100, this.grip + dt * 30);
+    } else {
+      this.freeT += dt;
+      if (this.freeT > 0.5) this.grip = Math.min(100, this.grip + dt * 30);
+    }
 
     this.prev = { ...inp };
   }

@@ -29,6 +29,7 @@ export class Bot {
   close = false;
   climbPhase = 0;
   crossing = false;
+  ledge: THREE.Vector3 | null = null; // a spot at the edge above someone hanging on: stand there and punch down
   boost = 1;                              // comeback balance: < 1 when ahead, > 1 when behind
   winsOf: (f: Fighter) => number = () => 0; // round wins of a fighter's side (set by the match)
   antic: Antic = 'none';
@@ -91,6 +92,10 @@ export class Bot {
       // Hold jump and swap hands to climb out hand over hand: one hand always stays on
       // while the other lets go and grabs again (L, R, L, R). Not holding anything: keep jumping at the edge.
       inp.jump = f.holdingAnything() || performance.now() % 600 < 300;
+      // Holding on to the wrong side (a tall wall behind us instead of the edge we're climbing out to)?
+      // That goes nowhere: let go and reach for the right side.
+      const wrongSide = f.arms.some((a) => a.joint && f.handPos(a).sub(me).setY(0).dot(dir) < -0.15);
+      if (wrongSide) { inp.armL = inp.armR = false; inp.jump = false; inp.lift = false; inp.sprint = false; return; }
       if (f.holdingAnything()) {
         this.punchT -= dt;
         if (this.punchT <= 0) { this.punchT = 0.3; this.climbPhase = (this.climbPhase + 1) % 4; }
@@ -118,8 +123,19 @@ export class Bot {
     this.pauseT -= dt;
     if (this.pauseT <= 0 && !koNear && Math.random() < T.pause * dt) this.pauseT = 0.6 + Math.random() * 1.2;
     this.close = false;
-    // Don't follow someone down onto the subway tracks: wait on the platform for them instead.
-    if (arena.climbOut && this.target && this.target.pos().y < (arena.floorY ?? 0) + 0.5 && me.y > (arena.floorY ?? 0) + 0.7) this.target = null;
+    // Someone below the floor (subway tracks, a grinder pit, outside the ring)? Don't follow them down.
+    // But if they're hanging on at the edge within reach, go and stand over them and punch them off.
+    this.ledge = null;
+    if (arena.climbOut && this.target && this.target.pos().y < (arena.floorY ?? 0) + 0.5 && me.y > (arena.floorY ?? 0) + 0.7) {
+      const tp = this.target.pos();
+      if (tp.y > (arena.floorY ?? 0) - 1.8 && arena.edgeDist(tp) > -1.4) {
+        const spot = tp.clone();
+        for (let i = 0; i < 12 && arena.edgeDist(spot) < 0.45; i++) spot.addScaledVector(safeDir(arena, spot), 0.2);
+        spot.y = me.y;
+        if (arena.edgeDist(spot) >= 0.3) this.ledge = spot;
+      }
+      if (!this.ledge) this.target = null;
+    }
     const edge = arena.edgeDist(me);
     this.crossing = !!this.target && !f.isHolding() && pathTo(arena, me, this.target.pos()) === 'gap';
     let goal: THREE.Vector3 | null = null;
@@ -138,7 +154,7 @@ export class Bot {
         inp.armL = inp.armR = false; // release = throw (lift is held)
         this.plan = 'chase'; this.planT = 0; this.carryLimit = 1.5 + Math.random() * 3;
       } else { inp.armL = inp.armR = true; }
-    } else if (edge < 1.1 && !this.crossing && this.antic !== 'yolo') {
+    } else if (edge < 1.1 && !this.crossing && !this.ledge && this.antic !== 'yolo') {
       // Too close to the edge: get back toward the middle.
       this.plan = 'recover';
       goal = me.clone().addScaledVector(safeDir(arena, me), 3);
@@ -147,6 +163,22 @@ export class Bot {
     } else if (this.pauseT > 0) {
       inp.armL = inp.armR = false; inp.lift = false;
       goal = null; inp.moveX = 0; inp.moveY = 0;
+    } else if (this.target && this.ledge) {
+      // Standing at the edge over someone hanging on: punch (and now and then kick) down at them.
+      inp.lift = false;
+      goal = this.ledge;
+      const d = Math.hypot(this.ledge.x - me.x, this.ledge.z - me.z);
+      this.close = false;
+      if (d < 0.5) {
+        goal = null;
+        const to = this.target.pos().sub(me).setY(0).normalize();
+        inp.moveX = to.x * 0.18; inp.moveY = -to.z * 0.18; // just face them
+        this.punchT -= dt;
+        if (this.punchT <= 0) {
+          this.punchT = (T.punchGap * 0.7 / this.boost) * (0.7 + Math.random() * 0.6);
+          if (Math.random() < 0.2) inp.kick = true; else if (Math.random() < 0.5) inp.armL = !inp.armL; else inp.armR = !inp.armR;
+        } else if (this.punchT < T.punchGap * 0.35) { inp.armL = false; inp.armR = false; }
+      } else { inp.armL = inp.armR = false; }
     } else if (this.target) {
       inp.lift = false;
       const tp = this.target.pos();
@@ -210,7 +242,7 @@ export class Bot {
       } else if (dist > 0.6) {
         dir.normalize();
         // Steer away from the edge when walking near it (unless carrying someone).
-        if (this.plan !== 'carry' && edge < 2.2 && !this.crossing && this.antic !== 'yolo') {
+        if (this.plan !== 'carry' && edge < 2.2 && !this.crossing && !this.ledge && this.antic !== 'yolo') {
           dir.lerp(safeDir(arena, me), (2.2 - edge) / 2.2).normalize();
         }
         const wobble = (1 - T.aim) * 0.6;

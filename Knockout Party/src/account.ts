@@ -1,0 +1,200 @@
+// Accounts and friends, with no server of our own.
+// Your account lives in this browser (localStorage): a name, a friend code, friends and some stats.
+// While the game is open you're "online": we claim a well-known PeerJS id made from your friend code,
+// so friends can see you're online, see the game you're hosting and get your invites. Friend requests,
+// accepts and invites travel peer to peer, like online play. A backup code moves an account to another
+// browser or computer.
+import Peer, { DataConnection } from 'peerjs';
+
+const KEY = 'kp-account';
+const PREFIX = 'knockout-party-user-';
+const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O
+
+export interface Friend { code: string; name: string; }
+export interface Account {
+  code: string;        // 8 letters, your friend code
+  name: string;
+  friends: Friend[];
+  incoming: Friend[];  // requests waiting for you to accept
+  outgoing: Friend[];  // requests you sent that haven't been accepted yet
+  stats: { matches: number; wins: number };
+}
+export interface FriendStatus { online: boolean; name?: string; hosting?: string | null; }
+export interface Invite { from: Friend; room: string; }
+
+export const prettyCode = (c: string) => `${c.slice(0, 4)}-${c.slice(4)}`;
+export const cleanCode = (s: string) => s.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 8);
+
+function newCode() {
+  let c = '';
+  for (let i = 0; i < 8; i++) c += LETTERS[Math.floor(Math.random() * LETTERS.length)];
+  return c;
+}
+
+export function loadAccount(): Account | null {
+  try {
+    const a = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (!a?.code) return null;
+    return { friends: [], incoming: [], outgoing: [], stats: { matches: 0, wins: 0 }, ...a };
+  } catch { return null; }
+}
+
+type Msg = { t: string; [k: string]: any };
+
+export class Accounts {
+  acct: Account | null = loadAccount();
+  status = new Map<string, FriendStatus>();
+  peer: Peer | null = null;
+  online = false;        // we hold our presence id (false if offline, or the account is open in another tab)
+  hosting: () => string | null = () => null; // the room code we're hosting, if any
+  onChange: () => void = () => {};
+  onInvite: (inv: Invite) => void = () => {};
+  onRequest: (from: Friend) => void = () => {};
+
+  // ---------------- the account ----------------
+
+  create(name: string) {
+    this.acct = { code: newCode(), name: name.trim().slice(0, 16) || 'Player', friends: [], incoming: [], outgoing: [], stats: { matches: 0, wins: 0 } };
+    this.save();
+    this.goOnline();
+  }
+  save() { if (this.acct) localStorage.setItem(KEY, JSON.stringify(this.acct)); this.onChange(); }
+  rename(name: string) { if (!this.acct) return; this.acct.name = name.trim().slice(0, 16) || this.acct.name; this.save(); }
+  backupCode() { return this.acct ? btoa(unescape(encodeURIComponent(JSON.stringify(this.acct)))) : ''; }
+  restore(code: string): boolean {
+    try {
+      const a = JSON.parse(decodeURIComponent(escape(atob(code.trim()))));
+      if (!a?.code || typeof a.code !== 'string') return false;
+      this.peer?.destroy(); this.peer = null; this.online = false;
+      this.acct = { friends: [], incoming: [], outgoing: [], stats: { matches: 0, wins: 0 }, ...a };
+      this.save();
+      this.goOnline();
+      return true;
+    } catch { return false; }
+  }
+  recordMatch(won: boolean) {
+    if (!this.acct) return;
+    this.acct.stats.matches++;
+    if (won) this.acct.stats.wins++;
+    this.save();
+  }
+
+  // ---------------- being online ----------------
+
+  goOnline() {
+    if (!this.acct || this.peer) return;
+    const peer = new Peer(PREFIX + this.acct.code.toLowerCase());
+    this.peer = peer;
+    peer.on('open', () => { this.online = true; this.onChange(); this.refresh(); });
+    peer.on('error', (e: any) => {
+      // "Could not connect to peer …-user-abcdefgh": that friend is offline.
+      const m = /user-([a-z]+)/.exec(String(e?.message ?? ''));
+      if (e?.type === 'peer-unavailable' && m) { this.status.set(m[1].toUpperCase(), { online: false }); this.onChange(); return; }
+      if (e?.type === 'unavailable-id') { this.online = false; this.onChange(); } // open in another tab
+    });
+    peer.on('disconnected', () => { try { peer.reconnect(); } catch { /* ignore */ } });
+    peer.on('connection', (c) => c.on('data', (d) => this.receive(c, d as Msg)));
+  }
+
+  private receive(c: DataConnection, m: Msg) {
+    const a = this.acct;
+    if (!a || !m?.t) return;
+    const from: Friend = { code: cleanCode(String(m.from ?? '')), name: String(m.name ?? 'Player').slice(0, 16) };
+    if (from.code.length !== 8 || from.code === a.code) return;
+    const isFriend = a.friends.some((f) => f.code === from.code);
+    if (m.t === 'hello?') {
+      // They count us as a friend and we asked them: that's an accept.
+      if (m.friend && a.outgoing.some((f) => f.code === from.code)) this.makeFriend(from);
+      if (isFriend) this.renameFriend(from);
+      const friendNow = a.friends.some((f) => f.code === from.code);
+      c.send({ t: 'hello', name: a.name, friend: friendNow, hosting: friendNow ? this.hosting() : null });
+      setTimeout(() => c.close(), 800);
+    } else if (m.t === 'friend-req') {
+      if (isFriend) c.send({ t: 'friend-ok', from: a.code, name: a.name });
+      else if (a.outgoing.some((f) => f.code === from.code)) { this.makeFriend(from); c.send({ t: 'friend-ok', from: a.code, name: a.name }); } // we'd both asked
+      else if (!a.incoming.some((f) => f.code === from.code)) { a.incoming.push(from); this.save(); this.onRequest(from); }
+      setTimeout(() => c.close(), 800);
+    } else if (m.t === 'friend-ok') {
+      if (a.outgoing.some((f) => f.code === from.code) || isFriend) this.makeFriend(from);
+      c.close();
+    } else if (m.t === 'invite' && isFriend && typeof m.room === 'string') {
+      this.onInvite({ from, room: m.room.slice(0, 5) });
+      c.close();
+    }
+  }
+
+  private makeFriend(f: Friend) {
+    const a = this.acct!;
+    a.outgoing = a.outgoing.filter((x) => x.code !== f.code);
+    a.incoming = a.incoming.filter((x) => x.code !== f.code);
+    if (!a.friends.some((x) => x.code === f.code)) a.friends.push(f);
+    this.save();
+  }
+  private renameFriend(f: Friend) {
+    const a = this.acct!, cur = a.friends.find((x) => x.code === f.code);
+    if (cur && f.name && cur.name !== f.name) { cur.name = f.name; this.save(); }
+  }
+
+  // Send one message to someone's presence id; resolves with their reply (or null if they're offline).
+  private ask(code: string, m: Msg, wantReply = true): Promise<Msg | null> {
+    return new Promise((res) => {
+      if (!this.peer || !this.online || !this.acct) { res(null); return; }
+      let done = false;
+      const c = this.peer.connect(PREFIX + code.toLowerCase(), { reliable: true });
+      const finish = (r: Msg | null) => { if (done) return; done = true; clearTimeout(timer); if (!wantReply || r) setTimeout(() => { try { c.close(); } catch { /* ignore */ } }, 300); res(r); };
+      const timer = setTimeout(() => finish(null), 6000);
+      c.on('open', () => { c.send({ ...m, from: this.acct!.code, name: this.acct!.name }); if (!wantReply) finish({ t: 'sent' }); });
+      c.on('data', (d) => finish(d as Msg));
+      c.on('error', () => finish(null));
+    });
+  }
+
+  // ---------------- friends ----------------
+
+  // Returns an error to show, or '' if the request went out (or is waiting until they're online).
+  async addFriend(raw: string, nameHint = ''): Promise<string> {
+    const a = this.acct;
+    if (!a) return 'Make an account first.';
+    const code = cleanCode(raw);
+    if (code.length !== 8) return 'A friend code has 8 letters (like ABCD-EFGH).';
+    if (code === a.code) return "That's your own code!";
+    if (a.friends.some((f) => f.code === code)) return "You're already friends.";
+    const waiting = a.incoming.find((f) => f.code === code);
+    if (waiting) { await this.accept(code); return ''; }
+    if (!a.outgoing.some((f) => f.code === code)) { a.outgoing.push({ code, name: nameHint || prettyCode(code) }); this.save(); }
+    const r = await this.ask(code, { t: 'friend-req' });
+    if (r?.t === 'friend-ok') this.makeFriend({ code, name: String(r.name ?? prettyCode(code)) });
+    return '';
+  }
+  async accept(code: string) {
+    const a = this.acct; if (!a) return;
+    const f = a.incoming.find((x) => x.code === code); if (!f) return;
+    this.makeFriend(f);
+    await this.ask(code, { t: 'friend-ok' }, false); // if they're offline, they'll find out next time they check on us
+  }
+  decline(code: string) { const a = this.acct; if (!a) return; a.incoming = a.incoming.filter((x) => x.code !== code); this.save(); }
+  remove(code: string) {
+    const a = this.acct; if (!a) return;
+    a.friends = a.friends.filter((x) => x.code !== code); a.outgoing = a.outgoing.filter((x) => x.code !== code);
+    this.status.delete(code); this.save();
+  }
+  async invite(code: string, room: string) { await this.ask(code, { t: 'invite', room }, false); }
+
+  // Check on every friend (and resend waiting requests).
+  async refresh() {
+    const a = this.acct; if (!a || !this.online) return;
+    await Promise.all([
+      ...a.friends.map(async (f) => {
+        const r = await this.ask(f.code, { t: 'hello?', friend: true });
+        if (r?.t === 'hello') { this.status.set(f.code, { online: true, name: r.name, hosting: r.hosting ?? null }); this.renameFriend({ code: f.code, name: String(r.name ?? f.name).slice(0, 16) }); }
+        else this.status.set(f.code, { online: false });
+      }),
+      ...a.outgoing.map(async (f) => {
+        const r = await this.ask(f.code, { t: 'hello?', friend: false });
+        if (r?.t === 'hello' && r.friend) this.makeFriend({ code: f.code, name: String(r.name ?? f.name).slice(0, 16) });
+        else if (r?.t === 'hello') await this.ask(f.code, { t: 'friend-req' }); // they're online now: deliver the request
+      }),
+    ]);
+    this.onChange();
+  }
+}

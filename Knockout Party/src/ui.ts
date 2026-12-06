@@ -10,6 +10,7 @@ import { HATS, FACES, OUTFITS, HAT_NAMES, FACE_NAMES, OUTFIT_NAMES, Hat, Face, O
 import { sfx, setSfx, sfxOn } from './sfx';
 import { NetHost, NetClient, Msg, packInput, findPublicGames } from './net';
 import { NetView, buildSnapshot } from './netview';
+import { Accounts, prettyCode, Friend, Invite } from './account';
 
 const COLOR_NAMES: Record<number, string> = {
   0xff5d73: 'Pink', 0xff9f43: 'Orange', 0xffd23f: 'Yellow', 0x7bd389: 'Mint', 0x2ec4b6: 'Teal', 0x4dabf7: 'Blue',
@@ -31,7 +32,7 @@ const BOT_LOOKS: { hat: Hat; face: Face; outfit: Outfit }[] = [
 ];
 const cycle = <T,>(list: T[], v: T, dir = 1) => list[(list.indexOf(v) + dir + list.length) % list.length];
 
-type Screen = 'title' | 'lobby' | 'controls' | 'settings' | 'online' | 'game' | 'results' | 'netlobby' | 'suggest';
+type Screen = 'title' | 'lobby' | 'controls' | 'settings' | 'online' | 'game' | 'results' | 'netlobby' | 'suggest' | 'friends';
 
 // A simple focus list for a menu panel.
 class FocusList {
@@ -86,9 +87,12 @@ export class UI {
   private chatLast = new Map<string, number>(); // sender -> last message time (rate limit)
   private publicBusy = false;
   controlsLayout: PadLayout = 'xbox';
+  // Account and friends (see account.ts)
+  accounts = new Accounts();
+  private friendMsg = '';
 
   constructor(public r: Renderer) {
-    for (const id of ['title', 'lobby', 'controls', 'settings', 'online', 'results', 'pause', 'netlobby', 'netpause', 'suggest']) {
+    for (const id of ['title', 'lobby', 'controls', 'settings', 'online', 'results', 'pause', 'netlobby', 'netpause', 'suggest', 'friends']) {
       this.panels[id] = this.el('scr-' + id);
       this.focus[id] = new FocusList(this.panels[id]);
     }
@@ -109,6 +113,14 @@ export class UI {
     });
     this.startDemo();
     this.show('title');
+    // Accounts: be online for friends while the game is open, and check on them now and then.
+    this.accounts.hosting = () => this.net?.code ?? null;
+    this.accounts.onChange = () => { if (this.screen === 'friends') this.renderFriends(); };
+    this.accounts.onRequest = (f) => this.notify(`<b>${esc(f.name)}</b> wants to be friends`, [['Accept', `fr-accept" data-code="${f.code}`], ['Later', 'notify-close']]);
+    this.accounts.onInvite = (inv) => this.notify(`<b>${esc(inv.from.name)}</b> invited you to their game`, [['Join', `fr-join" data-room="${esc(inv.room)}`], ['No thanks', 'notify-close']]);
+    this.accounts.goOnline();
+    let tick = 0;
+    setInterval(() => { tick++; if (this.screen === 'friends' || tick % 3 === 0) this.accounts.refresh(); }, 10000); // every 10 s on the Friends screen, else every 30 s
     // Chat: Enter (or T) opens the chat box when online; Enter sends, Esc cancels.
     const box = this.el('chat-input') as HTMLInputElement;
     window.addEventListener('keydown', (e) => {
@@ -181,6 +193,7 @@ export class UI {
     if (s === 'netlobby') this.renderNetLobby();
     if (s === 'settings') this.renderSettings();
     if (s === 'controls') this.renderControls();
+    if (s === 'friends') { this.renderFriends(); this.accounts.refresh(); }
     this.focus[s]?.draw();
   }
 
@@ -249,6 +262,34 @@ export class UI {
         break;
       }
       case 'controls': this.show('controls'); break;
+      case 'friends': this.friendMsg = ''; this.show('friends'); break;
+      case 'acct-create': this.accounts.create((this.el('acct-new-name') as HTMLInputElement).value); sfx.join(); break;
+      case 'acct-copy': navigator.clipboard?.writeText(prettyCode(this.accounts.acct?.code ?? '')); this.friendMsg = 'Friend code copied!'; this.renderFriends(); break;
+      case 'acct-backup': navigator.clipboard?.writeText(this.accounts.backupCode()); this.friendMsg = 'Backup code copied. Paste it into Load backup on another computer to use this account there.'; this.renderFriends(); break;
+      case 'acct-restore': {
+        const v = (this.el('acct-restore-code') as HTMLInputElement).value;
+        this.friendMsg = this.accounts.restore(v) ? 'Account loaded!' : "That backup code didn't work.";
+        this.renderFriends(); break;
+      }
+      case 'fr-add': {
+        const inp = this.el('fr-code') as HTMLInputElement;
+        this.friendMsg = 'Sending…';
+        const code = inp.value; inp.value = ''; this.renderFriends();
+        this.accounts.addFriend(code).then((err) => { this.friendMsg = err || 'Friend request sent! They have to accept it (it gets delivered when they\'re online).'; this.renderFriends(); });
+        break;
+      }
+      case 'fr-accept': this.accounts.accept(el.dataset.code!); this.closeNotify(el); sfx.join(); break;
+      case 'fr-decline': this.accounts.decline(el.dataset.code!); break;
+      case 'fr-remove': this.accounts.remove(el.dataset.code!); break;
+      case 'fr-refresh': this.friendMsg = 'Checking…'; this.renderFriends(); this.accounts.refresh().then(() => { this.friendMsg = ''; this.renderFriends(); }); break;
+      case 'fr-invite': if (this.net) { this.accounts.invite(el.dataset.code!, this.net.code); this.friendMsg = 'Invite sent!'; this.renderFriends(); } break;
+      case 'fr-join': {
+        this.closeNotify(el);
+        if (this.client || this.net || this.match) break; // finish what you're doing first
+        (this.el('join-code') as HTMLInputElement).value = el.dataset.room ?? '';
+        this.show('online'); this.joinGame(); break;
+      }
+      case 'notify-close': this.closeNotify(el); break;
       case 'suggest': this.show('suggest'); this.el('sg-status').textContent = ''; break;
       case 'sg-send': this.sendSuggestion(); break;
       case 'sg-copy': this.copySuggestion(); break;
@@ -351,7 +392,9 @@ export class UI {
     const teamCounts = [0, 1, 2, 3].map((t) => this.players.filter((p) => p.team === t).length);
     const team = teamCounts.indexOf(Math.min(...teamCounts.slice(0, Math.max(2, this.crewTeams))));
     const n = this.players.length;
-    this.players.push({ deviceId, remote, name: '', custom: false, color, team, hat: HATS[n % HATS.length], face: FACES[n % FACES.length], outfit: OUTFITS[(n * 3) % OUTFITS.length], row: 0 });
+    // The first player on this computer is the account owner: they get the account's name.
+    const owner = !remote && !this.players.some((p) => !p.remote) && this.accounts.acct?.name;
+    this.players.push({ deviceId, remote, name: owner || '', custom: !!owner, color, team, hat: HATS[n % HATS.length], face: FACES[n % FACES.length], outfit: OUTFITS[(n * 3) % OUTFITS.length], row: 0 });
     this.bots = Math.min(this.bots, MAX - this.players.length);
     sfx.join();
   }
@@ -469,7 +512,7 @@ export class UI {
     this.stopDemo();
     const net = this.net;
     net?.broadcast({ t: 'start' });
-    this.match = new Match(this.r, { ...this.cfg }, roster, (res) => { net?.broadcast({ t: 'end', title: res.title, lines: res.lines }); this.showResults(res.title, res.lines); },
+    this.match = new Match(this.r, { ...this.cfg }, roster, (res) => { net?.broadcast({ t: 'end', title: res.title, lines: res.lines, winners: res.winners }); this.recordStats(res.winners, roster.find((e) => !e.isBot && !e.deviceId?.startsWith('net:'))?.name); this.showResults(res.title, res.lines); },
       net ? { emit: (ev) => net.broadcast(ev), netInput: (id) => net.inputs.get(id) } : undefined);
     this.show('game');
   }
@@ -478,6 +521,12 @@ export class UI {
     this.match?.dispose();
     this.match = null;
     this.startDemo();
+  }
+
+  // Account stats: one more match, and a win if the account owner (first player on this computer) was on the winning side.
+  private recordStats(winners: string[] | undefined, ownerName: string | undefined) {
+    if (!ownerName || !this.accounts.acct) return;
+    this.accounts.recordMatch(!!winners?.includes(ownerName));
   }
 
   private showResults(title: string, lines: string[]) {
@@ -798,12 +847,16 @@ export class UI {
         this.view = new NetView(this.r);
         this.show('game');
         break;
-      case 'end':
+      case 'end': {
+        // Our first player's name in the host's lobby (for account stats).
+        const me = this.client ? this.clientLobby?.players?.find((p: any) => p.key === `net:${this.client!.peer.id}:0`) : null;
+        if (me) this.recordStats(m.winners, me.name);
         this.el('res-title').textContent = m.title;
         this.el('res-lines').innerHTML = (m.lines as string[]).map((l) => `<div>${esc(l)}</div>`).join('');
         sfx.win();
         this.show('results');
         break;
+      }
       case 'lobby-screen':
         this.view?.dispose(); this.view = null;
         this.startDemo();
@@ -843,6 +896,7 @@ export class UI {
           const n = this.clientNext++;
           this.clientLocal.set(dev.id, n);
           c.send({ t: 'join', i: n, label: dev.label });
+          if (n === 0 && this.accounts.acct) c.send({ t: 'name', i: 0, name: this.accounts.acct.name }); // the account owner
           sfx.join();
         } else if (dev.menu.back && this.clientLocal.size === 0) { this.leaveOnline(''); return; }
         continue;
@@ -897,6 +951,63 @@ export class UI {
       inp.addEventListener('change', send);
     });
   }
+
+  // ---------------- friends ----------------
+
+  private renderFriends() {
+    const el = this.panels.friends, A = this.accounts, a = A.acct;
+    const keepFocus = this.focus.friends.i;
+    let html = `<h2>Friends</h2>`;
+    if (!a) {
+      html += `<p>Make an account to add friends, see when they're online, join their games and send them invites. Your account is saved in this browser: no email or password needed.</p>
+        <div class="join-row name-row"><input id="acct-new-name" class="ui-clickable" maxlength="16" placeholder="Your name" autocomplete="off" /><button class="ui-clickable" data-act="acct-create">Make account</button></div>
+        <div class="acct-restore"><input id="acct-restore-code" class="ui-clickable" placeholder="…or paste a backup code" autocomplete="off" /><button class="ui-clickable tiny" data-act="acct-restore">Load backup</button></div>`;
+    } else {
+      const st = a.stats;
+      html += `<div class="acct-card">
+        <div><input id="acct-name" class="ui-clickable" maxlength="16" value="${esc(a.name)}" /><div class="acct-stats">${st.matches} match${st.matches === 1 ? '' : 'es'} · ${st.wins} win${st.wins === 1 ? '' : 's'} · ${A.online ? '<span class="dot on"></span>online' : '<span class="dot"></span>offline (open in another tab?)'}</div></div>
+        <div class="acct-code"><span>Your friend code</span><b>${prettyCode(a.code)}</b><button class="ui-clickable tiny" data-act="acct-copy">Copy</button></div>
+      </div>
+      <div class="join-row"><input id="fr-code" class="ui-clickable" maxlength="9" placeholder="FRIEND CODE" autocomplete="off" spellcheck="false" /><button class="ui-clickable" data-act="fr-add">Add friend</button></div>`;
+      html += `<p class="status">${esc(this.friendMsg)}</p><div class="fr-list">`;
+      for (const f of a.incoming) html += `<div class="fr-row req"><span class="dot req"></span><b>${esc(f.name)}</b><span class="code">${prettyCode(f.code)}</span><span class="grow">wants to be friends</span><button class="ui-clickable tiny" data-act="fr-accept" data-code="${f.code}">Accept</button><button class="ui-clickable tiny" data-act="fr-decline" data-code="${f.code}">Decline</button></div>`;
+      const sorted = [...a.friends].sort((x, y) => Number(!!A.status.get(y.code)?.online) - Number(!!A.status.get(x.code)?.online));
+      for (const f of sorted) {
+        const s = A.status.get(f.code);
+        const what = !s ? 'checking…' : !s.online ? 'offline' : s.hosting ? 'hosting a game' : 'online';
+        html += `<div class="fr-row"><span class="dot${s?.online ? ' on' : ''}"></span><b>${esc(f.name)}</b><span class="code">${prettyCode(f.code)}</span><span class="grow">${what}</span>
+          ${s?.hosting && !this.net && !this.client ? `<button class="ui-clickable tiny" data-act="fr-join" data-room="${esc(s.hosting)}">Join</button>` : ''}
+          ${s?.online && this.net ? `<button class="ui-clickable tiny" data-act="fr-invite" data-code="${f.code}">Invite</button>` : ''}
+          <button class="ui-clickable tiny" data-act="fr-remove" data-code="${f.code}">Remove</button></div>`;
+      }
+      for (const f of a.outgoing) html += `<div class="fr-row"><span class="dot"></span><b>${esc(f.name)}</b><span class="code">${prettyCode(f.code)}</span><span class="grow">request sent, waiting…</span><button class="ui-clickable tiny" data-act="fr-remove" data-code="${f.code}">Cancel</button></div>`;
+      if (!a.friends.length && !a.incoming.length && !a.outgoing.length) html += `<p class="hint">No friends yet. Share your friend code, or type a friend's code above.</p>`;
+      html += `</div>
+      <div class="menu row-menu"><button class="ui-clickable" data-act="fr-refresh">Refresh</button><button class="ui-clickable" data-act="acct-backup">Copy backup code</button></div>
+      <div class="acct-restore"><input id="acct-restore-code" class="ui-clickable" placeholder="Paste a backup code to load another account" autocomplete="off" /><button class="ui-clickable tiny" data-act="acct-restore">Load backup</button></div>
+      <p class="hint">Friends see when you're online and can join the game you're host of. When you're hosting, an Invite button shows next to friends who are online.</p>`;
+    }
+    html += `<button class="ui-clickable back-btn" data-act="back">◀ Back</button>`;
+    const typed = new Map([...el.querySelectorAll<HTMLInputElement>('input[id]')].map((i) => [i.id, i.value] as const));
+    const typing = keepTyping(el, 'id');
+    el.innerHTML = html;
+    for (const [id, v] of typed) { const i = el.querySelector<HTMLInputElement>('#' + id); if (i && id !== 'acct-name') i.value = v; } // keep half-typed codes
+    typing?.();
+    this.focus.friends.i = keepFocus; this.focus.friends.draw();
+    const nameBox = el.querySelector<HTMLInputElement>('#acct-name');
+    nameBox?.addEventListener('change', () => this.accounts.rename(nameBox.value));
+  }
+
+  // A small popup in the corner (friend requests, invites) with buttons.
+  private notify(html: string, buttons: [string, string][]) {
+    const box = document.createElement('div');
+    box.className = 'notice';
+    box.innerHTML = `<div>${html}</div><div class="notice-btns">${buttons.map(([label, act]) => `<button class="ui-clickable tiny" data-act="${act}">${label}</button>`).join('')}</div>`;
+    this.el('notify').appendChild(box);
+    sfx.join();
+    setTimeout(() => box.remove(), 20000);
+  }
+  private closeNotify(el: HTMLElement) { el.closest('.notice')?.remove(); }
 
   // ---------------- pause ----------------
 

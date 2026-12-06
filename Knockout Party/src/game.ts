@@ -34,7 +34,7 @@ export const TEAM_COLORS = [0xff4d4d, 0x3d8bff, 0x3ccf5a, 0xffc933];
 export const TEAM_NAMES = ['Red', 'Blue', 'Green', 'Yellow'];
 export const HORDE_BLUE = 0x3d8bff;
 
-export interface MatchResult { title: string; lines: string[]; }
+export interface MatchResult { title: string; lines: string[]; winners?: string[]; } // winners: names on the winning side
 
 type Phase = 'countdown' | 'fight' | 'roundEnd' | 'matchEnd' | 'waveBreak';
 
@@ -414,7 +414,7 @@ export class Match {
     } else {
       this.roster.map((e, i) => ({ e, w: this.wins[i] })).sort((a, b) => b.w - a.w).forEach(({ e, w }) => lines.push(`${e.name} — ${w}`));
     }
-    this.onEnd({ title: `${this.sideName(team)} wins!`, lines });
+    this.onEnd({ title: `${this.sideName(team)} wins!`, lines, winners: this.roster.filter((e) => e.team === team).map((e) => e.name) });
   }
 
   // ---------------- drawing ----------------

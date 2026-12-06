@@ -96,7 +96,9 @@ export class UI {
   private adminPeerPrefs = new Map<string, AdminPrefs>(); // ...and the powers they've switched on
   private challenges = new Map<string, string>();         // hosting: the random challenge we sent each peer
   private bannedPeers = new Set<string>();
+  private accountPeers = new Set<string>(); // hosting: joined computers that sent an account (needed to play)
   private friendMsg = '';
+  private confirmDelete = false;
 
   constructor(public r: Renderer) {
     for (const id of ['title', 'lobby', 'controls', 'settings', 'online', 'results', 'pause', 'netlobby', 'netpause', 'suggest', 'friends']) {
@@ -257,12 +259,12 @@ export class UI {
     sfx.click();
     switch (act) {
       case 'local': this.show('lobby'); break;
-      case 'online': this.show('online'); break;
-      case 'host': this.hostGame(); break;
-      case 'join': this.joinGame(); break;
-      case 'find-public': this.findPublic(); break;
+      case 'online': this.show('online'); this.needAccount(true); break;
+      case 'host': if (this.needAccount()) this.hostGame(); break;
+      case 'join': if (this.needAccount()) this.joinGame(); break;
+      case 'find-public': if (this.needAccount()) this.findPublic(); break;
       case 'quick-chat': this.sendChat(el.dataset.text ?? ''); break;
-      case 'join-public': (this.el('join-code') as HTMLInputElement).value = el.dataset.code ?? ''; this.joinGame(); break;
+      case 'join-public': if (!this.needAccount()) break; (this.el('join-code') as HTMLInputElement).value = el.dataset.code ?? ''; this.joinGame(); break;
       case 'net-resume': this.netPaused = false; this.panels.netpause.classList.add('hidden'); break;
       case 'net-leave': this.leaveOnline('You left the game.'); break;
       case 'net-cmd': {
@@ -306,6 +308,12 @@ export class UI {
         this.admin.load(v).then((ok) => { this.friendMsg = ok ? '🛡️ Master key loaded: developer powers on.' : "That isn't the master key."; if (ok) (this.el('admin-key') as HTMLInputElement | null)?.blur(); this.renderFriends(); });
         break;
       }
+      case 'acct-delete': this.confirmDelete = true; this.renderFriends(); break;
+      case 'acct-delete-no': this.confirmDelete = false; this.renderFriends(); break;
+      case 'acct-delete-yes':
+        this.confirmDelete = false; this.friendMsg = 'Deleting…'; this.renderFriends();
+        this.accounts.deleteAccount().then(() => { this.friendMsg = 'Your account was deleted.'; this.renderFriends(); });
+        break;
       case 'admin-forget': this.admin.forget(); this.friendMsg = 'Master key removed from this computer.'; this.renderFriends(); break;
       case 'admin-pref': {
         const k = el.dataset.k as keyof AdminPrefs;
@@ -741,6 +749,16 @@ export class UI {
 
   private status(text: string) { this.el('online-status').textContent = text; }
 
+  // Online play needs an account. Returns true if there is one; otherwise says so (unless quiet) and offers to make one.
+  private needAccount(quiet = false): boolean {
+    const ok = !!this.accounts.acct;
+    this.el('need-acct').classList.toggle('hidden', ok);
+    if (!ok && !quiet) this.status('You need an account to play online. Make one on the Friends screen: it only takes a name.');
+    else if (!ok) this.status('You need an account to play online.');
+    else if (quiet) this.status('');
+    return ok;
+  }
+
   private async hostGame() {
     if (this.net || this.client) return;
     this.status('Starting a room…');
@@ -815,7 +833,11 @@ export class UI {
 
   private hostMessage(peer: string, m: Msg) {
     const key = (i: number) => `net:${peer}:${i}`;
-    if (m.t === 'join') {
+    if (m.t === 'acct') {
+      if (/^[A-Z]{8}$/.test(String(m.code ?? ''))) this.accountPeers.add(peer);
+      return;
+    } else if (m.t === 'join') {
+      if (!this.accountPeers.has(peer)) { this.net?.send(peer, { t: 'need-account' }); return; }
       if (this.screen !== 'lobby' || this.players.length >= MAX || this.players.some((p) => p.deviceId === key(m.i))) return;
       this.addPlayer(key(m.i), `Online · ${String(m.label ?? 'player').slice(0, 30)}`);
     } else if (m.t === 'leave') {
@@ -875,6 +897,7 @@ export class UI {
     c.onMessage = (m) => this.clientMessage(m);
     c.onSnapshot = (buf) => this.view?.onSnapshot(buf);
     c.onClose = (why) => this.leaveOnline(why);
+    c.send({ t: 'acct', code: this.accounts.acct?.code ?? '', name: this.accounts.acct?.name ?? '' }); // hosts only let players with an account in
     this.status('');
     this.show('netlobby');
   }
@@ -913,6 +936,7 @@ export class UI {
         }
         break;
       case 'kicked': this.leaveOnline('A developer removed you from this game.'); break;
+      case 'need-account': this.leaveOnline('You need an account to play online. Make one on the Friends screen.'); break;
       case 'start':
         this.view?.dispose();
         this.stopDemo();
@@ -1058,6 +1082,9 @@ export class UI {
       html += `</div>
       <div class="menu row-menu"><button class="ui-clickable" data-act="fr-refresh">Refresh</button><button class="ui-clickable" data-act="acct-backup">Copy backup code</button></div>
       <div class="acct-restore"><input id="acct-restore-code" class="ui-clickable" placeholder="Paste a backup code to load another account" autocomplete="off" /><button class="ui-clickable tiny" data-act="acct-restore">Load backup</button></div>
+      ${this.confirmDelete
+        ? `<div class="delete-box">Delete <b>${esc(a.name)}</b> for good? Your friends list and stats are erased and your friends lose you from their lists. This can't be undone (unless you saved a backup code).<div class="notice-btns"><button class="ui-clickable tiny danger" data-act="acct-delete-yes">Yes, delete it</button><button class="ui-clickable tiny" data-act="acct-delete-no">Cancel</button></div></div>`
+        : `<button class="ui-clickable tiny danger" data-act="acct-delete">Delete account</button>`}
       <p class="hint">Friends see when you're online and can join the game you're host of. When you're hosting, an Invite button shows next to friends who are online.</p>`;
     }
     // The developer's master account.

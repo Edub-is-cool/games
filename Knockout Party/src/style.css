@@ -196,3 +196,7 @@ body:not(.guest) .guest-only { display: none; }
 .admin-row { display: flex; justify-content: space-between; align-items: center; font-size: 14px; }
 .admin-load { opacity: 0.6; }
 .dev-badge { color: #7bd3ff; }
+
+.tiny.danger { background: #ff6b6b; color: #fff; border-color: var(--ink); }
+.tiny.danger:hover, .tiny.danger.focus { background: #ff3b3b; }
+.delete-box { width: min(640px, 92vw); border: 3px solid #ff6b6b; border-radius: 14px; padding: 10px 14px; background: rgba(255, 107, 107, 0.12); font-size: 14px; }

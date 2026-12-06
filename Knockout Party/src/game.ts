@@ -266,7 +266,8 @@ export class Match {
       friendlyFire: false,
       onHit: (a, t, at, power, ko) => {
         this.particles.burst(at, ko ? 0xffe14d : 0xffffff, ko ? 18 : 7, ko ? 6 : 3.5);
-        if (a.superHeadbutt && power > 2) { this.particles.burst(at, 0xffc93c, 30, 9); this.shake(0.8); if (!this.cfg.demo) this.log(`👑 ${a.name} used the royal headbutt!`); }
+        // The easter-egg royal headbutt shows off (gold burst + kill-feed line); the developer's version is quiet.
+        if (a.superHeadbutt && power > 2 && !a.spec.royal) { this.particles.burst(at, 0xffc93c, 30, 9); this.shake(0.8); if (!this.cfg.demo) this.log(`👑 ${a.name} used the royal headbutt!`); }
         if (this.cfg.demo) return;
         this.snd('punch', Math.min(1.2, power));
         if (ko) { this.snd('ko'); this.shake(0.5); if (!this.cfg.demo) this.log(`${a.name} knocked out ${t.name}!`); }

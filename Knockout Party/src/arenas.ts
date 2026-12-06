@@ -1787,57 +1787,60 @@ const ring: ArenaDef = {
 // ---------------- 13. Moon Base (low gravity, meteor showers) ----------------
 
 const moon: ArenaDef = {
-  id: 'moon', name: 'Moon Base', hazard: 'Low gravity, and watch out for meteors!',
+  id: 'moon', name: 'Moon Base', hazard: 'Low gravity on a tiny round moon, and watch out for meteors!',
   sky: [0x02030a, 0x0a0c1c, 0x05060c],
   gravity: -5.5,
   build(physics, scene) {
     const b = new Builder(physics, scene);
-    const R = 13;
-    const dust = patternTexture('#a9abb2', '#9c9ea6', 10, 0.04, 'checker'); dust.repeat.set(5, 5);
-    // The ground disc has a rounded rim (no sharp edge), and so does its collider.
-    const RIM = 0.6; // half the disc's thickness: the edge is a full half-round
-    const top = new THREE.Mesh(new THREE.CircleGeometry(R - RIM, 64), toyMaterial(0xffffff, { map: dust, roughness: 1, clearcoat: 0 }));
-    top.rotation.x = -Math.PI / 2; top.receiveShadow = true; b.add(top);
-    const profile: THREE.Vector2[] = [new THREE.Vector2(0, 0)];
-    for (let i = 0; i <= 16; i++) { const a = Math.PI / 2 - (i / 16) * Math.PI; profile.push(new THREE.Vector2(R - RIM + Math.cos(a) * RIM, -RIM + Math.sin(a) * RIM)); }
-    profile.push(new THREE.Vector2(0, -2 * RIM));
-    const rim = new THREE.Mesh(new THREE.LatheGeometry(profile.reverse(), 96), toyMaterial(0xa3a5ad, { roughness: 1, clearcoat: 0 }));
-    rim.position.y = -0.002; rim.castShadow = true; rim.receiveShadow = true; withOutline(rim, 0.05); b.add(rim);
-    b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.roundCylinder(0.01, R - RIM, RIM - 0.01).setTranslation(0, -RIM, 0).setFriction(0.9).setCollisionGroups(worldGroups()), physics.ground));
-    const under = new THREE.Mesh(new THREE.SphereGeometry(R - 0.4, 40, 20, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), toyMaterial(0x7d7f88, { clearcoat: 0 }));
-    under.scale.y = 0.5; under.position.y = -1.2; b.add(under);
-    // Craters: raised rims (solid little bumps) round darker dips.
+    // A tiny round moon: a ball you fight on top of. The ground curves away and gets steeper toward the
+    // sides, so anyone knocked too far out slides and tumbles off into space.
+    const SR = 16;         // the moon's radius
+    const EDGE = 10;       // past about here (38° slope) the ground is too steep to count as safe
+    const surfY = (x: number, z: number) => Math.sqrt(Math.max(0, SR * SR - x * x - z * z)) - SR;
+    const normalAt = (x: number, z: number) => new THREE.Vector3(x, surfY(x, z) + SR, z).normalize();
+    const onSurface = (o: THREE.Object3D, x: number, z: number, lift = 0) => {
+      const n = normalAt(x, z);
+      o.position.set(x, surfY(x, z), z).addScaledVector(n, lift);
+      o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
+    };
+    const dust = patternTexture('#a9abb2', '#9c9ea6', 10, 0.04, 'checker'); dust.repeat.set(10, 5);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(SR, 96, 64), toyMaterial(0xffffff, { map: dust, roughness: 1, clearcoat: 0 }));
+    ball.position.y = -SR; ball.rotation.z = Math.PI / 2; ball.castShadow = true; // (turned so the texture's pinched pole is off to the side) ball.receiveShadow = true; withOutline(ball, 0.06); b.add(ball);
+    b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.ball(SR).setTranslation(0, -SR, 0).setFriction(0.9).setCollisionGroups(worldGroups()), physics.ground));
+    // Craters: darker dips with a ring of little bumps, lying on the curve.
     const rimMat = toyMaterial(0x8e9098, { roughness: 1, clearcoat: 0 });
     const dipMat = new THREE.MeshStandardMaterial({ color: 0x80828a, roughness: 1 });
-    for (const [cx, cz, cr] of [[-6, -4, 2.2], [5.5, 5, 1.8], [7, -6, 1.4], [-4, 7, 1.5]] as [number, number, number][]) {
+    for (const [cx, cz, cr] of [[-6, -4, 2.2], [5.5, 5, 1.8], [7, -6, 1.4], [-4, 7, 1.5], [10, 3, 2], [-11, -2, 2.4], [2, 11, 1.8], [-3, -11, 2]] as [number, number, number][]) {
       const dip = new THREE.Mesh(new THREE.CircleGeometry(cr, 24), dipMat);
-      dip.rotation.x = -Math.PI / 2; dip.position.set(cx, 0.01, cz); b.add(dip);
+      const g = new THREE.Group(); onSurface(g, cx, cz, 0.02); dip.rotation.x = -Math.PI / 2; g.add(dip); b.add(g);
       const n = Math.round(cr * 7);
       for (let i = 0; i < n; i++) {
-        const a = (i / n) * Math.PI * 2;
+        const a = (i / n) * Math.PI * 2, bx = cx + Math.cos(a) * cr, bz = cz + Math.sin(a) * cr;
         const bump = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), rimMat);
-        bump.scale.y = 0.55; bump.position.set(cx + Math.cos(a) * cr, 0.05, cz + Math.sin(a) * cr); bump.receiveShadow = true; b.add(bump);
+        onSurface(bump, bx, bz, 0.03); bump.scale.set(1, 0.55, 1); bump.receiveShadow = true; b.add(bump);
       }
-      b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cylinder(0.12, cr + 0.2).setTranslation(cx, 0.0, cz).setCollisionGroups(worldGroups()), physics.ground));
     }
-    // A lunar lander to climb on, and a flag.
+    // A lunar lander to climb on, and a flag (sitting on the curve).
     const gold = toyMaterial(0xffc93c, { metalness: 0.6, roughness: 0.3 });
     const silver = toyMaterial(0xd8dce4, { metalness: 0.6, roughness: 0.3 });
-    const lander = b.box(1, 1.6, -2.5, 2.2, 1.2, 2.2, gold, { outline: true });
+    const ly = surfY(1, -2.5);
+    const lander = b.box(1, ly + 1.6, -2.5, 2.2, 1.2, 2.2, gold, { outline: true });
     lander.rotation.y = 0.4;
-    const cabin = new THREE.Mesh(new RoundedBoxGeometry(1.6, 1, 1.6, 3, 0.15), silver); cabin.position.set(1, 2.7, -2.5); cabin.rotation.y = 0.4; cabin.castShadow = true; withOutline(cabin, 0.03); b.add(cabin);
-    b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cuboid(0.8, 0.5, 0.8).setTranslation(1, 2.7, -2.5).setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.4)).setCollisionGroups(worldGroups()), physics.ground));
+    const cabin = new THREE.Mesh(new RoundedBoxGeometry(1.6, 1, 1.6, 3, 0.15), silver); cabin.position.set(1, ly + 2.7, -2.5); cabin.rotation.y = 0.4; cabin.castShadow = true; withOutline(cabin, 0.03); b.add(cabin);
+    b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cuboid(0.8, 0.5, 0.8).setTranslation(1, ly + 2.7, -2.5).setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.4)).setCollisionGroups(worldGroups()), physics.ground));
     for (const [lx, lz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
       const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.4, 8), silver);
       const ox = 1 + lx * 1.25, oz = -2.5 + lz * 1.25;
-      leg.position.set(ox, 0.6, oz); leg.rotation.set(lz * 0.35, 0, -lx * 0.35); b.add(leg);
-      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.3, 0.08, 12), silver); foot.position.set(ox + lx * 0.2, 0.04, oz + lz * 0.2); b.add(foot);
+      leg.position.set(ox, surfY(ox, oz) + 0.6, oz); leg.rotation.set(lz * 0.35, 0, -lx * 0.35); b.add(leg);
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.3, 0.08, 12), silver); foot.position.set(ox + lx * 0.2, surfY(ox + lx * 0.2, oz + lz * 0.2) + 0.04, oz + lz * 0.2); b.add(foot);
     }
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.6, 8), silver); pole.position.set(-3, 1.3, 2); b.add(pole);
+    const fy = surfY(-3, 2);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.6, 8), silver); pole.position.set(-3, fy + 1.3, 2); b.add(pole);
     const flagMat = toyMaterial(0xff5d73, { side: THREE.DoubleSide });
-    const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.75), flagMat); flag.position.set(-2.4, 2.2, 2); b.add(flag);
-    // Moon rocks and a crate (they fly a long way in low gravity).
-    b.ball(4, 0.6, -0.5, 0x8a8c94); b.ball(-6.5, 0.6, 1, 0x8a8c94); b.crate(-1, 0.5, 5); b.crate(8, 0.5, 1.5, 0.6);
+    const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.75), flagMat); flag.position.set(-2.4, fy + 2.2, 2); b.add(flag);
+    // Moon rocks and a crate (they fly a long way in low gravity, and roll off the curve).
+    b.ball(4, surfY(4, -0.5) + 0.6, -0.5, 0x8a8c94); b.ball(-5.5, surfY(-5.5, 1) + 0.6, 1, 0x8a8c94); b.crate(-1, surfY(-1, 5) + 0.5, 5); b.crate(6, surfY(6, 1.5) + 0.5, 1.5, 0.6);
+    const R = EDGE;
     // Space: stars and the Earth.
     const starGeo = new THREE.BufferGeometry();
     const pts = new Float32Array(1500 * 3);
@@ -1865,8 +1868,8 @@ const moon: ArenaDef = {
     return {
       movers: meteors.map((x) => x.m),
       id: 'moon', name: 'Moon Base', killY: -10, center: new THREE.Vector3(0, 0, 0), props: b.props,
-      spawns: ringSpawns(15, 6.5),
-      edgeDist: (p) => R - Math.hypot(p.x, p.z),
+      spawns: ringSpawns(15, 5.5).map((p) => p.setY(surfY(p.x, p.z) + 0.1)),
+      edgeDist: (p) => EDGE - Math.hypot(p.x, p.z),
       outMsg: (v, by, how) => how === 'meteor' ? `${v} got flattened by a meteor!` : (by ? `${by} launched ${v} into space!` : `${v} floated off into space!`),
       update(dt, t, fighters, fx) {
         flag.rotation.y = Math.sin(t * 1.5) * 0.15;
@@ -1887,15 +1890,16 @@ const moon: ArenaDef = {
           if (me.t > 1.6 || me.t === -1) continue;
           me.t += dt;
           const mat = me.target.material as THREE.MeshBasicMaterial;
-          me.target.position.set(me.at.x, 0.03, me.at.z);
+          onSurface(me.target, me.at.x, me.at.z, 0.04); me.target.rotateX(-Math.PI / 2);
           if (me.t < 0) { mat.opacity = 0; continue; }
           mat.opacity = me.t < 1.2 ? 0.4 + 0.4 * Math.sin(me.t * 18) : 0;
           const k = Math.min(1, me.t / 1.2);
-          me.m.position.set(me.at.x + (1 - k) * 12, 22 * (1 - k) + 0.4, me.at.z - (1 - k) * 6);
+          me.m.position.set(me.at.x + (1 - k) * 12, 22 * (1 - k) + surfY(me.at.x, me.at.z) + 0.4, me.at.z - (1 - k) * 6);
           me.m.rotation.x += dt * 6;
           if (me.t >= 1.2 && me.t - dt < 1.2) {
             fx.shake(0.6); fx.sound('crush');
-            fx.burst(me.at.clone().setY(0.4), 0xffa040, 18); fx.burst(me.at.clone().setY(0.3), 0xbfc2c8, 10);
+            const gy = surfY(me.at.x, me.at.z);
+            fx.burst(me.at.clone().setY(gy + 0.4), 0xffa040, 18); fx.burst(me.at.clone().setY(gy + 0.3), 0xbfc2c8, 10);
             for (const f of fighters) {
               if (!f.alive || f.removed) continue;
               const p = f.pos();

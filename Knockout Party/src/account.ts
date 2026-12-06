@@ -72,6 +72,16 @@ export class Accounts {
       return true;
     } catch { return false; }
   }
+  // Delete the account for good: tell online friends to drop us, go offline and forget everything.
+  async deleteAccount() {
+    const a = this.acct; if (!a) return;
+    await Promise.all(a.friends.map((f) => this.ask(f.code, { t: 'bye' }, false)));
+    this.peer?.destroy(); this.peer = null; this.online = false;
+    this.status.clear();
+    localStorage.removeItem(KEY);
+    this.acct = null;
+    this.onChange();
+  }
   recordMatch(won: boolean) {
     if (!this.acct) return;
     this.acct.stats.matches++;
@@ -116,6 +126,13 @@ export class Accounts {
       setTimeout(() => c.close(), 800);
     } else if (m.t === 'friend-ok') {
       if (a.outgoing.some((f) => f.code === from.code) || isFriend) this.makeFriend(from);
+      c.close();
+    } else if (m.t === 'bye') {
+      // They deleted their account: take them off our lists.
+      a.friends = a.friends.filter((f) => f.code !== from.code);
+      a.incoming = a.incoming.filter((f) => f.code !== from.code);
+      a.outgoing = a.outgoing.filter((f) => f.code !== from.code);
+      this.status.delete(from.code); this.save();
       c.close();
     } else if (m.t === 'invite' && isFriend && typeof m.room === 'string') {
       this.onInvite({ from, room: m.room.slice(0, 5) });

@@ -95,6 +95,7 @@ export class Fighter {
   koCount = 0;
   falling = false;  // in the air (for fall knockouts)
   peakY = 0;        // highest body height since leaving the ground
+  caughtT = 0;      // set by a hazard that's dragging us in (grinder rollers): no standing up, but we can jump to struggle free
   fallSafeT = 3;    // no fall knockouts right after spawning (Horde drops fighters in from the sky)      // knockouts so far this round
   staggerT = 0;
   sinceHit = 99;
@@ -299,7 +300,7 @@ export class Fighter {
     const rb = this.body.rb;
 
     this.sinceHit += dt;
-    this.jumpCd -= dt; this.headbuttCd -= dt; this.kickCd -= dt; this.climbT -= dt; this.sincePunch += dt; this.fallSafeT -= dt;
+    this.jumpCd -= dt; this.headbuttCd -= dt; this.kickCd -= dt; this.climbT -= dt; this.sincePunch += dt; this.fallSafeT -= dt; this.caughtT -= dt;
     this.staggerT -= dt; this.liftedT -= dt;
     if (this.koT > 0) {
       this.koT -= dt;
@@ -355,7 +356,7 @@ export class Fighter {
     }
 
     // --- hover spring keeps the body at standing height (only when upright-ish) ---
-    if (strength > 0 && !lying && toi < standH + 0.45 * s && up.y > 0.2) {
+    if (strength > 0 && !lying && this.caughtT <= 0 && toi < standH + 0.45 * s && up.y > 0.2) {
       const err = standH - toi;
       let fy = M * g * 0.92 + (err * 90 - v.y * 11) * M;
       fy = THREE.MathUtils.clamp(fy, 0, M * 70) * strength;
@@ -421,6 +422,11 @@ export class Fighter {
     if (inp.jump && !prev.jump && this.grounded && !lying && this.jumpCd <= 0 && strength > 0.5) {
       rb.applyImpulse({ x: 0, y: M * 6.2 * Math.sqrt(s), z: 0 }, true);
       this.jumpCd = 0.45;
+    } else if (inp.jump && !prev.jump && this.caughtT > 0 && !ko && this.jumpCd <= 0 && !this.holdingAnything()) {
+      // Caught in a grinder: every jump is a hop up and toward where we're steering (spam it to struggle out).
+      rb.applyImpulse({ x: move.x * M * 1.2, y: M * 4.8 * Math.sqrt(s), z: move.z * M * 1.2 }, true);
+      for (const lg of this.legs) lg.rb.applyImpulse({ x: 0, y: lg.mass * 4, z: 0 }, true);
+      this.jumpCd = 0.25;
     }
 
     // --- legs: simple walk cycle, or a kick ---

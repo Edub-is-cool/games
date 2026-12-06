@@ -242,6 +242,12 @@ export class UI {
       case 'join-public': (this.el('join-code') as HTMLInputElement).value = el.dataset.code ?? ''; this.joinGame(); break;
       case 'net-resume': this.netPaused = false; this.panels.netpause.classList.add('hidden'); break;
       case 'net-leave': this.leaveOnline('You left the game.'); break;
+      case 'net-cmd': {
+        // A joined player clicking their own card: ask the host to change their color/team or looks.
+        this.client?.send({ t: 'cmd', i: Number(el.dataset.i), c: el.dataset.c, dir: Number(el.dataset.dir || 1) });
+        sfx.click();
+        break;
+      }
       case 'controls': this.show('controls'); break;
       case 'suggest': this.show('suggest'); this.el('sg-status').textContent = ''; break;
       case 'sg-send': this.sendSuggestion(); break;
@@ -867,13 +873,18 @@ export class UI {
         <img class="avatar" src="${previewImage({ color: p.color, hat: p.hat, face: p.face, outfit: p.outfit })}" alt="" />
         ${isMine ? `<input class="name ui-clickable" data-netname="${idx}" value="${esc(p.name)}" maxlength="16" />` : `<div class="name">${esc(p.name)}</div>`}
         <div class="dev">P${i + 1} · ${esc(p.label)}${isMine ? ' · you' : ''}</div>
-        ${isMine ? `<div class="looks small-looks">${HAT_NAMES[p.hat as Hat]} · ${FACE_NAMES[p.face as Face]} · ${OUTFIT_NAMES[p.outfit as Outfit]}</div>` : ''}
+        ${isMine ? `<div class="looks">
+          ${st.mode === 'horde' ? '' : `<div class="mine-row"><button class="arrow ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="mine" data-dir="-1">◀</button><span>${st.mode === 'crews' ? 'Team' : 'Color'}</span><button class="arrow ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="mine" data-dir="1">▶</button></div>`}
+          <button class="look ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="hat">🎩 ${HAT_NAMES[p.hat as Hat]}</button>
+          <button class="look ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="face">🙂 ${FACE_NAMES[p.face as Face]}</button>
+          <button class="look ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="outfit">👕 ${OUTFIT_NAMES[p.outfit as Outfit]}</button>
+        </div>` : ''}
       </div>`;
     });
     for (const b of st.bots) html += `<div class="card bot" style="--c:#${b.color.toString(16).padStart(6, '0')}"><img class="avatar" src="${previewImage({ color: b.color, hat: b.hat, face: b.face, outfit: b.outfit })}" alt="" /><div class="name">${esc(b.name)}</div><div class="dev">Computer</div></div>`;
     html += `</div>`;
     html += `<div class="problem">${esc(st.problem ?? '')}</div>`;
-    html += `<div class="hint">${this.clientLocal.size ? 'Your fighter: ◀ ▶ color/team · A hat · X face · Y outfit (keyboard: Space / F / R) · B leave' : 'Press a button on your controller (or Space) to join the match'} · More people on this computer can join too.</div>`;
+    html += `<div class="hint">${this.clientLocal.size ? 'Click your card (or ◀ ▶ · A · X · Y) to change your look · B leaves' : 'Press a button on your controller (or Space) to join the match'} · More people on this computer can join too.</div>`;
     html += `<button class="ui-clickable back-btn" data-act="net-leave">◀ Leave</button>`;
     const typing = keepTyping(el, 'data-netname');
     el.innerHTML = html;

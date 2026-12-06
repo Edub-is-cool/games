@@ -21,6 +21,10 @@ export interface ArenaInstance {
   indoor?: boolean;
   climbOut?: boolean; // bots that end up below the floor (subway tracks, outside the boxing ring) climb back up
   floorY?: number;    // height of the main floor (the boxing ring is raised)
+  waypoint?(from: THREE.Vector3, to: THREE.Vector3): THREE.Vector3 | null; // a spot to walk to first (The Recycler's bridges)
+  diggable?: boolean; // the floor breaks when kicked (Snow Spleef): bots kick more when close to someone
+  netState?(): number[];             // extra arena state for online players (Snow Spleef's broken blocks)
+  applyNetState?(a: number[]): void;
   duckNow?(p: THREE.Vector3): number; // non-zero (a hazard id) when a fighter here should lie flat right now (Rush Hour's signs)
   update(dt: number, t: number, fighters: Fighter[], fx: ArenaFx): void;
   dispose(): void;
@@ -905,114 +909,194 @@ function rectDist(p: THREE.Vector3, r: Rect) {
 }
 
 const recycler: ArenaDef = {
-  id: 'recycler', name: 'The Recycler', hazard: 'Three grinder pits in the floor',
+  id: 'recycler', name: 'The Recycler', hazard: 'Sticky grinders down the middle and all round the sides: cross on the bridges',
   sky: [0x2b2f3a, 0x4a5060, 0x3a3f4c],
   build(physics, scene) {
     const b = new Builder(physics, scene);
-    const W = 22, D = 15;
-    const ROLLER_Y = -1.45;  // roller centers: their tops are ~0.9 m below the floor, so you have to jump or climb out
-    const CHEW_TIME = 3.2;   // seconds on the rollers before you're pulled through (knocked out: twice as fast)
-    const pits: Rect[] = [
-      { x: 0, z: 0, w: 4.4, d: 2.6 },
-      { x: -7, z: -3.6, w: 3.2, d: 2.2 },
-      { x: 7, z: 2.8, w: 3.2, d: 2.2 },
+    const W = 24, D = 17;
+    // How the grinders work (like the sticky grinders of the genre): each grinder has two solid spiked
+    // rollers turning toward each other. They're sticky: anything touching them gets dragged along their
+    // surface toward the gap between them, and arms and legs get pulled down into it. Once your body
+    // reaches the gap you're pulled through and out. Until then you can escape: jump, or grab the edge,
+    // the wall or a friend and climb out.
+    // Layout: one long grinder down the middle and grinders along all four sides; two bridges cross the middle.
+    const ROLLER_Y = -1.25;  // roller centers (tops ~0.85 m below the floor)
+    const GAP = 0.45;        // space between the rollers: arms and legs fit, a body only gets pulled through
+    const SURF = 1.15;       // how fast the roller surface moves (m/s)
+    const SIDE = 2.0, MID = 2.4;
+    type Pit = Rect & { axis: 'x' | 'z' };
+    const middle: Pit = { x: 0, z: 0, w: W - 2 * SIDE, d: MID, axis: 'x' };
+    const pits: Pit[] = [
+      middle,
+      { x: 0, z: -(D / 2 - SIDE / 2), w: W, d: SIDE, axis: 'x' },
+      { x: 0, z: D / 2 - SIDE / 2, w: W, d: SIDE, axis: 'x' },
+      { x: -(W / 2 - SIDE / 2), z: 0, w: SIDE, d: D - 2 * SIDE, axis: 'z' },
+      { x: W / 2 - SIDE / 2, z: 0, w: SIDE, d: D - 2 * SIDE, axis: 'z' },
     ];
+    const BW = 3.0; // bridge width (wide enough that bots crossing it don't think they're at the edge)
+    const bridges = [-5, 5].map((x) => ({ x }));
     floorWithHoles(b, W, D, pits, patternTexture('#8a9099', '#80868f', 14, 0.015, 'tiles'));
     room(b, W, D, toyMaterial(0x6c7a89, { roughness: 0.85, clearcoat: 0 }), toyMaterial(0xf2a541));
-    const stripeTex = patternTexture('#ffcc00', '#222222', 12, 0.01, 'checker'); stripeTex.repeat.set(4, 0.3);
+    const stripeTex = patternTexture('#ffcc00', '#222222', 12, 0.01, 'checker'); stripeTex.repeat.set(10, 0.3);
     const stripe = toyMaterial(0xffffff, { map: stripeTex });
     const dark = toyMaterial(0x2a2d33, { clearcoat: 0 });
     const drumMat = toyMaterial(0x9aa3ad, { metalness: 0.7, roughness: 0.3 });
     const spikeMat = toyMaterial(0xd0d4da, { metalness: 0.8, roughness: 0.25 });
-    const rollers: { g: THREE.Group; dir: number }[] = [];
+    // Hazard stripes round the edge of the two floor halves.
+    const IW = W - 2 * SIDE, IZ0 = MID / 2, IZ1 = D / 2 - SIDE;
+    for (const s of [-1, 1]) {
+      const zc = s * (IZ0 + IZ1) / 2, dz = IZ1 - IZ0;
+      b.box(0, 0.02, s * (IZ0 + 0.15), IW, 0.05, 0.3, stripe, { collide: false, square: true });
+      b.box(0, 0.02, s * (IZ1 - 0.15), IW, 0.05, 0.3, stripe, { collide: false, square: true });
+      for (const sx of [-1, 1]) b.box(sx * (IW / 2 - 0.15), 0.02, zc, 0.3, 0.05, dz, stripe, { collide: false, square: true });
+    }
+    // Bridges over the middle grinder (steel grating with yellow edges).
+    const grate = toyMaterial(0x5d6673, { metalness: 0.6, roughness: 0.4 });
+    for (const br of bridges) {
+      b.box(br.x, -0.2, 0, BW, 0.4, MID + 0.3, grate, { outline: true });
+      for (const s of [-1, 1]) b.box(br.x + s * (BW / 2 - 0.1), 0.02, 0, 0.2, 0.05, MID + 0.3, stripe, { collide: false, square: true });
+    }
+    type Roller = { inner: THREE.Group; dir: number; pit: Pit; c: number; sz: number; rad: number; bodyY: number };
+    const rollers: Roller[] = [];
     const glows: THREE.PointLight[] = [];
     for (const pit of pits) {
-      // Hazard stripes around the pit and dark pit walls.
-      b.box(pit.x, 0.02, pit.z - pit.d / 2 - 0.15, pit.w + 0.6, 0.05, 0.3, stripe, { collide: false });
-      b.box(pit.x, 0.02, pit.z + pit.d / 2 + 0.15, pit.w + 0.6, 0.05, 0.3, stripe, { collide: false });
-      b.box(pit.x - pit.w / 2 - 0.15, 0.02, pit.z, 0.3, 0.05, pit.d, stripe, { collide: false });
-      b.box(pit.x + pit.w / 2 + 0.15, 0.02, pit.z, 0.3, 0.05, pit.d, stripe, { collide: false });
+      const L = pit.axis === 'x' ? pit.w : pit.d, Dd = pit.axis === 'x' ? pit.d : pit.w;
       // Solid pit walls: something to grab and climb out by.
       b.box(pit.x, -2, pit.z - pit.d / 2 - 0.1, pit.w + 0.4, 3, 0.2, dark, { square: true });
       b.box(pit.x, -2, pit.z + pit.d / 2 + 0.1, pit.w + 0.4, 3, 0.2, dark, { square: true });
       for (const sx of [-1, 1]) b.box(pit.x + sx * (pit.w / 2 + 0.1), -2, pit.z, 0.2, 3, pit.d, dark, { square: true });
-      // Two spiked rollers spinning toward each other. They're solid: you land on them, and they chew
-      // you down bit by bit (see update) while you try to climb out.
-      const off = pit.d * 0.24, rad = Math.min(0.55, pit.d * 0.21);
+      // Two spiked rollers running the length of the grinder, turning toward each other.
+      const off = Dd * 0.24, rad = off - GAP / 2;
       for (const sz of [-1, 1]) {
-        b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cylinder((pit.w - 0.2) / 2, rad)
-          .setRotation(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI / 2)))
-          .setTranslation(pit.x, ROLLER_Y, pit.z + sz * off).setFriction(0.3).setCollisionGroups(worldGroups()), physics.ground));
-        const g = new THREE.Group(); g.position.set(pit.x, ROLLER_Y, pit.z + sz * off);
-        const drum = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, pit.w - 0.2, 24), drumMat);
-        drum.rotation.z = Math.PI / 2; g.add(drum);
-        const rows = Math.max(3, Math.round(pit.w / 1.1));
+        const along = pit.axis === 'x';
+        const cx = along ? pit.x : pit.x + sz * off, cz = along ? pit.z + sz * off : pit.z;
+        b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cylinder((L - 0.2) / 2, rad)
+          .setRotation(new THREE.Quaternion().setFromEuler(along ? new THREE.Euler(0, 0, Math.PI / 2) : new THREE.Euler(Math.PI / 2, 0, 0)))
+          .setTranslation(cx, ROLLER_Y, cz).setFriction(0.3).setCollisionGroups(worldGroups()), physics.ground));
+        // Outer group turns the roller to lie along x or z; the inner group spins (about its own x).
+        const outer = new THREE.Group(); outer.position.set(cx, ROLLER_Y, cz); if (!along) outer.rotation.y = -Math.PI / 2;
+        const inner = new THREE.Group(); outer.add(inner);
+        const drum = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, L - 0.2, 20), drumMat);
+        drum.rotation.z = Math.PI / 2; inner.add(drum);
+        const rows = Math.max(3, Math.round(L / 1.1));
+        const spikes = new THREE.InstancedMesh(new THREE.ConeGeometry(0.08, 0.28, 6), spikeMat, rows * 8);
+        const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
         for (let i = 0; i < rows * 8; i++) {
-          const spike = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.28, 6), spikeMat);
-          const a = (i % 8) / 8 * Math.PI * 2, x = -pit.w / 2 + 0.4 + Math.floor(i / 8) * ((pit.w - 0.8) / (rows - 1));
-          spike.position.set(x, Math.cos(a) * (rad + 0.07), Math.sin(a) * (rad + 0.07)); spike.rotation.x = a; g.add(spike);
+          const a = (i % 8) / 8 * Math.PI * 2, x = -L / 2 + 0.4 + Math.floor(i / 8) * ((L - 0.8) / (rows - 1)) + ((i % 16) < 8 ? 0 : 0.25);
+          pos.set(x, Math.cos(a) * (rad + 0.07), Math.sin(a) * (rad + 0.07)); q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), a);
+          spikes.setMatrixAt(i, m4.compose(pos, q, one));
         }
-        b.add(g); rollers.push({ g, dir: sz });
+        inner.add(spikes);
+        b.add(outer);
+        // Across-the-grinder coordinate of this roller's center, and which side it's on.
+        // bodyY: how high a body rests when it's sunk into the gap between this pair of rollers
+        rollers.push({ inner, dir: along ? sz : -sz, pit, c: along ? cz : cx, sz, rad, bodyY: ROLLER_Y + Math.sqrt(Math.max(0, (rad + 0.3) ** 2 - off ** 2)) }); // (a side roller's local frame is turned, so its spin flips)
       }
-      const glow = new THREE.PointLight(0xff3b2f, 0, 6, 2); glow.position.set(pit.x, -0.3, pit.z); b.add(glow); glows.push(glow);
+      const glow = new THREE.PointLight(0xff3b2f, 0, 7, 2); glow.position.set(pit.x, -0.3, pit.z); b.add(glow); glows.push(glow);
     }
     // Shelves, bins and a platform to climb on.
-    const shelf = toyMaterial(0x3d7bd9);
-    b.box(-8.5, 1, -6, 3, 2, 1.2, shelf, { outline: true });
-    b.box(8.5, 0.6, -6, 2.4, 1.2, 1.4, toyMaterial(0x58b368), { outline: true });
-    b.box(-9.2, 0.45, 4.5, 1.6, 0.9, 1.6, toyMaterial(0xe0533b), { outline: true });
-    b.box(7, 1.3, 5.8, 4, 0.3, 2, toyMaterial(0x8d6e63), { outline: true });
-    for (const x of [5.3, 8.7]) b.box(x, 0.6, 5.8, 0.25, 1.2, 0.25, toyMaterial(0x5a4038));
-    b.crate(-4, 0.5, -4); b.crate(4.5, 0.5, -3.5); b.crate(-5, 0.5, 4.5, 0.8); b.barrel(3, 0.6, 4, 0x3a7bd5); b.barrel(-2.5, 0.6, 5);
-    const lamp = new THREE.PointLight(0xffe2b0, 30, 18, 1.6); lamp.position.set(0, 3.8, 0); b.add(lamp);
-    const edgeDist = (p: THREE.Vector3) => Math.min(...pits.map((r) => rectDist(p, r)));
-    const spawns = [...ringSpawns(30, 6.2), ...ringSpawns(20, 4.2), ...ringSpawns(12, 8.5)].filter((p) => edgeDist(p) > 1.3 && Math.abs(p.x) < W / 2 - 1 && Math.abs(p.z) < D / 2 - 1).slice(0, 15);
-    const inPit = new Map<number, number>();
+    b.box(-8, 1, -5.6, 3, 2, 1.2, toyMaterial(0x3d7bd9), { outline: true });
+    b.box(8, 0.6, -5.5, 2.4, 1.2, 1.4, toyMaterial(0x58b368), { outline: true });
+    b.box(-8.6, 0.45, 4.8, 1.6, 0.9, 1.6, toyMaterial(0xe0533b), { outline: true });
+    b.box(6.5, 1.3, 5.2, 4, 0.3, 1.8, toyMaterial(0x8d6e63), { outline: true });
+    for (const x of [4.8, 8.2]) b.box(x, 0.6, 5.2, 0.25, 1.2, 0.25, toyMaterial(0x5a4038));
+    b.crate(-3.5, 0.5, -4); b.crate(2, 0.5, -3.5); b.crate(-5, 0.5, 4, 0.8); b.barrel(2.5, 0.6, 3.5, 0x3a7bd5); b.barrel(-1.5, 0.6, 4.5);
+    for (const x of [-7, 0, 7]) { const lamp = new THREE.PointLight(0xffe2b0, 18, 16, 1.6); lamp.position.set(x, 3.8, 0); b.add(lamp); }
+    // Danger distance. On (or right next to) a bridge, the middle grinder only counts past the bridge's sides.
+    const bridgeAt = (p: THREE.Vector3) => bridges.find((br) => Math.abs(p.x - br.x) < BW / 2 && Math.abs(p.z) < MID / 2 + 1.5);
+    const edgeDist = (p: THREE.Vector3) => {
+      let d = Infinity;
+      for (const pit of pits) {
+        if (pit === middle) { const br = bridgeAt(p); d = Math.min(d, br ? BW / 2 - Math.abs(p.x - br.x) : rectDist(p, pit)); }
+        else d = Math.min(d, rectDist(p, pit));
+      }
+      return d;
+    };
+    const spawns = [...ringSpawns(30, 6.5), ...ringSpawns(20, 4.5), ...ringSpawns(16, 8)].filter((p) => edgeDist(p) > 1.3 && Math.abs(p.x) < W / 2 - 1 && Math.abs(p.z) < D / 2 - 1).slice(0, 15);
+    const grinding = new Map<number, number>(); // fighters being pulled through
+    const across = (pit: Pit, x: number, z: number) => (pit.axis === 'x' ? z : x);
+    const alongOff = (pit: Pit, x: number, z: number) => (pit.axis === 'x' ? x - pit.x : z - pit.z);
+    const pitLen = (pit: Pit) => (pit.axis === 'x' ? pit.w : pit.d);
+    const pitCenter = (pit: Pit) => (pit.axis === 'x' ? pit.z : pit.x);
+    const inPit = (pit: Pit, x: number, z: number, m = 0) => Math.abs(x - pit.x) < pit.w / 2 + m && Math.abs(z - pit.z) < pit.d / 2 + m;
     return {
       id: 'recycler', name: 'The Recycler', killY: -6, center: new THREE.Vector3(0, 0, 0), props: b.props, indoor: true, climbOut: true,
-      spawns, edgeDist, state: { chew: inPit },
+      spawns, edgeDist, state: { grinding },
+      // Bots cross the middle grinder on a bridge: head for the nearest one, then over to the other side.
+      waypoint: (from, to) => {
+        const fs = Math.sign(from.z), ts = Math.sign(to.z);
+        if (Math.abs(to.z) < MID / 2 || fs === ts) return null;
+        const br = bridges.reduce((a, c) => (Math.abs(c.x - from.x) + Math.abs(c.x - to.x) < Math.abs(a.x - from.x) + Math.abs(a.x - to.x) ? c : a));
+        if (Math.abs(from.x - br.x) > 0.5 && Math.abs(from.z) > MID / 2) return new THREE.Vector3(br.x, 0, fs * (MID / 2 + 0.9));
+        return new THREE.Vector3(br.x, 0, ts * (MID / 2 + 1.2));
+      },
       outMsg: (v, by) => (by ? `${by} fed ${v} to the grinder!` : `${v} fell in the grinder!`),
       update(dt, t, fighters, fx) {
-        for (const r of rollers) r.g.rotation.x += dt * 6 * r.dir;
-        const busy = pits.map(() => false);
+        for (const r of rollers) r.inner.rotation.x += dt * 6 * r.dir;
+        const busyAt: (THREE.Vector3 | null)[] = pits.map(() => null);
+        // Sticky rollers: every part touching one is dragged along its surface, toward the gap and down into it.
+        const stick = (rb: RAPIER.RigidBody, radius: number, mass: number, isBody: boolean, f: Fighter | null) => {
+          const t = rb.translation();
+          for (const ro of rollers) {
+            const pit = ro.pit;
+            if (Math.abs(alongOff(pit, t.x, t.z)) > pitLen(pit) / 2) continue;
+            const ry = t.y - ROLLER_Y, rc = across(pit, t.x, t.z) - ro.c, d = Math.hypot(ry, rc);
+            if (d > ro.rad + radius + 0.1) continue;
+            busyAt[pits.indexOf(pit)] = new THREE.Vector3(t.x, -0.3, t.z);
+            if (f) f.caughtT = 0.25; // the rollers have hold of us: no standing up on them
+            // Surface direction: over the top toward the gap, then down through it.
+            const nY = ry / d, nC = rc / d;
+            const tC = -ro.sz * nY, tY = ro.sz * nC;
+            const v = rb.linvel(), k = Math.min(1, 7 * dt);
+            const vA = pit.axis === 'x' ? v.x : v.z, vC = pit.axis === 'x' ? v.z : v.x;
+            const iA = -vA * mass * k * 0.5, iC = (tC * SURF - vC) * mass * k, iY = (tY * SURF - v.y) * mass * k;
+            rb.applyImpulse(pit.axis === 'x' ? { x: iA, y: iY, z: iC } : { x: iC, y: iY, z: iA }, true);
+            if (Math.random() < 0.15) fx.burst(new THREE.Vector3(t.x, t.y, t.z), f ? (Math.random() < 0.5 ? 0xffd27a : f.color) : 0xffd27a, 1);
+            // In the gap itself: arms and legs get pulled down hard; a body that reaches it is done for.
+            const cc = across(pit, t.x, t.z) - pitCenter(pit);
+            if (Math.abs(cc) < GAP / 2 + 0.15 && t.y < (isBody ? ro.bodyY + 0.2 : ROLLER_Y + ro.rad - 0.1)) {
+              if (isBody && f && !grinding.has(f.id)) {
+                grinding.set(f.id, pits.indexOf(pit));
+                for (const part of f.parts) for (let c = 0; c < part.rb.numColliders(); c++) part.rb.collider(c).setSensor(true); // through the rollers
+                fx.shake(0.5);
+              } else {
+                const pc = -cc * mass * 30 * dt;
+                rb.applyImpulse(pit.axis === 'x' ? { x: 0, y: -mass * 40 * dt, z: pc } : { x: pc, y: -mass * 40 * dt, z: 0 }, true);
+              }
+            }
+          }
+        };
         for (const f of fighters) {
           if (!f.alive || f.removed) continue;
-          const p = f.pos();
-          const k = pits.findIndex((pit) => Math.abs(p.x - pit.x) < pit.w / 2 + 0.1 && Math.abs(p.z - pit.z) < pit.d / 2 + 0.1 && p.y < 0.3);
-          // On the rollers: they drag you to the middle and down, and chew. Climb or jump out before the meter fills.
-          const onRollers = k >= 0 && f.parts.some((pt) => pt.rb.translation().y < ROLLER_Y + 0.85);
-          if (onRollers) {
-            const pit = pits[k];
-            busy[k] = true;
-            const n = (inPit.get(f.id) ?? 0) + dt * (f.isKO() ? 2 : 1);
-            inPit.set(f.id, n);
-            const bite = 1 + n / CHEW_TIME; // the pull gets stronger the longer you're in
+          const gi = grinding.get(f.id);
+          if (gi !== undefined) {
+            // Being pulled through: down between the rollers, then out.
+            const pit = pits[gi];
             for (const part of f.parts) {
-              const tp = part.rb.translation();
-              part.rb.applyImpulse({ x: (Math.random() - 0.5) * part.mass * 6 * dt, y: -part.mass * 12 * bite * dt, z: (pit.z - tp.z) * part.mass * 14 * dt }, true);
+              const t = part.rb.translation();
+              part.rb.setLinvel({ x: (pit.x - t.x) * (pit.axis === 'x' ? 0 : 4), y: -1.6, z: (pit.z - t.z) * (pit.axis === 'x' ? 4 : 0) }, true);
             }
-            if (Math.random() < 0.6) fx.burst(new THREE.Vector3(p.x, ROLLER_Y + 0.6, p.z), Math.random() < 0.5 ? 0xffd27a : f.color, 1);
-            if (Math.random() < dt * 3) fx.shake(0.12);
-            const left = Math.max(0, 1 - n / CHEW_TIME), bars = Math.ceil(left * 5);
-            f.setBadge('⚙️' + '▮'.repeat(bars) + '▯'.repeat(5 - bars));
-            if (n >= CHEW_TIME) {
-              fx.burst(new THREE.Vector3(p.x, 0.3, p.z), f.color, 30); fx.shake(0.6); f.setBadge(null);
-              fx.eliminate(f, 'grind'); inPit.delete(f.id);
+            const p = f.pos();
+            if (Math.random() < 0.7) fx.burst(new THREE.Vector3(p.x, ROLLER_Y + 0.3, p.z), Math.random() < 0.5 ? 0xffd27a : f.color, 2);
+            if (Math.random() < dt * 6) fx.shake(0.2);
+            busyAt[gi] = new THREE.Vector3(p.x, -0.3, p.z);
+            if (p.y < ROLLER_Y - 0.9) {
+              fx.burst(new THREE.Vector3(p.x, 0.3, p.z), f.color, 30); fx.shake(0.6);
+              grinding.delete(f.id);
+              fx.eliminate(f, 'grind');
             }
-          } else if (inPit.has(f.id)) {
-            // Out of the rollers' reach: the meter drains again.
-            const n = inPit.get(f.id)! - dt * 1.5;
-            if (n <= 0 || k < 0) { inPit.delete(f.id); f.setBadge(null); }
-            else { inPit.set(f.id, n); f.setBadge('⚙️' + '▮'.repeat(Math.ceil((1 - n / CHEW_TIME) * 5)) + '▯'.repeat(5 - Math.ceil((1 - n / CHEW_TIME) * 5))); }
+            continue;
           }
+          if (f.pos().y < 0.6 && pits.some((pt) => inPit(pt, f.pos().x, f.pos().z, 0.5))) for (const part of f.parts) stick(part.rb, part.radius, part.mass, part === f.body, f);
         }
-        glows.forEach((g, i) => (g.intensity = busy[i] ? 25 : 0));
-        // Props that fall in get chewed for a moment, then spat back out.
+        for (const id of [...grinding.keys()]) if (!fighters.some((f) => f.id === id && f.alive)) grinding.delete(id);
+        glows.forEach((g, i) => { const at = busyAt[i]; g.intensity = at ? 25 : 0; if (at) g.position.copy(at); });
+        // Props get dragged in too: once one sits in a grinder for a moment it's chewed up and a new one drops in.
         for (const pr of b.props) {
           const tp = pr.rb.translation();
-          if (tp.y < -0.3) {
-            pr.rb.applyImpulse({ x: (Math.random() - 0.5) * pr.rb.mass() * 0.3, y: Math.random() * pr.rb.mass() * 0.25, z: 0 }, true);
-            if (Math.random() < dt / 1.5 || tp.y < ROLLER_Y - 1) { pr.rb.setTranslation({ x: 0, y: 3, z: 5.5 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); }
+          if (tp.y < -0.2) {
+            stick(pr.rb, 0.35, pr.rb.mass(), false, null);
+            if (Math.random() < dt / 1.2 || tp.y < ROLLER_Y - 1) { fx.burst(new THREE.Vector3(tp.x, 0, tp.z), 0xc98a4b, 10); pr.rb.setTranslation({ x: Math.random() < 0.5 ? -3 : 3, y: 3, z: Math.random() < 0.5 ? -4 : 4 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); }
           }
         }
       },
@@ -2245,4 +2329,136 @@ const highway: ArenaDef = {
   },
 };
 
-export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, highway, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring];
+
+// ---------------- 16. Snow Spleef (break the floor under everyone else) ----------------
+
+const spleef: ArenaDef = {
+  id: 'spleef', name: 'Snow Spleef', hazard: 'Kick the snow blocks to break them: drop everyone through both floors!',
+  sky: [0x7fb2e5, 0xe8f3ff, 0xd4e6f7],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const TILE = 1.5, TH = 0.5, GAPT = 0.04;
+    const layers = [{ n: 9, y: 0 }, { n: 7, y: -5 }]; // top floor 13.5 m square, a smaller one 5 m below
+    const snowTex = patternTexture('#f4f9ff', '#e6f0fb', 4, 0.05, 'checker');
+    const snow = toyMaterial(0xffffff, { map: snowTex, roughness: 0.8, clearcoat: 0.15 });
+    const crackTex = canvasTex(128, 128, (g) => {
+      g.fillStyle = '#d9e8f7'; g.fillRect(0, 0, 128, 128);
+      g.strokeStyle = '#7c98b8'; g.lineWidth = 4; g.lineCap = 'round';
+      for (const [x0, y0] of [[64, 64], [60, 70]]) {
+        for (let k = 0; k < 4; k++) {
+          g.beginPath(); g.moveTo(x0, y0); let x = x0, y = y0; const a0 = k * 1.6 + 0.4;
+          for (let s = 0; s < 4; s++) { x += Math.cos(a0 + (Math.random() - 0.5)) * 16; y += Math.sin(a0 + (Math.random() - 0.5)) * 16; g.lineTo(x, y); }
+          g.stroke();
+        }
+      }
+    });
+    const cracked = toyMaterial(0xffffff, { map: crackTex, roughness: 0.85, clearcoat: 0.1 });
+    const geo = new RoundedBoxGeometry(TILE - GAPT, TH, TILE - GAPT, 3, 0.1);
+    type Tile = { mesh: THREE.Mesh; col: RAPIER.Collider | null; x: number; y: number; z: number; layer: number; state: number; fallT: number; hitCd: number };
+    const tiles: Tile[] = [];
+    layers.forEach((L, li) => {
+      for (let i = 0; i < L.n; i++) for (let j = 0; j < L.n; j++) {
+        const x = (i - (L.n - 1) / 2) * TILE, z = (j - (L.n - 1) / 2) * TILE, y = L.y - TH / 2;
+        const mesh = new THREE.Mesh(geo, snow); mesh.position.set(x, y, z); mesh.castShadow = true; mesh.receiveShadow = true; b.add(mesh);
+        const col = physics.world.createCollider(RAPIER.ColliderDesc.cuboid(TILE / 2, TH / 2, TILE / 2).setTranslation(x, y, z).setFriction(0.8).setCollisionGroups(worldGroups()), physics.ground);
+        b.colliders.push(col);
+        tiles.push({ mesh, col, x, y, z, layer: li, state: 0, fallT: 0, hitCd: 0 });
+      }
+    });
+    // Frames round each floor (just for show) and icy pillars holding them up.
+    const ice = toyMaterial(0x9fd3f5, { roughness: 0.25, metalness: 0.1, clearcoat: 0.8 });
+    layers.forEach((L) => {
+      const w = L.n * TILE;
+      for (const s of [-1, 1]) {
+        b.box(0, L.y - 0.35, s * (w / 2 + 0.2), w + 0.8, 0.3, 0.4, ice, { collide: false });
+        b.box(s * (w / 2 + 0.2), L.y - 0.35, 0, 0.4, 0.3, w, ice, { collide: false });
+      }
+      for (const [cx, cz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        const p = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.45, 6, 12), ice); p.position.set(cx * (w / 2 + 0.2), L.y - 3.4, cz * (w / 2 + 0.2)); b.add(p);
+      }
+    });
+    // Snowy peaks all around, far below and away.
+    const rock = toyMaterial(0x8a96a8, { roughness: 1, clearcoat: 0 }), cap = toyMaterial(0xffffff, { roughness: 0.9, clearcoat: 0 });
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 + 0.2, r = 34 + (i % 3) * 8, h = 16 + (i % 4) * 6;
+      const m = new THREE.Mesh(new THREE.ConeGeometry(9 + (i % 3) * 2, h, 7), rock); m.position.set(Math.cos(a) * r, -20 + h / 2, Math.sin(a) * r * 0.8 - 10); b.add(m);
+      const c = new THREE.Mesh(new THREE.ConeGeometry((9 + (i % 3) * 2) * 0.38, h * 0.38, 7), cap); c.position.set(m.position.x, m.position.y + h * 0.31, m.position.z); b.add(c);
+    }
+    b.ball(-2, 0.6, 1.5, 0xffffff); b.ball(3, 0.6, -2, 0xffffff);
+
+    const setState = (t: Tile, s: number) => {
+      if (t.state === s) return;
+      t.state = s;
+      if (s === 1) t.mesh.material = cracked;
+      if (s === 2) {
+        t.fallT = 0.0001;
+        if (t.col) { physics.world.removeCollider(t.col, true); t.col = null; }
+      }
+    };
+    const hitTile = (t: Tile, fx: ArenaFx) => {
+      if (t.state === 2 || t.hitCd > 0) return;
+      t.hitCd = 0.25;
+      fx.burst(new THREE.Vector3(t.x, t.y + TH / 2 + 0.1, t.z), 0xffffff, t.state === 0 ? 5 : 12);
+      setState(t, t.state + 1);
+      if (t.state === 2) fx.sound('crush');
+    };
+    const tileAt = (x: number, z: number, layer: number) => {
+      const L = layers[layer], half = (L.n * TILE) / 2;
+      if (Math.abs(x) >= half || Math.abs(z) >= half) return null;
+      const i = Math.floor((x + half) / TILE), j = Math.floor((z + half) / TILE);
+      return tiles[(layer ? layers[0].n * layers[0].n : 0) + i * L.n + j];
+    };
+    const layerOf = (y: number) => (y > -2.5 ? 0 : 1);
+    // Danger distance: how far to the nearest hole (a broken block or the edge of the floor you're on).
+    const edgeDist = (p: THREE.Vector3) => {
+      const li = layerOf(p.y), L = layers[li];
+      let d = -rectDist(p, { x: 0, z: 0, w: L.n * TILE, d: L.n * TILE });
+      for (const t of tiles) if (t.layer === li && t.state === 2) d = Math.min(d, rectDist(p, { x: t.x, z: t.z, w: TILE, d: TILE }));
+      return d;
+    };
+    let crumbleT = 0, crumbled = false;
+    const spawns = ringSpawns(15, 4.5, 0.1);
+    return {
+      id: 'spleef', name: 'Snow Spleef', killY: -12, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns, edgeDist, diggable: true, state: { tiles },
+      outMsg: (v, by) => (by ? `${by} spleefed ${v}!` : `${v} fell through the floor!`),
+      netState: () => tiles.map((t) => t.state),
+      applyNetState: (a) => { a.forEach((s, i) => { const t = tiles[i]; if (t) setState(t, s); }); },
+      update(dt, t, fighters, fx) {
+        // Kicks (and low punches / headbutts) break the block in front of you: one hit cracks it, the next breaks it.
+        for (const f of fighters) for (const sp of f.strikePoints()) {
+          const li = layerOf(sp.y), tile = tileAt(sp.x, sp.z, li);
+          if (tile && tile.state < 2 && sp.y < tile.y + TH / 2 + 0.95) hitTile(tile, fx);
+        }
+        // Later in the round the floor starts crumbling by itself, faster and faster.
+        const rt = fx.roundTime();
+        if (rt > 45) {
+          if (!crumbled) { crumbled = true; if (fighters.length) fx.announce('❄️ The snow is starting to crumble!'); }
+          crumbleT -= dt;
+          if (crumbleT <= 0) {
+            crumbleT = Math.max(0.35, 1.6 - (rt - 45) / 30);
+            const left = tiles.filter((x) => x.state < 2);
+            if (left.length) hitTile(left[Math.floor(Math.random() * left.length)], fx);
+          }
+        } else crumbled = false;
+        for (const tl of tiles) {
+          tl.hitCd -= dt;
+          if (tl.state === 1) tl.mesh.position.x = tl.x + Math.sin(t * 40 + tl.z) * 0.012; // cracked blocks shiver
+          if (tl.fallT > 0) {
+            tl.fallT += dt;
+            tl.mesh.position.set(tl.x, tl.y - tl.fallT * tl.fallT * 9, tl.z);
+            tl.mesh.rotation.set(tl.fallT * 1.5, 0, tl.fallT * 0.8);
+            if (tl.fallT > 1.2) { tl.mesh.visible = false; tl.fallT = 0; }
+          }
+        }
+        for (const pr of b.props) {
+          const tp = pr.rb.translation();
+          if (tp.y < -11) { pr.rb.setTranslation({ x: 0, y: 3, z: 0 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); }
+        }
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, highway, spleef, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring];

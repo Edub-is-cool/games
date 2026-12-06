@@ -21,7 +21,8 @@ export function buildSnapshot(m: Match): ArrayBuffer {
   const fighters = m.fighters.filter((f) => !f.removed);
   const props = m.arena.props;
   const movers = m.arena.movers ?? [];
-  const out = new Float32Array(4 + fighters.length * 44 + props.length * 7 + movers.length * 7);
+  const extra = m.arena.netState?.() ?? [];
+  const out = new Float32Array(5 + fighters.length * 44 + props.length * 7 + movers.length * 7 + extra.length);
   let o = 0;
   out[o++] = m.simT;
   out[o++] = fighters.length;
@@ -45,10 +46,12 @@ export function buildSnapshot(m: Match): ArrayBuffer {
     out[o++] = mv.position.x; out[o++] = mv.position.y; out[o++] = mv.position.z;
     out[o++] = mv.quaternion.x; out[o++] = mv.quaternion.y; out[o++] = mv.quaternion.z; out[o++] = mv.quaternion.w;
   }
+  out[o++] = extra.length; // extra arena state (e.g. which spleef blocks are broken)
+  for (const v of extra) out[o++] = v;
   return out.buffer;
 }
 
-interface Snap { at: number; simT: number; fighters: Map<number, { flags: number; parts: Float32Array }>; props: Float32Array[]; movers: Float32Array[]; }
+interface Snap { at: number; simT: number; fighters: Map<number, { flags: number; parts: Float32Array }>; props: Float32Array[]; movers: Float32Array[]; extra: number[]; }
 
 function parse(buf: ArrayBuffer): Snap {
   const d = new Float32Array(buf);
@@ -67,7 +70,9 @@ function parse(buf: ArrayBuffer): Snap {
   const nm = o < d.length ? d[o++] : 0;
   const movers: Float32Array[] = [];
   for (let i = 0; i < nm; i++) { movers.push(d.slice(o, o + 7)); o += 7; }
-  return { at: performance.now(), simT, fighters, props, movers };
+  const ne = o < d.length ? d[o++] : 0;
+  const extra = Array.from(d.slice(o, o + ne));
+  return { at: performance.now(), simT, fighters, props, movers, extra };
 }
 
 class FighterView {
@@ -201,6 +206,8 @@ export class NetView {
     }
     // Moving parts of the arena (press, hatch, rafts, fans, water) follow the host's clock.
     this.arena.update(dt, this.simT, [], this.noFx);
+    const latest = this.snaps[this.snaps.length - 1];
+    if (latest?.extra.length) this.arena.applyNetState?.(latest.extra);
     // Sharks go where the host says (after the arena's own update so ours aren't overwritten).
     const mv = this.arena.movers ?? [];
     if (a && b) {

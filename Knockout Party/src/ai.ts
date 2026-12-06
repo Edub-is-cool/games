@@ -8,9 +8,9 @@ export type Difficulty = 'easy' | 'normal' | 'hard';
 // Bots hesitate, miss and wander so people can keep up with them.
 // power = damage dealt, sprint = whether they run, pause = chance per second to stop and hang back.
 const TUNING = {
-  easy:   { dumb: 0.25, throwPower: 0.55, throwAim: 0.7, react: 0.85, punchGap: 1.6, grabChance: 0.1, aim: 0.45, headbutt: 0, power: 0.6, sprint: false, pause: 0.5 },
-  normal: { dumb: 0.11, throwPower: 0.7, throwAim: 0.5, react: 0.5,  punchGap: 1.0, grabChance: 0.25, aim: 0.7, headbutt: 0.06, power: 0.8, sprint: true, pause: 0.3 },
-  hard:   { dumb: 0.04, throwPower: 0.85, throwAim: 0.3, react: 0.28, punchGap: 0.6, grabChance: 0.45, aim: 0.9, headbutt: 0.18, power: 1, sprint: true, pause: 0.12 },
+  easy:   { dumb: 0.12, throwPower: 0.55, throwAim: 0.7, react: 0.85, punchGap: 1.6, grabChance: 0.1, aim: 0.45, headbutt: 0, power: 0.6, sprint: false, pause: 0.5 },
+  normal: { dumb: 0.05, throwPower: 0.7, throwAim: 0.5, react: 0.5,  punchGap: 1.0, grabChance: 0.25, aim: 0.7, headbutt: 0.06, power: 0.8, sprint: true, pause: 0.3 },
+  hard:   { dumb: 0.02, throwPower: 0.85, throwAim: 0.3, react: 0.28, punchGap: 0.6, grabChance: 0.45, aim: 0.9, headbutt: 0.18, power: 1, sprint: true, pause: 0.12 },
 };
 
 type Antic = 'none' | 'yolo' | 'edgewalk' | 'flail' | 'charge' | 'lap';
@@ -34,6 +34,7 @@ export class Bot {
   antic: Antic = 'none';
   anticT = 0;
   anticDir = new THREE.Vector3(1, 0, 0);
+  anticBrake = true; // most charges stop at the edge; only some go over
   carryLimit = 1.5 + Math.random() * 3; // bots sometimes throw too early and miss
   duckFor = 0;      // which hazard (arena.duckNow id) this bot last decided about
   duckMiss = false; // ...and whether it forgot to duck for it
@@ -102,12 +103,12 @@ export class Bot {
 
     // Someone knocked out close by? That's the moment to grab them: no stunts or hanging back now.
     const koNear = fighters.some((o) => o !== f && o.alive && !o.removed && o.team !== f.team && o.isKO() && o.pos().distanceTo(me) < 5);
-    if (koNear) { this.antic = 'none'; this.pauseT = 0; }
+    if (koNear) { this.antic = 'none'; this.pauseT = 0; if (!this.target?.isKO()) this.think = Math.min(this.think, 0.1); } // and notice them right away
     // Dumb, risky stunts now and then (more often on lower difficulties).
     else if (this.antics(dt, fighters, arena, T.dumb)) return;
 
-    // Never stay on a bot while a human enemy is still in the round.
-    if (this.target?.isBot && fighters.some((o) => !o.isBot && o.alive && !o.removed && o.team !== f.team)) this.think = 0;
+    // Chasing a bot that's wandered off while a human is still around? Think again soon (bots prefer people).
+    if (this.target?.isBot && this.target.pos().distanceTo(me) > 3 && this.think > 0.3 && fighters.some((o) => !o.isBot && o.alive && !o.removed && o.team !== f.team)) this.think = 0.3;
     this.think -= dt;
     if (this.think <= 0) {
       this.think = (T.react / this.boost) * (0.7 + Math.random() * 0.6);
@@ -156,6 +157,8 @@ export class Bot {
       this.close = d < (this.target.isDown() ? 0.9 : 1.15);
       sprint = d > 4;
       // Is there water/void between us and them? Jump short gaps; go round through the middle if it's too wide.
+      const wp = arena.waypoint?.(me, tp);
+      if (wp) { goal = wp; this.close = false; }
       const path = pathTo(arena, me, tp);
       if (path === 'blocked' && me.distanceTo(arena.center) > 2) goal = arena.center.clone();
       if (path === 'gap') sprint = true;
@@ -180,7 +183,7 @@ export class Bot {
           if (this.punchT <= 0) {
             this.punchT = (T.punchGap / this.boost) * (0.7 + Math.random() * 0.6);
             if (Math.random() < T.headbutt) inp.headbutt = true;
-            else if (Math.random() < 0.15) inp.kick = true;
+            else if (Math.random() < (arena.diggable ? 0.55 : 0.15)) inp.kick = true; // on Snow Spleef, kicking breaks the floor under them
             else if (Math.random() < 0.5) inp.armL = !inp.armL; else inp.armR = !inp.armR;
             if (Math.random() < T.grabChance * 0.2) { this.plan = 'grab'; this.planT = 0; }
           } else if (this.punchT < T.punchGap * 0.5) { inp.armL = false; inp.armR = false; }
@@ -238,6 +241,7 @@ export class Bot {
       this.antic = pick[Math.floor(Math.random() * pick.length)];
       this.anticT = 1.5 + Math.random() * 2;
       this.anticDir.set(Math.random() - 0.5, 0, Math.random() - 0.5).normalize();
+      this.anticBrake = Math.random() < 0.8;
     }
     this.anticT -= dt;
     if (this.anticT <= 0 || f.isHolding()) { this.antic = 'none'; return false; }
@@ -249,7 +253,7 @@ export class Bot {
         // Wander right up to the danger and goof around there.
         const out = safeDir(arena, me).multiplyScalar(-1);
         if (edge > 0.5) go(out);
-        else { go(out.multiplyScalar(0.2)); if (Math.random() < dt * 2) inp.jump = true; inp.armL = Math.random() < 0.5; inp.armR = Math.random() < 0.5; }
+        else { go(out.multiplyScalar(0.2)); if (Math.random() < dt * 0.6) inp.jump = true; inp.armL = Math.random() < 0.5; inp.armR = Math.random() < 0.5; }
         return true;
       }
       case 'flail':
@@ -258,7 +262,8 @@ export class Bot {
         if (Math.random() < dt * 1.5) inp.jump = true;
         return true;
       case 'charge':
-        // Sprint flat out in one direction, headbutting the air, edge or no edge.
+        // Sprint flat out in one direction, headbutting the air. Usually skids to a stop at the edge; sometimes doesn't.
+        if (this.anticBrake && edge < 1.6) { this.antic = 'none'; return false; }
         go(this.anticDir, true);
         if (Math.random() < dt * 1.2) inp.headbutt = true;
         return true;
@@ -285,14 +290,18 @@ export class Bot {
   private pickTarget(fighters: Fighter[]) {
     const me = this.f.pos();
     let best: Fighter | null = null, bestScore = Infinity;
-    // Human players always come first: only fight other bots when no human enemy is left.
+    // Bots prefer people a lot, but a bot right next to them (or one that just hit them) gets a fight too.
     const enemies = fighters.filter((o) => o !== this.f && o.alive && !o.removed && o.team !== this.f.team);
-    const humans = enemies.filter((o) => !o.isBot);
-    for (const o of humans.length ? humans : enemies) {
-      let score = o.pos().distanceTo(me);
+    for (const o of enemies) {
+      const dist = o.pos().distanceTo(me);
+      let score = dist;
+      if (!o.isBot) score *= 0.3;                              // people first...
+      else if (dist < 1.3) score *= 0.6;                       // ...but not if a bot's in your face
+      if (this.f.lastHitBy === o && this.f.sinceHit < 1.2) score *= 0.6; // hit back (briefly)
       score /= 1 + 0.3 * Math.max(0, this.winsOf(o) - this.winsOf(this.f)); // gang up on whoever's ahead
-      if (o.isDown()) score *= 0.55; // go after anyone on the ground
-      if (o === this.target) score *= 0.75; // stick with the current target a bit
+      if (o.isKO()) score *= 0.1;                  // knocked out (bot or person): grab them and throw them off, before anyone still standing
+      else if (o.isDown()) score *= 0.55;          // lying down: go after them
+      if (o === this.target) score *= o.isBot ? 0.9 : 0.75; // stick with the current target a bit (less so with bots)
       if (score < bestScore) { bestScore = score; best = o; }
     }
     if (best !== this.target) this.side = Math.random() * Math.PI * 2;

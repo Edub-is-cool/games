@@ -6,7 +6,7 @@ import { Match, MatchConfig, Mode, RosterEntry, TEAM_COLORS, TEAM_NAMES, esc } f
 import { Renderer, Quality } from './render';
 import { ARENAS } from './arenas';
 import type { Difficulty } from './ai';
-import { HATS, FACES, OUTFITS, HAT_NAMES, FACE_NAMES, OUTFIT_NAMES, Hat, Face, Outfit, previewImage } from './cosmetics';
+import { HATS, FACES, OUTFITS, BOTTOMS, SLOTS, SlotKey, Hat, Face, Outfit, Bottom, Gloves, Suit, Facial, previewImage } from './cosmetics';
 import { sfx, setSfx, sfxOn } from './sfx';
 import { NetHost, NetClient, Msg, packInput, findPublicGames } from './net';
 import { NetView, buildSnapshot } from './netview';
@@ -22,14 +22,14 @@ const BOT_NAMES = ['Bonkers', 'Wobbles', 'Noodle', 'Biscuit', 'Pudding', 'Turbo'
 const MAX = 8;
 const SUGGEST_EMAIL = 'ephraim.wahlstedt@icloud.com'; // where Recommendations go (visible in the page)
 
-interface LobbyPlayer { deviceId: string; remote?: string; name: string; custom: boolean; color: number; team: number; hat: Hat; face: Face; outfit: Outfit; row: number; }
+interface LobbyPlayer { deviceId: string; remote?: string; name: string; custom: boolean; color: number; team: number; hat: Hat; face: Face; outfit: Outfit; bottom: Bottom; gloves: Gloves; suit: Suit; facial: Facial; slot: number; row: number; }
 
 // Each computer player always gets the same look.
-const BOT_LOOKS: { hat: Hat; face: Face; outfit: Outfit }[] = [
-  { hat: 'cowboy', face: 'grin', outfit: 'scarf' }, { hat: 'propeller', face: 'surprised', outfit: 'overalls' },
-  { hat: 'chef', face: 'happy', outfit: 'bowtie' }, { hat: 'viking', face: 'angry', outfit: 'belt' },
-  { hat: 'flower', face: 'sleepy', outfit: 'stripes' }, { hat: 'tophat', face: 'cool', outfit: 'cape' },
-  { hat: 'headphones', face: 'grin', outfit: 'none' }, { hat: 'beanie', face: 'happy', outfit: 'stripes' },
+const BOT_LOOKS: { hat: Hat; face: Face; outfit: Outfit; bottom: Bottom; gloves: Gloves; suit: Suit; facial?: Facial }[] = [
+  { hat: 'cowboy', face: 'grin', outfit: 'scarf', bottom: 'jeans', gloves: 'driving', suit: 'none', facial: 'handlebar' }, { hat: 'propeller', face: 'surprised', outfit: 'overalls', bottom: 'none', gloves: 'none', suit: 'none' },
+  { hat: 'chef', face: 'happy', outfit: 'apron', bottom: 'cargo', gloves: 'oven', suit: 'none', facial: 'mustache' }, { hat: 'none', face: 'angry', outfit: 'none', bottom: 'none', gloves: 'none', suit: 'shark' },
+  { hat: 'flower', face: 'sleepy', outfit: 'stripes', bottom: 'skirt', gloves: 'none', suit: 'none' }, { hat: 'tophat', face: 'cool', outfit: 'tux', bottom: 'none', gloves: 'cartoon', suit: 'none' },
+  { hat: 'none', face: 'grin', outfit: 'none', bottom: 'none', gloves: 'none', suit: 'bear' }, { hat: 'bucket', face: 'happy', outfit: 'hawaiian', bottom: 'trunks', gloves: 'none', suit: 'none', facial: 'beard' },
 ];
 const cycle = <T,>(list: T[], v: T, dir = 1) => list[(list.indexOf(v) + dir + list.length) % list.length];
 
@@ -362,9 +362,11 @@ export class UI {
         if (p) this.changeMine(p, 1);
         break;
       }
-      case 'hat': case 'face': case 'outfit': {
+      case 'look': {
+        // Clicking a costume row: select that slot and change it.
         const p = this.players.find((x) => x.deviceId === el.dataset.dev);
-        if (p) this.cycleLook(p, act, Number(el.dataset.dir || 1));
+        const k = el.dataset.slot as SlotKey;
+        if (p) { p.slot = Math.max(0, SLOTS.findIndex((x) => x.key === k)); this.cycleLook(p, k, Number(el.dataset.dir || 1)); }
         break;
       }
       case 'leave': this.leave(el.dataset.dev!); break;
@@ -430,11 +432,12 @@ export class UI {
         dirty = true;
       }
       if (d.select && d.layout) { setLayout(d, cycle(PAD_LAYOUTS, d.layout)); sfx.click(); dirty = true; }
-      if (d.menu.x) { this.cycleLook(p, 'face', 1, false); sfx.click(); dirty = true; }
-      if (d.menu.y) { this.cycleLook(p, 'outfit', 1, false); sfx.click(); dirty = true; }
+      // Costume: Y picks the next slot (head, face, top, bottom, gloves, suit), A / X change it forward / back.
+      if (d.menu.x) { this.cycleLook(p, SLOTS[p.slot].key, -1, false); sfx.click(); dirty = true; }
+      if (d.menu.y) { p.slot = (p.slot + 1) % SLOTS.length; sfx.click(); dirty = true; }
       if (d.menu.confirm) {
         if (row === 'start') { this.startMatch(); return; }
-        if (row === 'me') { this.cycleLook(p, 'hat', 1, false); sfx.click(); dirty = true; }
+        if (row === 'me') { this.cycleLook(p, SLOTS[p.slot].key, 1, false); sfx.click(); dirty = true; }
         else { this.changeSetting(row, 1); dirty = true; }
       }
     }
@@ -451,7 +454,7 @@ export class UI {
     const n = this.players.length;
     // The first player on this computer is the account owner: they get the account's name.
     const owner = !remote && !this.players.some((p) => !p.remote) && this.accounts.acct?.name;
-    this.players.push({ deviceId, remote, name: owner || '', custom: !!owner, color, team, hat: HATS[n % HATS.length], face: FACES[n % FACES.length], outfit: OUTFITS[(n * 3) % OUTFITS.length], row: 0 });
+    this.players.push({ deviceId, remote, name: owner || '', custom: !!owner, color, team, hat: HATS[n % HATS.length], face: FACES[n % FACES.length], outfit: OUTFITS[(n * 3 + 1) % OUTFITS.length], bottom: BOTTOMS[(n + 1) % BOTTOMS.length], gloves: 'none', suit: 'none', facial: 'none', slot: 0, row: 0 });
     this.bots = Math.min(this.bots, MAX - this.players.length);
     sfx.join();
   }
@@ -475,9 +478,8 @@ export class UI {
   }
 
   private cycleLook(p: LobbyPlayer, what: string, dir: number, render = true) {
-    if (what === 'hat') p.hat = cycle(HATS, p.hat, dir);
-    if (what === 'face') p.face = cycle(FACES, p.face, dir);
-    if (what === 'outfit') p.outfit = cycle(OUTFITS, p.outfit, dir);
+    const slot = SLOTS.find((x) => x.key === what);
+    if (slot) (p as any)[slot.key] = cycle(slot.items as string[], (p as any)[slot.key], dir);
     if (render) this.renderLobby();
   }
 
@@ -530,7 +532,7 @@ export class UI {
   }
 
   private buildRoster(): RosterEntry[] {
-    const roster: RosterEntry[] = this.players.map((p) => { const pw = this.powersOf(p); return { name: this.nameOf(p), color: p.color, team: p.team, isBot: false, deviceId: p.deviceId, hat: p.hat, face: p.face, outfit: p.outfit, royal: !!pw?.royal, strongGrip: !!pw?.grip }; });
+    const roster: RosterEntry[] = this.players.map((p) => { const pw = this.powersOf(p); return { name: this.nameOf(p), color: p.color, team: p.team, isBot: false, deviceId: p.deviceId, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial, royal: !!pw?.royal, strongGrip: !!pw?.grip }; });
     const used = new Set(roster.map((e) => e.color));
     const bt = this.botTeams();
     for (let i = 0; i < this.bots; i++) {
@@ -621,9 +623,9 @@ export class UI {
     // The hat / face / outfit buttons, if every local player uses the same ones; otherwise each card shows its own.
     const local = this.players.filter((p) => !p.remote).map((p) => this.lookKeys(p.deviceId));
     const same = local.length > 0 && local.every((k) => k.hat === local[0].hat && k.face === local[0].face && k.outfit === local[0].outfit);
-    const chip = (k: 'hat' | 'face' | 'outfit', what: string) => `<span class="chip">${same ? `<kbd>${local[0][k]}</kbd>` : ''}${what}</span>`;
+    const chip = (k: 'hat' | 'face' | 'outfit', what: string) => `<span class="chip">${same ? `<kbd>${local[0][k]}</kbd>` : ''}${what}</span>`; // hat key = change, face key = back, outfit key = next part
     html += `<div class="row me-row" data-row="me"><span class="lbl">Your fighter</span><span class="chips">${
-      this.cfg.mode === 'horde' ? '<span class="chip">Everyone is blue</span>' : `<span class="chip">◀ ▶ ${this.cfg.mode === 'crews' ? 'team' : 'color'}</span>`}${chip('hat', 'hat')}${chip('face', 'face')}${chip('outfit', 'outfit')}</span><span class="cursors">${cursorsOn('me')}</span></div>`;
+      this.cfg.mode === 'horde' ? '<span class="chip">Everyone is blue</span>' : `<span class="chip">◀ ▶ ${this.cfg.mode === 'crews' ? 'team' : 'color'}</span>`}${chip('outfit', 'next part')}${chip('hat', 'change')}${chip('face', 'back')}</span><span class="cursors">${cursorsOn('me')}</span></div>`;
     html += setting('mode', 'Mode', { brawl: 'Brawl', crews: 'Crews', horde: 'Horde', hill: 'King of the Hill' }[this.cfg.mode]);
     html += `<div class="mode-desc">${modeDesc}</div>`;
     if (this.cfg.mode === 'hill') html += setting('rounds', 'Points to win', String(this.cfg.hillPoints ?? 60));
@@ -641,16 +643,13 @@ export class UI {
     this.players.forEach((p, i) => {
       const color = this.cfg.mode === 'crews' ? TEAM_COLORS[p.team] : this.cfg.mode === 'horde' ? 0x3d8bff : p.color;
       const teamLine = this.cfg.mode === 'crews' ? `<div class="team" style="color:${hex(TEAM_COLORS[p.team])}">${TEAM_NAMES[p.team]} Crew</div>` : '';
-      const img = previewImage({ color, hat: p.hat, face: p.face, outfit: p.outfit });
-      const keys = this.lookKeys(p.deviceId);
+      const img = previewImage({ color, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial });
       html += `<div class="card" style="--c:${hex(color)}">
         <img class="avatar ui-clickable" data-act="me" data-dev="${p.deviceId}" src="${img}" alt="" />
         <input class="name ui-clickable" data-dev="${p.deviceId}" value="${esc(this.nameOf(p))}" data-auto="${esc(p.custom ? '' : this.nameOf(p))}" maxlength="16" />
         ${this.isAdminPlayer(p) ? '<div class="royal dev-badge">🛡️ Developer</div>' : ''}${isRoyalName(this.nameOf(p)) ? '<div class="royal">👑 Royal headbutt unlocked</div>' : ''}${teamLine}${this.deviceLine(p.deviceId, i)}
         <div class="looks">
-          <button class="look ui-clickable" data-act="hat" data-dev="${p.deviceId}"><kbd>${keys.hat}</kbd>${HAT_NAMES[p.hat]}</button>
-          <button class="look ui-clickable" data-act="face" data-dev="${p.deviceId}"><kbd>${keys.face}</kbd>${FACE_NAMES[p.face]}</button>
-          <button class="look ui-clickable" data-act="outfit" data-dev="${p.deviceId}"><kbd>${keys.outfit}</kbd>${OUTFIT_NAMES[p.outfit]}</button>
+          ${this.costumeRows(p, (k) => `data-act="look" data-dev="${p.deviceId}" data-slot="${k}"`, !p.remote)}
         </div>
         <button class="tiny ui-clickable" data-act="leave" data-dev="${p.deviceId}">Leave</button>
       </div>`;
@@ -700,6 +699,15 @@ export class UI {
     if (!v) { p.custom = false; return; }
     if (v === auto || v === this.nameOf(p)) return;
     p.name = v; p.custom = true;
+  }
+
+  // One button per costume slot (icon + what's on). The selected slot is highlighted for local players.
+  private costumeRows(p: { [k: string]: any; slot?: number }, attrs: (k: SlotKey) => string, showSel: boolean) {
+    const suit = p.suit && p.suit !== 'none';
+    return SLOTS.map((sl, i) => {
+      const covered = suit && (sl.key === 'hat' || sl.key === 'outfit' || sl.key === 'bottom'); // the suit covers these
+      return `<button class="look ui-clickable${showSel && p.slot === i ? ' sel' : ''}${covered ? ' covered' : ''}" ${attrs(sl.key)}><span class="look-ic">${sl.icon}</span>${sl.names[p[sl.key] ?? 'none'] ?? '?'}</button>`;
+    }).join('');
   }
 
   // Which buttons change hat / face / outfit for this device.
@@ -877,7 +885,9 @@ export class UI {
       if (!p || this.screen !== 'lobby') return;
       const dir = m.dir === -1 ? -1 : 1;
       if (m.c === 'mine') this.changeMine(p, dir);
-      else if (m.c === 'hat' || m.c === 'face' || m.c === 'outfit') this.cycleLook(p, m.c, dir, false);
+      else if (m.c === 'slot') p.slot = (p.slot + 1) % SLOTS.length;
+      else if (m.c === 'item') this.cycleLook(p, SLOTS[p.slot].key, dir, false);
+      else { const i = SLOTS.findIndex((x) => x.key === m.c); if (i >= 0) { p.slot = i; this.cycleLook(p, SLOTS[i].key, dir, false); } }
     } else if (m.t === 'admin-proof') {
       const ch = this.challenges.get(peer);
       if (ch) verifyProof(`${ch}:${peer}`, String(m.sig ?? '')).then((ok) => { if (ok) { this.adminPeers.add(peer); this.renderLobby(); } });
@@ -907,7 +917,7 @@ export class UI {
       code: this.net?.code, mode: this.cfg.mode, rounds: this.cfg.roundsToWin, hillPoints: this.cfg.hillPoints, difficulty: this.cfg.difficulty,
       arena: this.cfg.arena === 'random' ? 'Random' : ARENAS.find((a) => a.id === this.cfg.arena)?.name,
       problem: this.startProblem(),
-      players: this.players.map((p) => ({ key: p.deviceId, name: this.nameOf(p), color: shown(p), team: p.team, hat: p.hat, face: p.face, outfit: p.outfit, admin: this.isAdminPlayer(p),
+      players: this.players.map((p) => ({ key: p.deviceId, name: this.nameOf(p), color: shown(p), team: p.team, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial, slot: p.slot, admin: this.isAdminPlayer(p),
         label: p.remote ? p.remote.replace(/^Online · /, '') : (allDevices().find((d) => d.id === p.deviceId)?.label ?? 'Host') + ' (host)' })),
       bots: Array.from({ length: this.bots }, (_, i) => ({ name: BOT_NAMES[i], color: this.cfg.mode === 'crews' ? TEAM_COLORS[bt[i]] : this.cfg.mode === 'horde' ? 0x3d8bff : free[i] ?? PALETTE[i], team: bt[i] ?? 0, ...BOT_LOOKS[i] })),
     };
@@ -1030,9 +1040,9 @@ export class UI {
       if (dev.menu.back) { c.send({ t: 'leave', i }); this.clientLocal.delete(dev.id); continue; }
       const dir = dev.menu.right ? 1 : dev.menu.left ? -1 : 0;
       if (dir) c.send({ t: 'cmd', i, c: 'mine', dir });
-      if (dev.menu.confirm) c.send({ t: 'cmd', i, c: 'hat', dir: 1 });
-      if (dev.menu.x) c.send({ t: 'cmd', i, c: 'face', dir: 1 });
-      if (dev.menu.y) c.send({ t: 'cmd', i, c: 'outfit', dir: 1 });
+      if (dev.menu.confirm) c.send({ t: 'cmd', i, c: 'item', dir: 1 });
+      if (dev.menu.x) c.send({ t: 'cmd', i, c: 'item', dir: -1 });
+      if (dev.menu.y) c.send({ t: 'cmd', i, c: 'slot' });
       if (dir || dev.menu.confirm || dev.menu.x || dev.menu.y) sfx.click();
     }
   }
@@ -1050,19 +1060,17 @@ export class UI {
       const isMine = mine.has(p.key);
       const idx = isMine ? Number(p.key.split(':').pop()) : -1;
       html += `<div class="card${isMine ? ' mine' : ''}" style="--c:#${p.color.toString(16).padStart(6, '0')}">
-        <img class="avatar" src="${previewImage({ color: p.color, hat: p.hat, face: p.face, outfit: p.outfit })}" alt="" />
+        <img class="avatar" src="${previewImage({ color: p.color, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial })}" alt="" />
         ${isMine ? `<input class="name ui-clickable" data-netname="${idx}" value="${esc(p.name)}" maxlength="16" />` : `<div class="name">${esc(p.name)}</div>`}
         ${p.admin ? '<div class="royal dev-badge">🛡️ Developer</div>' : ''}<div class="dev">P${i + 1} · ${esc(p.label)}${isMine ? ' · you' : ''}</div>
         ${!isMine && !p.admin && this.admin.valid ? `<button class="ui-clickable tiny" data-act="admin-kick" data-key="${esc(p.key)}">🛡️ Kick</button>` : ''}
         ${isMine ? `<div class="looks">
           ${st.mode === 'horde' ? '' : `<div class="mine-row"><button class="arrow ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="mine" data-dir="-1">◀</button><span>${st.mode === 'crews' ? 'Team' : 'Color'}</span><button class="arrow ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="mine" data-dir="1">▶</button></div>`}
-          <button class="look ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="hat">🎩 ${HAT_NAMES[p.hat as Hat]}</button>
-          <button class="look ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="face">🙂 ${FACE_NAMES[p.face as Face]}</button>
-          <button class="look ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="outfit">👕 ${OUTFIT_NAMES[p.outfit as Outfit]}</button>
+          ${this.costumeRows(p, (k) => `data-act="net-cmd" data-i="${idx}" data-c="${k}"`, true)}
         </div>` : ''}
       </div>`;
     });
-    for (const b of st.bots) html += `<div class="card bot" style="--c:#${b.color.toString(16).padStart(6, '0')}"><img class="avatar" src="${previewImage({ color: b.color, hat: b.hat, face: b.face, outfit: b.outfit })}" alt="" /><div class="name">${esc(b.name)}</div><div class="dev">Computer</div></div>`;
+    for (const b of st.bots) html += `<div class="card bot" style="--c:#${b.color.toString(16).padStart(6, '0')}"><img class="avatar" src="${previewImage({ color: b.color, hat: b.hat, face: b.face, outfit: b.outfit, bottom: b.bottom, gloves: b.gloves, suit: b.suit, facial: b.facial })}" alt="" /><div class="name">${esc(b.name)}</div><div class="dev">Computer</div></div>`;
     html += `</div>`;
     html += `<div class="problem">${esc(st.problem ?? '')}</div>`;
     html += `<div class="hint">${this.clientLocal.size ? 'Click your card (or ◀ ▶ · A · X · Y) to change your look · B leaves' : 'Press a button on your controller (or Space) to join the match'} · More people on this computer can join too.</div>`;

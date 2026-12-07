@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { Physics, STEP, MAX_FIGHTERS, GRAVITY } from './physics';
 import { Fighter, FighterContext, FighterSpec } from './fighter';
-import type { Hat, Face, Outfit } from './cosmetics';
+import type { Hat, Face, Outfit, Bottom, Gloves, Suit, Facial } from './cosmetics';
 import { ARENAS, ArenaDef, ArenaInstance } from './arenas';
 import { Bot, Difficulty } from './ai';
 import { Renderer, Particles } from './render';
@@ -20,6 +20,10 @@ export interface RosterEntry {
   hat: Hat;
   face: Face;
   outfit: Outfit;
+  bottom?: Bottom;
+  gloves?: Gloves;
+  suit?: Suit;
+  facial?: Facial;
   royal?: boolean;      // developer powers (see admin.ts)
   strongGrip?: boolean;
 }
@@ -204,7 +208,7 @@ export class Match {
       this.fighters = this.fighters.filter((x) => x !== old);
       const spawns = this.arena.spawns.filter((p) => !this.zone || p.distanceTo(this.zone.pos) > 2.5);
       const at = (spawns.length ? spawns : this.arena.spawns)[Math.floor(Math.random() * (spawns.length ? spawns.length : this.arena.spawns.length))];
-      this.spawn({ name: e.name, color: e.color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, royal: e.royal, strongGrip: e.strongGrip }, at, rs.i, 2);
+      this.spawn({ name: e.name, color: e.color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip }, at, rs.i, 2);
       this.renderHud();
     }
   }
@@ -224,7 +228,7 @@ export class Match {
     const spawns = [...this.arena.spawns].sort(() => Math.random() - 0.5);
     this.roster.forEach((e, i) => {
       const color = this.cfg.mode === 'crews' ? TEAM_COLORS[e.team] : this.cfg.mode === 'horde' ? HORDE_BLUE : e.color;
-      this.spawn({ name: e.name, color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, royal: e.royal, strongGrip: e.strongGrip }, spawns[i % spawns.length], i);
+      this.spawn({ name: e.name, color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip }, spawns[i % spawns.length], i);
     });
     if (this.cfg.mode === 'horde') {
       this.wave = 0;
@@ -279,7 +283,7 @@ export class Match {
         const kos = f?.koCount ?? 0; // in Horde, knockouts add up over the whole game, not per wave
         if (f && !f.removed) f.destroy(this.r.scene);
         this.fighters = this.fighters.filter((x) => x !== f);
-        const nf = this.spawn({ name: e.name, color: HORDE_BLUE, team: 0, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, royal: e.royal, strongGrip: e.strongGrip }, spawns[i % spawns.length], i, 4);
+        const nf = this.spawn({ name: e.name, color: HORDE_BLUE, team: 0, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip }, spawns[i % spawns.length], i, 4);
         if (nf) nf.koCount = kos;
       }
     });
@@ -431,7 +435,7 @@ export class Match {
     for (const o of this.fighters) o.dropFighter(f);
     f.dropAll();
     f.label.visible = false;
-    if (this.cfg.mode === 'hill') { const i = this.rosterIndexOf(f); if (i >= 0) this.respawns.push({ i, t: 3 }); }
+    if (this.cfg.mode === 'hill') { const i = this.rosterIndexOf(f); if (i >= 0) this.respawns.push({ i, t: 5 }); }
     if (!this.cfg.demo) this.onStat?.('outs', f.spec.deviceId);
     if (!this.cfg.demo) {
       this.snd('gong'); // every time someone is out

@@ -223,3 +223,7 @@ body:not(.guest) .guest-only { display: none; }
 .layout-pick .tiny { font-size: 11px; padding: 2px 6px; opacity: 0.7; }
 .layout-pick .tiny.on { background: #ffd23f; opacity: 1; font-weight: 700; }
 .sel-hint { opacity: 0.6; }
+
+.look.sel { background: rgba(255, 210, 63, 0.35); box-shadow: 0 0 0 2px #ffd23f inset; }
+.look.covered { opacity: 0.45; text-decoration: line-through; }
+.look .look-ic { width: 16px; text-align: center; }

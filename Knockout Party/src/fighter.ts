@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { RAPIER, Physics, fighterGroups, GRAVITY, tag, BodyTag } from './physics';
 import { FighterInput, emptyInput } from './input';
-import { P, buildVisual, Hat, Face, Outfit, Visual } from './cosmetics';
+import { P, buildVisual, Hat, Face, Outfit, Bottom, Gloves, Suit, Facial, Visual } from './cosmetics';
 
 export type FighterKind = 'normal' | 'goon' | 'boss';
 export type { Hat, Face, Outfit };
@@ -20,6 +20,10 @@ export interface FighterSpec {
   hat?: Hat;
   face?: Face;
   outfit?: Outfit;
+  bottom?: Bottom;
+  gloves?: Gloves;
+  suit?: Suit;
+  facial?: Facial;
   royal?: boolean;      // developer power: royal headbutt
   strongGrip?: boolean; // developer power: grip never runs out
 }
@@ -214,7 +218,7 @@ export class Fighter {
 
   private buildMeshes() {
     const sp = this.spec;
-    this.visual = buildVisual({ color: this.color, hat: sp.hat ?? 'none', face: sp.face ?? 'happy', outfit: sp.outfit ?? 'none', kind: this.kind }, this.s);
+    this.visual = buildVisual({ color: this.color, hat: sp.hat ?? 'none', face: sp.face ?? 'happy', outfit: sp.outfit ?? 'none', bottom: sp.bottom, gloves: sp.gloves, suit: sp.suit, facial: sp.facial, kind: this.kind }, this.s);
     const v = this.visual;
     const map: [Part, THREE.Group][] = [[this.body, v.body], [this.head, v.head], [this.arms[0].part, v.arms[0]], [this.arms[1].part, v.arms[1]], [this.legs[0], v.legs[0]], [this.legs[1], v.legs[1]]];
     for (const [part, g] of map) { part.mesh = g; this.group.add(g); }
@@ -392,7 +396,7 @@ export class Fighter {
         const k = this.hbT < HB_WIND ? -0.6 : this.hbT < HB_WIND + HB_STRIKE ? 1.1 : 0.4;
         lean.add(this.facing.clone().multiplyScalar(k));
       }
-      const wantUp = lying ? this.facing.clone().multiplyScalar(-1).add(new THREE.Vector3(0, 0.15, 0)).normalize() : UP.clone().add(lean).normalize(); // lying: belly down, head forward
+      const wantUp = lying ? this.facing.clone().add(new THREE.Vector3(0, 0.15, 0)).normalize() : UP.clone().add(lean).normalize(); // lying: tip forward onto your belly, head first
       const axis = up.clone().cross(wantUp);
       const sinA = axis.length();
       const angle = Math.atan2(sinA, up.dot(wantUp));

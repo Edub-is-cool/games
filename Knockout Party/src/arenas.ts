@@ -1222,7 +1222,7 @@ const furnace: ArenaDef = {
 
 function makeHotdog() {
   const g = new THREE.Group();
-  g.scale.setScalar(3); // as big as a fighter
+  g.scale.setScalar(4.5); // bigger than a fighter (made bigger at the user's request)
   const bun = toyMaterial(0xe8b56a, { roughness: 0.7, clearcoat: 0.1 });
   for (const sx of [-1, 1]) {
     const half = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.42, 6, 12), bun);
@@ -1290,7 +1290,7 @@ const hotdogs: ArenaDef = {
       const mesh = makeHotdog();
       const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, -30 - i, 0).setLinearDamping(0.2).setAngularDamping(0.4));
       rb.userData = { kind: 'prop' } satisfies BodyTag;
-      physics.world.createCollider(RAPIER.ColliderDesc.capsule(0.75, 0.36).setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2)).setMass(2.4).setFriction(0.8).setCollisionGroups(worldGroups()), rb);
+      physics.world.createCollider(RAPIER.ColliderDesc.capsule(1.125, 0.54).setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2)).setMass(2.4).setFriction(0.8).setCollisionGroups(worldGroups()), rb);
       rb.setGravityScale(0, false); rb.sleep();
       b.add(mesh); b.bodies.push(rb);
       const p = { rb, mesh };
@@ -1543,7 +1543,7 @@ const subway: ArenaDef = {
               if (Math.abs(p.z - tr.z) < trackW / 2 + 0.1 && Math.abs(p.x - tr.x) < TRAIN / 2 + 0.3 && p.y < trackY + 3) {
                 tr.hit.add(f.id);
                 fx.burst(p.clone(), 0xffffff, 16); fx.shake(0.5); fx.sound('crush');
-                f.knockOut(3);
+                if (!f.isKO()) f.knockOut(3); // already knocked out? the train just throws you (your knockout timer keeps going)
                 const towardPlatform = -Math.sign(tr.z);
                 f.applyImpulseAll(new THREE.Vector3(tr.dir * tr.speed * 0.3, 8, towardPlatform * 7));
                 fx.announce(`🚇 ${f.name} got hit by a train!`);

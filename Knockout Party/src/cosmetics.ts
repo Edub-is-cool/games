@@ -12,19 +12,45 @@ export const P = {
   leg: { r: 0.11, half: 0.13, mass: 0.7, hx: 0.14, hy: -0.42, top: 0.24 },
 };
 
-export type Hat = 'none' | 'party' | 'cap' | 'beanie' | 'bow' | 'tophat' | 'cowboy' | 'headphones' | 'viking' | 'chef' | 'flower' | 'propeller' | 'crown' | 'brow';
+export type Hat = 'none' | 'party' | 'cap' | 'beanie' | 'bow' | 'tophat' | 'cowboy' | 'headphones' | 'viking' | 'chef' | 'flower' | 'propeller' | 'crown' | 'brow' | 'hardhat' | 'wizard' | 'pirate' | 'helmet' | 'bunny' | 'halo' | 'bucket';
 export type Face = 'happy' | 'grin' | 'cool' | 'angry' | 'sleepy' | 'surprised' | 'goon';
-export type Outfit = 'none' | 'overalls' | 'stripes' | 'bowtie' | 'cape' | 'scarf' | 'belt';
+// "Outfit" is the top (upper body) slot.
+export type Outfit = 'none' | 'tshirt' | 'hoodie' | 'jersey' | 'tank' | 'sweater' | 'hawaiian' | 'vest' | 'apron' | 'labcoat' | 'tux' | 'raincoat' | 'overalls' | 'stripes' | 'bowtie' | 'cape' | 'scarf' | 'belt';
+export type Bottom = 'none' | 'jeans' | 'shorts' | 'sweats' | 'cargo' | 'trunks' | 'skirt' | 'tutu' | 'plaid';
+export type Gloves = 'none' | 'boxing' | 'mittens' | 'rubber' | 'cartoon' | 'driving' | 'oven' | 'garden';
+// Full-body animal onesies: they cover the top, bottom and hat slots (your face peeks out of the hood).
+export type Suit = 'none' | 'bear' | 'shark' | 'chicken' | 'frog' | 'cat' | 'dino' | 'penguin' | 'bunny' | 'lion' | 'robot';
+export type Facial = 'none' | 'mustache' | 'handlebar' | 'beard' | 'goatee' | 'sideburns';
 export type Kind = 'normal' | 'goon' | 'boss';
 
-export const HATS: Hat[] = ['party', 'cap', 'beanie', 'bow', 'tophat', 'cowboy', 'headphones', 'viking', 'chef', 'flower', 'propeller', 'crown', 'none'];
+export const HATS: Hat[] = ['party', 'cap', 'beanie', 'bow', 'tophat', 'cowboy', 'headphones', 'viking', 'chef', 'flower', 'propeller', 'hardhat', 'wizard', 'pirate', 'helmet', 'bunny', 'halo', 'bucket', 'crown', 'none'];
 export const FACES: Face[] = ['happy', 'grin', 'cool', 'angry', 'sleepy', 'surprised'];
-export const OUTFITS: Outfit[] = ['none', 'overalls', 'stripes', 'bowtie', 'cape', 'scarf', 'belt'];
-export const HAT_NAMES: Record<Hat, string> = { none: 'No hat', party: 'Party hat', cap: 'Cap', beanie: 'Beanie', bow: 'Bow', tophat: 'Top hat', cowboy: 'Cowboy hat', headphones: 'Headphones', viking: 'Viking helmet', chef: 'Chef hat', flower: 'Flower', propeller: 'Propeller cap', crown: 'Crown', brow: 'Brow' };
+export const OUTFITS: Outfit[] = ['none', 'tshirt', 'hoodie', 'jersey', 'tank', 'sweater', 'hawaiian', 'vest', 'apron', 'labcoat', 'tux', 'raincoat', 'overalls', 'stripes', 'bowtie', 'cape', 'scarf', 'belt'];
+export const BOTTOMS: Bottom[] = ['none', 'jeans', 'shorts', 'sweats', 'cargo', 'trunks', 'skirt', 'tutu', 'plaid'];
+export const GLOVES: Gloves[] = ['none', 'boxing', 'mittens', 'rubber', 'cartoon', 'driving', 'oven', 'garden'];
+export const SUITS: Suit[] = ['none', 'bear', 'shark', 'chicken', 'frog', 'cat', 'dino', 'penguin', 'bunny', 'lion', 'robot'];
+export const FACIALS: Facial[] = ['none', 'mustache', 'handlebar', 'beard', 'goatee', 'sideburns'];
+export const HAT_NAMES: Record<Hat, string> = { none: 'No hat', party: 'Party hat', cap: 'Cap', beanie: 'Beanie', bow: 'Bow', tophat: 'Top hat', cowboy: 'Cowboy hat', headphones: 'Headphones', viking: 'Viking helmet', chef: 'Chef hat', flower: 'Flower', propeller: 'Propeller cap', crown: 'Crown', brow: 'Brow', hardhat: 'Hard hat', wizard: 'Wizard hat', pirate: 'Pirate hat', helmet: 'Bike helmet', bunny: 'Bunny ears', halo: 'Halo', bucket: 'Bucket hat' };
 export const FACE_NAMES: Record<Face, string> = { happy: 'Happy', grin: 'Big grin', cool: 'Shades', angry: 'Angry', sleepy: 'Sleepy', surprised: 'Surprised', goon: 'Goon' };
-export const OUTFIT_NAMES: Record<Outfit, string> = { none: 'No outfit', overalls: 'Overalls', stripes: 'Striped shirt', bowtie: 'Bow tie', cape: 'Cape', scarf: 'Scarf', belt: 'Belt' };
+export const OUTFIT_NAMES: Record<Outfit, string> = { none: 'No top', tshirt: 'T-shirt', hoodie: 'Hoodie', jersey: 'Jersey', tank: 'Tank top', sweater: 'Sweater', hawaiian: 'Hawaiian shirt', vest: 'Puffer vest', apron: 'Apron', labcoat: 'Lab coat', tux: 'Tuxedo', raincoat: 'Raincoat', overalls: 'Overalls', stripes: 'Striped shirt', bowtie: 'Bow tie', cape: 'Cape', scarf: 'Scarf', belt: 'Belt' };
+export const BOTTOM_NAMES: Record<Bottom, string> = { none: 'No bottoms', jeans: 'Jeans', shorts: 'Shorts', sweats: 'Sweatpants', cargo: 'Cargo pants', trunks: 'Swim trunks', skirt: 'Skirt', tutu: 'Tutu', plaid: 'Plaid shorts' };
+export const GLOVE_NAMES: Record<Gloves, string> = { none: 'Bare hands', boxing: 'Boxing gloves', mittens: 'Mittens', rubber: 'Rubber gloves', cartoon: 'White gloves', driving: 'Leather gloves', oven: 'Oven mitts', garden: 'Gardening gloves' };
+export const SUIT_NAMES: Record<Suit, string> = { none: 'No suit', bear: 'Bear suit', shark: 'Shark suit', chicken: 'Chicken suit', frog: 'Frog suit', cat: 'Cat suit', dino: 'Dino suit', penguin: 'Penguin suit', bunny: 'Bunny suit', lion: 'Lion suit', robot: 'Robot suit' };
+export const FACIAL_NAMES: Record<Facial, string> = { none: 'Clean shaven', mustache: 'Mustache', handlebar: 'Handlebar mustache', beard: 'Beard', goatee: 'Goatee', sideburns: 'Sideburns' };
 
-export interface Look { color: number; hat: Hat; face: Face; outfit: Outfit; kind?: Kind; }
+// The costume slots, in the order the lobby shows them.
+export type SlotKey = 'hat' | 'face' | 'facial' | 'outfit' | 'bottom' | 'gloves' | 'suit';
+export const SLOTS: { key: SlotKey; label: string; icon: string; items: readonly string[]; names: Record<string, string> }[] = [
+  { key: 'hat', label: 'Head', icon: '🎩', items: HATS, names: HAT_NAMES },
+  { key: 'face', label: 'Face', icon: '🙂', items: FACES, names: FACE_NAMES },
+  { key: 'facial', label: 'Facial hair', icon: '🧔', items: FACIALS, names: FACIAL_NAMES },
+  { key: 'outfit', label: 'Top', icon: '👕', items: OUTFITS, names: OUTFIT_NAMES },
+  { key: 'bottom', label: 'Bottom', icon: '👖', items: BOTTOMS, names: BOTTOM_NAMES },
+  { key: 'gloves', label: 'Gloves', icon: '🧤', items: GLOVES, names: GLOVE_NAMES },
+  { key: 'suit', label: 'Suit', icon: '🐻', items: SUITS, names: SUIT_NAMES },
+];
+
+export interface Look { color: number; hat: Hat; face: Face; outfit: Outfit; bottom?: Bottom; gloves?: Gloves; suit?: Suit; facial?: Facial; kind?: Kind; }
 
 export interface Visual {
   body: THREE.Group; head: THREE.Group;
@@ -86,10 +112,29 @@ function faceOut(o: THREE.Object3D, pos: THREE.Vector3, dir: THREE.Vector3) {
   o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
 }
 
+// Animal suit colors: the suit, its belly / inner color, and a detail color.
+const SUIT_DEF: Record<Exclude<Suit, 'none'>, { main: number; belly: number; detail: number }> = {
+  bear: { main: 0x8d5a3b, belly: 0xd9b08c, detail: 0x5a3a26 },
+  shark: { main: 0x6b8cae, belly: 0xf2f4f7, detail: 0x3f5a78 },
+  chicken: { main: 0xfafafa, belly: 0xffe9b0, detail: 0xe53935 },
+  frog: { main: 0x5cbf4a, belly: 0xd6f0a8, detail: 0x2f7d2a },
+  cat: { main: 0xf2994a, belly: 0xfff1e0, detail: 0xb85f1c },
+  dino: { main: 0x3fae5a, belly: 0xe8f0a0, detail: 0xffb703 },
+  penguin: { main: 0x22252e, belly: 0xf5f6f8, detail: 0xff9f1c },
+  bunny: { main: 0xf4f0f6, belly: 0xffd6e5, detail: 0xff8fb3 },
+  lion: { main: 0xe0a440, belly: 0xf6dca0, detail: 0x9c5a1e },
+  robot: { main: 0xb8c0cc, belly: 0x7bd3ff, detail: 0x5b6472 },
+};
+
 export function buildVisual(look: Look, s = 1): Visual {
   const kind = look.kind ?? 'normal';
-  const main = softMat(look.color);
-  const light = softMat(lighten(look.color, 0.4));
+  const suit = kind === 'normal' && look.suit && look.suit !== 'none' ? look.suit : null;
+  const sd = suit ? SUIT_DEF[suit] : null;
+  // In a suit, the body, arms and legs are the suit; your head (face) stays your own color.
+  const main = suit === 'robot' ? softMat(sd!.main, { metalness: 0.75, roughness: 0.3, sheen: 0 }) : softMat(sd ? sd.main : look.color);
+  const light = softMat(sd ? sd.belly : lighten(look.color, 0.4));
+  const headMat = sd ? softMat(look.color) : main;
+  if (sd) { look = { ...look, outfit: 'none', bottom: 'none', hat: 'none' }; }
   const OL = 0.022 * s;
   const v: Visual = {
     body: new THREE.Group(), head: new THREE.Group(),
@@ -102,7 +147,8 @@ export function buildVisual(look: Look, s = 1): Visual {
   // ---- body ----
   v.body.add(mesh(beanGeometry(br, bodyH), main, OL));
   // Light belly patch. Shirts and overalls cover it, so it's tucked away under those.
-  if (look.outfit !== 'stripes' && look.outfit !== 'overalls') {
+  const covers = ['stripes', 'overalls', 'tshirt', 'hoodie', 'jersey', 'tank', 'sweater', 'hawaiian', 'vest', 'apron', 'labcoat', 'tux', 'raincoat'];
+  if (!covers.includes(look.outfit)) {
     const belly = mesh(new THREE.SphereGeometry(br * 0.72, 32, 20), light, 0, false);
     belly.scale.set(0.9, 1.15, 0.32);
     belly.position.set(0, -0.06 * s, br * 0.78);
@@ -112,22 +158,22 @@ export function buildVisual(look: Look, s = 1): Visual {
 
   // ---- head ----
   const hr = P.head.r * s;
-  v.head.add(mesh(new THREE.SphereGeometry(hr, 40, 28), main, OL));
+  v.head.add(mesh(new THREE.SphereGeometry(hr, 40, 28), headMat, OL));
   addFace(v.head, kind === 'normal' ? look.face : 'goon', hr, s, look.color);
+  if (kind === 'normal' && look.facial && look.facial !== 'none') addFacial(v.head, look.facial, hr, s);
   addHat(v, kind === 'boss' ? 'crown' : kind === 'goon' ? 'brow' : look.hat, hr, s, look.color);
+  if (suit && sd) addSuit(v, suit, sd, s, hr, bodyH, br);
 
-  // ---- arms with mitten hands ----
-  v.arms.forEach((g) => {
-    g.add(mesh(new THREE.CapsuleGeometry(P.arm.r * s, P.arm.half * 2 * s, 8, 16), main, OL * 0.9));
-    const hand = mesh(new THREE.SphereGeometry(0.105 * s, 24, 16), v.hand, OL * 0.9);
-    hand.scale.set(1, 1.05, 0.85);
-    hand.position.y = -P.arm.top * s;
-    g.add(hand);
-  });
+  // ---- arms: tapered, with sleeves from the top, and hands (bare or gloved) ----
+  const top = look.outfit;
+  const sleeve = SLEEVES[top];
+  v.arms.forEach((g, i) => buildArm(g, i ? 1 : -1, s, main, sleeve ? sleeveMat(top, look.color, s) : null, sleeve, look.gloves ?? 'none', v, OL));
 
   // ---- legs with sneakers ----
-  const shoe = softMat(0xffffff, { sheen: 0 });
-  const sole = softMat(darken(look.color, 0.55), { sheen: 0 });
+  const shoe = sd ? softMat(suit === 'chicken' || suit === 'penguin' ? 0xffb703 : sd.main) : softMat(0xffffff, { sheen: 0 });
+  const sole = softMat(sd ? sd.detail : darken(look.color, 0.55), { sheen: 0 });
+  addBottom(v, look.bottom ?? 'none', s, bodyH, br);
+  if (top === 'overalls') addBottom(v, 'overalls-legs', s, bodyH, br);
   v.legs.forEach((g) => {
     g.add(mesh(new THREE.CapsuleGeometry(P.leg.r * s, P.leg.half * 2 * s, 8, 16), main, OL * 0.9));
     const foot = mesh(new THREE.SphereGeometry(0.13 * s, 24, 14), shoe, OL * 0.8);
@@ -226,6 +272,32 @@ function addFace(head: THREE.Group, face: Face, r: number, s: number, color: num
       mouthArc(0.045, false);
     } break;
     case 'goon': eye(-1); eye(1); mouthArc(0.05, false, true); break;
+  }
+}
+
+// Facial hair: sits on the lower half of the face, under the eyes.
+function addFacial(head: THREE.Group, facial: Facial, r: number, s: number) {
+  const hair = softMat(0x4a2c1a, { roughness: 0.8, sheen: 0.5 });
+  const ol = 0.012 * s;
+  const at = (yaw: number, pitch: number, out = 0) => onHead(r, yaw, pitch, out);
+  const put = (o: THREE.Object3D, yaw: number, pitch: number, out = 0) => { const { pos, dir } = at(yaw, pitch, out); faceOut(o, pos, dir); head.add(o); return o; };
+  const stache = (curl: boolean) => {
+    for (const sx of [-1, 1]) {
+      const m = mesh(new THREE.CapsuleGeometry(0.025 * s, 0.07 * s, 6, 10), hair, ol);
+      put(m, sx * 0.12, -0.2, 0.01 * s); m.rotateZ(sx * (Math.PI / 2 - 0.35));
+      if (curl) { const c = mesh(new THREE.TorusGeometry(0.025 * s, 0.012 * s, 6, 12, Math.PI * 1.3), hair); c.position.set(sx * 0.055 * s, 0.01 * s, 0); c.rotation.z = sx > 0 ? -0.4 : Math.PI + 0.4; m.add(c); }
+    }
+  };
+  switch (facial) {
+    case 'mustache': stache(false); break;
+    case 'handlebar': stache(true); break;
+    case 'beard': {
+      // A shell over the chin and jaw, opening at the mouth.
+      const beard = mesh(new THREE.SphereGeometry(r * 1.035, 32, 16, Math.PI / 2 - 1.2, 2.4, Math.PI * 0.6, Math.PI * 0.32), hair, ol);
+      head.add(beard); stache(false); break;
+    }
+    case 'goatee': { const g = mesh(new THREE.SphereGeometry(0.05 * s, 14, 10), hair, ol); put(g, 0, -0.62, 0.005 * s); g.scale.set(0.9, 1.3, 0.5); stache(false); break; }
+    case 'sideburns': for (const sx of [-1, 1]) { const sb = mesh(new RoundedBoxGeometry(0.05 * s, 0.13 * s, 0.03 * s, 2, 0.015 * s), hair, ol); put(sb, sx * 1.05, -0.05, 0.005 * s); } break;
   }
 }
 
@@ -365,6 +437,62 @@ function addHat(v: Visual, hat: Hat, r: number, s: number, color: number) {
       }
       break;
     }
+    case 'hardhat': {
+      const y = softMat(0xffc93c, { clearcoat: 0.8 });
+      add(mesh(new THREE.SphereGeometry(r * 1.07, 32, 16, 0, Math.PI * 2, 0, RIM * 0.95), y, ol));
+      const brim = mesh(new THREE.CylinderGeometry(rimR * 1.25, rimR * 1.25, 0.02 * s, 32), y, ol);
+      brim.position.y = rimY + 0.02 * s; add(brim);
+      const ridge = mesh(new RoundedBoxGeometry(0.05 * s, 0.05 * s, r * 1.6, 2, 0.02 * s), y);
+      ridge.position.y = r * 1.02; add(ridge);
+      break;
+    }
+    case 'wizard': {
+      const blue = softMat(0x3a2f8f, { sheen: 0.8 });
+      const brim = mesh(new THREE.CylinderGeometry(0.25 * s, 0.25 * s, 0.02 * s, 40), blue, ol);
+      brim.position.y = top - 0.02 * s; add(brim);
+      const cone = mesh(new THREE.ConeGeometry(0.16 * s, 0.42 * s, 32), blue, ol);
+      cone.position.set(0.02 * s, top + 0.2 * s, 0); cone.rotation.z = -0.15; add(cone);
+      for (const [x, y, z] of [[0.06, 0.12, 0.1], [-0.05, 0.22, 0.07], [0.02, 0.32, 0.05]]) {
+        const star = mesh(new THREE.OctahedronGeometry(0.025 * s), softMat(0xffd23f, { emissive: 0x554400 }));
+        star.position.set(x * s, top + y * s, z * s); add(star);
+      }
+      break;
+    }
+    case 'pirate': {
+      const black = softMat(0x1d1b26);
+      const g = new THREE.Group(); g.position.y = top - 0.02 * s; add(g);
+      const crown = mesh(new THREE.SphereGeometry(r * 1.02, 32, 16, 0, Math.PI * 2, 0, RIM), black, ol); crown.position.y = -top + 0.02 * s; g.add(crown);
+      const brim = mesh(new THREE.CylinderGeometry(0.28 * s, 0.28 * s, 0.14 * s, 3, 1, false), black, ol); brim.scale.set(1, 1, 0.38); brim.rotation.y = Math.PI / 6; brim.position.y = 0.05 * s; g.add(brim);
+      const skull = mesh(new THREE.SphereGeometry(0.035 * s, 12, 10), softMat(0xffffff)); skull.position.set(0, 0.07 * s, 0.13 * s); skull.scale.z = 0.4; g.add(skull);
+      break;
+    }
+    case 'helmet': {
+      const blue = softMat(0x2e86de, { clearcoat: 1, roughness: 0.25 });
+      add(mesh(new THREE.SphereGeometry(r * 1.1, 32, 16, 0, Math.PI * 2, 0, RIM * 1.05), blue, ol));
+      for (const z of [-0.08, 0, 0.08]) { const vent = mesh(new RoundedBoxGeometry(0.035 * s, 0.03 * s, 0.16 * s, 2, 0.012 * s), softMat(0x1d1b26)); vent.position.set(z * s * 1.4, r * 1.08, 0); add(vent); }
+      const visor = mesh(new THREE.CylinderGeometry(0.15 * s, 0.15 * s, 0.015 * s, 24, 1, false, -Math.PI / 2, Math.PI), blue); visor.position.set(0, rimY + 0.03 * s, rimR * 0.6); visor.rotation.x = -0.25; add(visor);
+      break;
+    }
+    case 'bunny': {
+      const band = mesh(new THREE.TorusGeometry(r * 1.04, 0.018 * s, 8, 30, Math.PI), softMat(0xff8fb3)); add(band);
+      for (const sx of [-1, 1]) {
+        const ear = mesh(new THREE.CapsuleGeometry(0.045 * s, 0.22 * s, 6, 12), softMat(0xffffff), ol); ear.position.set(sx * 0.09 * s, top + 0.15 * s, 0); ear.rotation.z = -sx * 0.18; ear.scale.z = 0.5; add(ear);
+        const inner = mesh(new THREE.CapsuleGeometry(0.025 * s, 0.17 * s, 6, 10), softMat(0xffb3cf)); inner.position.z = 0.02 * s; ear.add(inner);
+      }
+      break;
+    }
+    case 'halo': {
+      const halo = mesh(new THREE.TorusGeometry(0.16 * s, 0.022 * s, 10, 36), softMat(0xffe27a, { emissive: 0xffc93c, emissiveIntensity: 0.8 }));
+      halo.rotation.x = Math.PI / 2; halo.position.y = top + 0.13 * s; add(halo);
+      break;
+    }
+    case 'bucket': {
+      const canvas = softMat(0xc9b38a);
+      const crown = mesh(new THREE.CylinderGeometry(0.17 * s, rimR * 1.05, 0.15 * s, 32), canvas, ol); crown.position.y = top - 0.02 * s; add(crown);
+      const pts: THREE.Vector2[] = []; for (let i = 0; i <= 8; i++) { const t = i / 8; pts.push(new THREE.Vector2(rimR * 1.05 + t * 0.1 * s, -t * 0.06 * s)); }
+      const brim = mesh(new THREE.LatheGeometry(pts, 36), new THREE.MeshPhysicalMaterial({ color: 0xc9b38a, roughness: 0.8, side: THREE.DoubleSide }), ol); brim.position.y = top - 0.09 * s; add(brim);
+      break;
+    }
     case 'brow': {
       const b = mesh(new RoundedBoxGeometry(0.32 * s, 0.06 * s, 0.1 * s, 2, 0.025 * s), softMat(0x2a2a2a), ol);
       b.position.set(0, 0.13 * s, r * 0.8); b.rotation.x = 0.25; add(b);
@@ -374,10 +502,310 @@ function addHat(v: Visual, hat: Hat, r: number, s: number, color: number) {
   }
 }
 
+// ---------- tops: sleeves and colors ----------
+
+const TOP_COLOR = { tshirt: 0x2ec4b6, hoodie: 0x6c5ce7, tank: 0xffd23f };
+// Which tops have sleeves: short (upper arm) or long (to the wrist, with a cuff).
+const SLEEVES: Partial<Record<Outfit, 'short' | 'long'>> = { tshirt: 'short', jersey: 'short', stripes: 'short', hawaiian: 'short', hoodie: 'long', sweater: 'long', labcoat: 'long', tux: 'long', raincoat: 'long' };
+function sleeveMat(top: Outfit, color: number, s: number) {
+  switch (top) {
+    case 'tshirt': return softMat(TOP_COLOR.tshirt);
+    case 'hoodie': return softMat(TOP_COLOR.hoodie);
+    case 'jersey': return softMat(0xe53935);
+    case 'sweater': return softMat(0x2f8f5b);
+    case 'hawaiian': return softMat(0xffffff, { map: hawaiianTexture() });
+    case 'labcoat': return softMat(0xf7f7f2);
+    case 'tux': return softMat(0x1d1b26, { sheen: 0.8 });
+    case 'raincoat': return softMat(0xffcc1a, { clearcoat: 0.9, roughness: 0.25 });
+    case 'stripes': { const t = stripeTexture('#ffffff', '#' + darken(color, 0.45).getHexString(), 6); return softMat(0xffffff, { map: t }); }
+    default: return softMat(0xffffff);
+  }
+}
+function hawaiianTexture() {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const g = cv.getContext('2d')!;
+  g.fillStyle = '#ff7a3d'; g.fillRect(0, 0, 128, 128);
+  const flower = (x: number, y: number, c: string) => { g.fillStyle = c; for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2; g.beginPath(); g.arc(x + Math.cos(a) * 6, y + Math.sin(a) * 6, 5, 0, Math.PI * 2); g.fill(); } g.fillStyle = '#ffd23f'; g.beginPath(); g.arc(x, y, 3, 0, Math.PI * 2); g.fill(); };
+  g.fillStyle = '#2f8f5b'; for (const [x, y] of [[30, 40], [90, 20], [70, 100], [110, 80]]) { g.beginPath(); g.ellipse(x, y, 14, 5, 0.6, 0, Math.PI * 2); g.fill(); }
+  for (const [x, y, c] of [[20, 20, '#ffffff'], [64, 60, '#ff4f8b'], [100, 40, '#ffffff'], [30, 100, '#ff4f8b'], [110, 110, '#ffffff']] as [number, number, string][]) flower(x, y, c);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 2);
+  return t;
+}
+function jerseyTexture() {
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128;
+  const g = cv.getContext('2d')!;
+  g.fillStyle = '#e53935'; g.fillRect(0, 0, 256, 128);
+  g.fillStyle = '#ffffff'; g.fillRect(0, 98, 256, 10);
+  g.font = 'bold 64px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const x of [64, 192]) g.fillText('7', x, 56); // the number on the front and on the back
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// ---------- arms ----------
+// A tapered arm (wide at the shoulder), an optional sleeve, and a hand: a mitten-shaped palm with a thumb,
+// or a glove. The hand uses v.hand so it still flashes red when grip runs low.
+function buildArm(g: THREE.Group, side: number, s: number, skin: THREE.Material, sleeve: THREE.Material | null, kind: 'short' | 'long' | undefined, gloves: Gloves, v: Visual, OL: number) {
+  const top = P.arm.top * s, len = top * 2 - 0.06 * s;
+  const arm = mesh(new THREE.CylinderGeometry(0.088 * s, 0.066 * s, len, 18), skin, OL * 0.9);
+  arm.position.y = top - len / 2; g.add(arm);
+  const shoulder = mesh(new THREE.SphereGeometry(0.088 * s, 18, 12), skin, OL * 0.9);
+  shoulder.position.y = top - 0.005 * s; g.add(shoulder);
+  if (sleeve && kind) {
+    const sl = kind === 'short' ? len * 0.48 : len * 0.95;
+    const sm = mesh(new THREE.CylinderGeometry(0.102 * s, kind === 'short' ? 0.094 * s : 0.08 * s, sl, 18), sleeve, OL * 0.9);
+    sm.position.y = top - sl / 2; g.add(sm);
+    const cap = mesh(new THREE.SphereGeometry(0.103 * s, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), sleeve);
+    cap.position.y = top - 0.005 * s; g.add(cap);
+    if (kind === 'long') { const cuff = mesh(new THREE.TorusGeometry(0.078 * s, 0.018 * s, 8, 20), sleeve); cuff.rotation.x = Math.PI / 2; cuff.position.y = top - sl; g.add(cuff); }
+  }
+  // The hand.
+  const gloveColor: Record<Gloves, number> = { none: 0, boxing: 0xd62828, mittens: 0xffffff, rubber: 0xffd23f, cartoon: 0xffffff, driving: 0x7a4a2a, oven: 0xffffff, garden: 0x6abf4b };
+  if (gloves !== 'none') {
+    v.hand.color.setHex(gloveColor[gloves]);
+    if (gloves === 'mittens') v.hand.map = stripeTexture('#e53935', '#ffffff', 6);
+    if (gloves === 'oven') v.hand.map = stripeTexture('#e53935', '#ffffff', 8, true);
+  }
+  const hy = -top;
+  const big = gloves === 'boxing' || gloves === 'oven';
+  const palm = mesh(new THREE.SphereGeometry((big ? 0.135 : 0.095) * s, 24, 16), v.hand, OL * 0.9);
+  palm.scale.set(1, big ? 1.1 : 1.12, big ? 1 : 0.8); palm.position.y = hy; g.add(palm);
+  const thumb = mesh(new THREE.CapsuleGeometry((big ? 0.045 : 0.033) * s, 0.05 * s, 6, 10), v.hand, OL * 0.8);
+  thumb.position.set(-side * (big ? 0.1 : 0.075) * s, hy + 0.015 * s, 0.03 * s); thumb.rotation.set(0.4, 0, -side * 0.7); g.add(thumb);
+  // Cuffs for gloves.
+  const cuffs: Partial<Record<Gloves, [number, number, number]>> = { oven: [0xe53935, 0.095, 0.08], garden: [0x3f8f3a, 0.08, 0.07], boxing: [0xffffff, 0.1, 0.07], rubber: [0xffd23f, 0.084, 0.13], cartoon: [0xffffff, 0.08, 0.04], mittens: [0xffffff, 0.08, 0.05], driving: [0x5a3418, 0.072, 0.03] };
+  const c = cuffs[gloves];
+  if (c) {
+    const cuff = mesh(new THREE.CylinderGeometry(c[1] * s, c[1] * s, c[2] * s, 18), softMat(c[0]), OL * 0.8);
+    cuff.position.y = hy + (big ? 0.15 : 0.1) * s; g.add(cuff);
+    if (gloves === 'cartoon') { const roll = mesh(new THREE.TorusGeometry(0.082 * s, 0.02 * s, 8, 20), softMat(0xffffff)); roll.rotation.x = Math.PI / 2; roll.position.y = hy + 0.12 * s; g.add(roll); }
+  }
+}
+
+// ---------- bottoms (pants on the lower body and legs) ----------
+function addBottom(v: Visual, bottom: Bottom | 'overalls-legs', s: number, bodyH: number, br: number) {
+  if (bottom === 'none') return;
+  const ol = 0.018 * s;
+  const color: Record<string, THREE.Material> = {
+    jeans: softMat(0x3b6fb6, { sheen: 0.6 }), 'overalls-legs': softMat(0x3b6fb6, { sheen: 0.6 }), shorts: softMat(0xc9a66b),
+    sweats: softMat(0x8a8f99), skirt: softMat(0xff7ab8, { side: THREE.DoubleSide }), plaid: softMat(0xffffff, { map: plaidTexture() }),
+    cargo: softMat(0x6b7a3a), trunks: softMat(0xffffff, { map: stripeTexture('#2ec4b6', '#ffffff', 6, true) }), tutu: softMat(0xff9ecf, { side: THREE.DoubleSide, transparent: true, opacity: 0.92 }),
+  };
+  const mat = color[bottom];
+  if (bottom === 'tutu') {
+    // Layers of frills sticking out round the waist.
+    for (let i = 0; i < 3; i++) {
+      const fr = mesh(new THREE.CylinderGeometry(br * (1.0 - i * 0.04), br * (1.75 - i * 0.12), 0.07 * s, 28, 1, true), mat, i === 0 ? ol : 0);
+      fr.position.y = -bodyH * (0.42 + i * 0.07); v.body.add(fr);
+    }
+    return;
+  }
+  if (bottom === 'skirt') {
+    const sk = mesh(new THREE.CylinderGeometry(br * 0.98, br * 1.38, 0.3 * s, 32, 1, true), mat, ol);
+    sk.position.y = -bodyH * 0.62; v.body.add(sk);
+    return;
+  }
+  // Seat of the pants on the body (overalls already have it), then the legs.
+  if (bottom !== 'overalls-legs') v.body.add(mesh(beanGeometry(br, bodyH, -1, -0.38, 1.035), mat, ol));
+  const full = bottom === 'jeans' || bottom === 'sweats' || bottom === 'cargo' || bottom === 'overalls-legs';
+  v.legs.forEach((g) => {
+    const h = (full ? 0.36 : 0.19) * s;
+    const leg = mesh(new THREE.CylinderGeometry(0.135 * s, full ? 0.122 * s : 0.13 * s, h, 18), mat, ol);
+    leg.position.y = P.leg.top * s - h / 2 + 0.02 * s; g.add(leg);
+    if (bottom === 'sweats') { const cuff = mesh(new THREE.TorusGeometry(0.118 * s, 0.022 * s, 8, 20), softMat(0x5f646e)); cuff.rotation.x = Math.PI / 2; cuff.position.y = P.leg.top * s - h + 0.02 * s; g.add(cuff); }
+    if (bottom === 'cargo') { for (const sx of [-1, 1]) { const pk = mesh(new RoundedBoxGeometry(0.03 * s, 0.1 * s, 0.09 * s, 2, 0.01 * s), softMat(0x55622e)); pk.position.set(sx * 0.135 * s, P.leg.top * s - h * 0.5, 0); g.add(pk); } }
+    if (bottom === 'jeans') { const fold = mesh(new THREE.TorusGeometry(0.124 * s, 0.018 * s, 8, 20), softMat(0x5a8bd0)); fold.rotation.x = Math.PI / 2; fold.position.y = P.leg.top * s - h + 0.02 * s; g.add(fold); }
+  });
+}
+function plaidTexture() {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+  const g = cv.getContext('2d')!;
+  g.fillStyle = '#c62828'; g.fillRect(0, 0, 64, 64);
+  g.fillStyle = 'rgba(20,20,40,0.55)'; for (let i = 0; i < 64; i += 16) { g.fillRect(i, 0, 6, 64); g.fillRect(0, i, 64, 6); }
+  g.fillStyle = 'rgba(255,210,63,0.6)'; for (let i = 8; i < 64; i += 16) { g.fillRect(i, 0, 2, 64); g.fillRect(0, i, 64, 2); }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 2);
+  return t;
+}
+
+// ---------- animal suits ----------
+// A hood over the back of the head (the face stays open), plus each animal's ears, fins, comb or eyes, and a tail.
+function addSuit(v: Visual, suit: Exclude<Suit, 'none'>, sd: { main: number; belly: number; detail: number }, s: number, r: number, bodyH: number, br: number) {
+  const ol = 0.018 * s;
+  const mat = softMat(sd.main), det = softMat(sd.detail), belly = softMat(sd.belly);
+  const h = v.head, b = v.body;
+  // Hood: a shell around the head with an opening at the front for the face.
+  const hood = mesh(new THREE.SphereGeometry(r * 1.1, 40, 24, Math.PI / 2 + 0.95, Math.PI * 2 - 1.9, 0, Math.PI * 0.78), mat, ol);
+  h.add(hood);
+  const rim = mesh(new THREE.TorusGeometry(r * 0.86, 0.035 * s, 10, 32), belly);
+  rim.position.z = r * 0.62; rim.scale.y = 1.1; h.add(rim);
+  const at = (yaw: number, pitch: number, out = 0) => onHead(r * 1.1, yaw, pitch, out);
+  const put = (o: THREE.Object3D, yaw: number, pitch: number, out = 0) => { const { pos, dir } = at(yaw, pitch, out); faceOut(o, pos, dir); h.add(o); return o; };
+  const tail = (o: THREE.Object3D) => { o.position.set(0, -bodyH * 0.55, -br * 0.95); b.add(o); return o; };
+  switch (suit) {
+    case 'bear': {
+      for (const sx of [-1, 1]) {
+        const ear = mesh(new THREE.SphereGeometry(0.085 * s, 16, 12), mat, ol); put(ear, sx * 0.75, 0.85); ear.scale.set(1, 1, 0.55);
+        const inner = mesh(new THREE.SphereGeometry(0.05 * s, 12, 10), belly); inner.position.z = 0.03 * s; inner.scale.z = 0.4; ear.add(inner);
+      }
+      tail(mesh(new THREE.SphereGeometry(0.07 * s, 14, 10), mat, ol));
+      break;
+    }
+    case 'cat': {
+      for (const sx of [-1, 1]) {
+        const ear = mesh(new THREE.ConeGeometry(0.1 * s, 0.2 * s, 4), mat, ol);
+        const { pos, dir } = at(sx * 0.62, 0.9, 0.03 * s); ear.position.copy(pos); ear.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); ear.rotateY(Math.PI / 4); h.add(ear);
+      }
+      const t = tail(mesh(new THREE.TorusGeometry(0.16 * s, 0.035 * s, 8, 20, Math.PI * 1.1), mat, ol)); t.rotation.set(0, Math.PI / 2, -0.4);
+      break;
+    }
+    case 'shark': {
+      const fin = mesh(new THREE.ConeGeometry(0.13 * s, 0.3 * s, 3), mat, ol); fin.scale.z = 0.35; fin.position.set(0, r * 1.22, -0.03 * s); fin.rotation.x = -0.25; h.add(fin);
+      // Teeth all round the face opening.
+      for (let i = 0; i < 14; i++) {
+        const a = (i / 14) * Math.PI * 2;
+        const tooth = mesh(new THREE.ConeGeometry(0.026 * s, 0.07 * s, 4), softMat(0xffffff));
+        tooth.position.set(Math.cos(a) * r * 0.8, Math.sin(a) * r * 0.88, r * 0.74); tooth.rotation.z = a + Math.PI / 2; h.add(tooth);
+      }
+      const t = tail(mesh(new THREE.ConeGeometry(0.1 * s, 0.25 * s, 3), mat, ol)); t.rotation.x = -Math.PI / 2 - 0.3; t.scale.x = 0.4;
+      break;
+    }
+    case 'chicken': {
+      for (let i = 0; i < 3; i++) { const c = mesh(new THREE.SphereGeometry(0.05 * s, 12, 10), det, ol); put(c, 0, 1.05 - i * 0.25, -0.01 * s); }
+      const beak = mesh(new THREE.ConeGeometry(0.06 * s, 0.14 * s, 12), softMat(0xffb703), ol); beak.position.set(0, r * 0.78, r * 0.86); beak.rotation.x = Math.PI / 2 + 0.25; h.add(beak);
+      const t = tail(new THREE.Group());
+      for (const a of [-0.4, 0, 0.4]) { const f = mesh(new THREE.SphereGeometry(0.07 * s, 12, 10), mat, ol); f.scale.set(0.5, 1.2, 0.5); f.position.set(Math.sin(a) * 0.06 * s, 0.05 * s, -0.03 * s); f.rotation.z = a; t.add(f); }
+      break;
+    }
+    case 'frog': {
+      for (const sx of [-1, 1]) {
+        const eye = mesh(new THREE.SphereGeometry(0.085 * s, 18, 12), mat, ol); put(eye, sx * 0.42, 0.95);
+        const white = mesh(new THREE.SphereGeometry(0.06 * s, 14, 10), softMat(0xffffff)); white.position.z = 0.05 * s; eye.add(white);
+        const pupil = mesh(new THREE.SphereGeometry(0.03 * s, 10, 8), softMat(0x14101c)); pupil.position.z = 0.1 * s; eye.add(pupil);
+      }
+      break;
+    }
+    case 'penguin': {
+      const beak = mesh(new THREE.ConeGeometry(0.05 * s, 0.11 * s, 12), det, ol); beak.position.set(0, r * 0.78, r * 0.86); beak.rotation.x = Math.PI / 2 + 0.25; h.add(beak);
+      // White chest over the whole front, and stubby tail feathers.
+      const chest = mesh(beanGeometry(br * 0.86, bodyH * 0.95, -0.9, 0.85, 1), belly); chest.position.z = br * 0.18; b.add(chest);
+      const t = tail(mesh(new THREE.ConeGeometry(0.07 * s, 0.14 * s, 3), mat, ol)); t.rotation.x = -Math.PI / 2 - 0.6;
+      break;
+    }
+    case 'bunny': {
+      for (const sx of [-1, 1]) {
+        const ear = mesh(new THREE.CapsuleGeometry(0.055 * s, 0.26 * s, 6, 12), mat, ol);
+        const { pos, dir } = at(sx * 0.35, 1.1, 0.12 * s); ear.position.copy(pos); ear.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); ear.scale.z = 0.5; h.add(ear);
+        const inner = mesh(new THREE.CapsuleGeometry(0.03 * s, 0.2 * s, 6, 10), softMat(sd.detail)); inner.position.z = 0.025 * s; ear.add(inner);
+      }
+      tail(mesh(new THREE.SphereGeometry(0.08 * s, 14, 10), softMat(0xffffff), ol));
+      break;
+    }
+    case 'lion': {
+      // A big mane all round the face opening, little ears, and a tufted tail.
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const tuft = mesh(new THREE.SphereGeometry(0.075 * s, 12, 10), det, ol);
+        tuft.position.set(Math.cos(a) * r * 1.0, Math.sin(a) * r * 1.05, r * 0.5); tuft.scale.set(1, 1, 0.7); h.add(tuft);
+      }
+      for (const sx of [-1, 1]) { const ear = mesh(new THREE.SphereGeometry(0.06 * s, 12, 10), mat, ol); put(ear, sx * 0.55, 1.05); ear.scale.z = 0.5; }
+      const t = tail(new THREE.Group());
+      const rope = mesh(new THREE.CylinderGeometry(0.02 * s, 0.02 * s, 0.3 * s, 8), mat); rope.rotation.x = -1.1; rope.position.set(0, 0.05 * s, -0.12 * s); t.add(rope);
+      const tuftEnd = mesh(new THREE.SphereGeometry(0.05 * s, 12, 10), det, ol); tuftEnd.position.set(0, 0.17 * s, -0.25 * s); t.add(tuftEnd);
+      break;
+    }
+    case 'robot': {
+      // Antenna with a glowing tip, bolts by the ears, and a chest panel with lights.
+      const ant = mesh(new THREE.CylinderGeometry(0.012 * s, 0.012 * s, 0.16 * s, 8), det); ant.position.y = r * 1.18; h.add(ant);
+      const tip = mesh(new THREE.SphereGeometry(0.035 * s, 12, 10), softMat(0xff4d4d, { emissive: 0xff2020, emissiveIntensity: 1 })); tip.position.y = r * 1.28; h.add(tip);
+      for (const sx of [-1, 1]) { const bolt = mesh(new THREE.CylinderGeometry(0.045 * s, 0.045 * s, 0.06 * s, 12), det, ol); bolt.rotation.z = Math.PI / 2; bolt.position.x = sx * r * 1.1; h.add(bolt); }
+      const panel = mesh(new RoundedBoxGeometry(0.22 * s, 0.16 * s, 0.03 * s, 2, 0.02 * s), det, ol); panel.position.set(0, 0.04 * s, br * 1.0); b.add(panel);
+      [0x7bd3ff, 0x7bd389, 0xffd23f].forEach((c, i) => { const l = mesh(new THREE.SphereGeometry(0.02 * s, 10, 8), softMat(c, { emissive: c, emissiveIntensity: 0.9 })); l.position.set((i - 1) * 0.06 * s, 0.04 * s, br * 1.02); b.add(l); });
+      break;
+    }
+    case 'dino': {
+      // Spikes down the hood and back, and a long tail.
+      for (const [yaw, pitch] of [[0, 1.05], [0, 1.4], [Math.PI, 1.3], [Math.PI, 0.95], [Math.PI, 0.6]]) { const sp = mesh(new THREE.ConeGeometry(0.055 * s, 0.13 * s, 4), det, ol); put(sp, yaw, pitch); sp.rotateX(Math.PI / 2); }
+      for (let i = 0; i < 4; i++) { const sp = mesh(new THREE.ConeGeometry(0.05 * s, 0.11 * s, 4), det, ol); sp.position.set(0, bodyH * (0.6 - i * 0.35), -br * 1.02); sp.rotation.x = -Math.PI / 2 - 0.2; b.add(sp); }
+      const t = tail(mesh(new THREE.ConeGeometry(0.11 * s, 0.4 * s, 12), mat, ol)); t.rotation.x = -Math.PI / 2 - 0.5; t.position.y -= 0.05 * s;
+      break;
+    }
+  }
+}
+
 function addOutfit(v: Visual, outfit: Outfit, color: number, s: number, bodyH: number, br: number) {
   const b = v.body;
   const ol = 0.018 * s;
+  const shirt = (from: number, to: number, mat: THREE.Material, grow = 1.03) => { const m = mesh(beanGeometry(br, bodyH, from, to, grow), mat, ol); b.add(m); return m; };
   switch (outfit) {
+    case 'tshirt': shirt(-0.35, 0.72, softMat(TOP_COLOR.tshirt)); break;
+    case 'tank': {
+      shirt(-0.35, 0.55, softMat(TOP_COLOR.tank));
+      break;
+    }
+    case 'jersey': shirt(-0.4, 0.74, softMat(0xffffff, { map: jerseyTexture() })); break;
+    case 'sweater': {
+      shirt(-0.45, 0.78, softMat(0xffffff, { map: stripeTexture('#2f8f5b', '#38a86b', 14) }), 1.04);
+      const collar = mesh(new THREE.TorusGeometry(br * 0.72, 0.04 * s, 10, 32), softMat(0x26754a), ol);
+      collar.rotation.x = Math.PI / 2; collar.position.y = bodyH * 0.76; b.add(collar);
+      break;
+    }
+    case 'hawaiian': {
+      shirt(-0.38, 0.74, softMat(0xffffff, { map: hawaiianTexture() }));
+      for (const sx of [-1, 1]) { const col = mesh(new THREE.ConeGeometry(0.07 * s, 0.12 * s, 3), softMat(0xff7a3d), ol); col.position.set(sx * 0.07 * s, bodyH * 0.74, br * 0.62); col.rotation.set(-1.2, 0, sx * 0.6); b.add(col); }
+      break;
+    }
+    case 'vest': {
+      const red = softMat(0xd62828, { sheen: 0.7 });
+      shirt(-0.4, 0.74, red, 1.07);
+      for (let i = 0; i < 4; i++) { const y = -0.3 + i * 0.3; const ring = mesh(new THREE.TorusGeometry(br * 1.07 * Math.sqrt(1 - y * y) * (1 - 0.07 * y), 0.025 * s, 8, 36), softMat(0xb71c1c)); ring.rotation.x = Math.PI / 2; ring.position.y = y * bodyH; b.add(ring); }
+      const zip = mesh(new THREE.BoxGeometry(0.015 * s, bodyH * 1.1, 0.02 * s), softMat(0xdddddd, { metalness: 0.6 })); zip.position.set(0, 0.02 * s, br * 1.06); b.add(zip);
+      break;
+    }
+    case 'apron': {
+      const white = softMat(0xfafafa);
+      const panel = mesh(new RoundedBoxGeometry(0.34 * s, bodyH * 1.45, 0.03 * s, 3, 0.02 * s), white, ol);
+      panel.position.set(0, -bodyH * 0.12, br * 1.0); panel.rotation.x = 0.06; b.add(panel);
+      const strap = mesh(new THREE.TorusGeometry(br * 0.75, 0.015 * s, 6, 30, Math.PI), white); strap.position.set(0, bodyH * 0.72, 0.02 * s); strap.rotation.x = -0.4; b.add(strap);
+      const tie = mesh(new THREE.TorusGeometry(br * 1.03, 0.015 * s, 6, 36), white); tie.rotation.x = Math.PI / 2; tie.position.y = -0.04 * s; b.add(tie);
+      const pocket = mesh(new RoundedBoxGeometry(0.16 * s, 0.08 * s, 0.02 * s, 2, 0.01 * s), softMat(0xe6e6e6)); pocket.position.set(0, -0.14 * s, br * 1.03); b.add(pocket);
+      break;
+    }
+    case 'labcoat': {
+      shirt(-0.98, 0.8, softMat(0xf7f7f2), 1.06);
+      for (const sx of [-1, 1]) { const lapel = mesh(new THREE.BoxGeometry(0.06 * s, 0.2 * s, 0.02 * s), softMat(0xe8e8e0)); lapel.position.set(sx * 0.07 * s, bodyH * 0.5, br * 0.98); lapel.rotation.set(-0.3, 0, sx * 0.35); b.add(lapel); }
+      const pocket = mesh(new RoundedBoxGeometry(0.09 * s, 0.07 * s, 0.02 * s, 2, 0.01 * s), softMat(0xe8e8e0)); pocket.position.set(-0.12 * s, 0.08 * s, br * 1.0); b.add(pocket);
+      const pen = mesh(new THREE.CylinderGeometry(0.008 * s, 0.008 * s, 0.07 * s, 6), softMat(0x3d6fd9)); pen.position.set(-0.1 * s, 0.12 * s, br * 1.02); b.add(pen);
+      break;
+    }
+    case 'tux': {
+      shirt(-0.62, 0.78, softMat(0x1d1b26, { sheen: 0.8 }), 1.045);
+      const front = mesh(new THREE.ConeGeometry(0.11 * s, bodyH * 0.9, 3), softMat(0xffffff)); front.position.set(0, bodyH * 0.3, br * 0.98); front.rotation.set(Math.PI, 0, 0); front.scale.z = 0.25; b.add(front);
+      const bt = new THREE.Group(); bt.position.set(0, bodyH * 0.7, br * 0.66); bt.rotation.x = -0.5; b.add(bt);
+      for (const sx of [-1, 1]) { const w = mesh(new THREE.ConeGeometry(0.04 * s, 0.08 * s, 3), softMat(0x111111)); w.rotation.z = sx * Math.PI / 2; w.position.x = sx * 0.04 * s; bt.add(w); }
+      break;
+    }
+    case 'raincoat': {
+      const yel = softMat(0xffcc1a, { clearcoat: 0.9, roughness: 0.25 });
+      shirt(-0.95, 0.8, yel, 1.065);
+      const hood = mesh(new THREE.TorusGeometry(br * 0.62, 0.085 * s, 12, 28, Math.PI * 1.3), yel, ol);
+      hood.rotation.set(Math.PI / 2, 0, Math.PI * 0.35 + Math.PI); hood.position.set(0, bodyH * 0.8, -0.04 * s); b.add(hood);
+      for (let i = 0; i < 3; i++) { const btn = mesh(new THREE.CylinderGeometry(0.02 * s, 0.02 * s, 0.01 * s, 10), softMat(0x2b2230)); btn.rotation.x = Math.PI / 2; btn.position.set(0, bodyH * (0.45 - i * 0.4), br * 1.07); b.add(btn); }
+      break;
+    }
+    case 'hoodie': {
+      const purple = softMat(TOP_COLOR.hoodie);
+      shirt(-0.5, 0.8, purple, 1.045);
+      // The hood, bunched up at the back of the neck, a front pocket and drawstrings.
+      const hood = mesh(new THREE.TorusGeometry(br * 0.62, 0.09 * s, 12, 28, Math.PI * 1.3), purple, ol);
+      hood.rotation.set(Math.PI / 2, 0, Math.PI * 0.35 + Math.PI); hood.position.set(0, bodyH * 0.8, -0.04 * s); b.add(hood);
+      const pocket = mesh(new RoundedBoxGeometry(0.26 * s, 0.1 * s, 0.04 * s, 3, 0.02 * s), softMat(darken(TOP_COLOR.hoodie, 0.15)), ol);
+      pocket.position.set(0, -0.12 * s, br * 0.98); b.add(pocket);
+      for (const sx of [-1, 1]) {
+        const str = mesh(new THREE.CylinderGeometry(0.008 * s, 0.008 * s, 0.14 * s, 6), softMat(0xffffff));
+        str.position.set(sx * 0.05 * s, bodyH * 0.55, br * 0.92); str.rotation.x = -0.25; b.add(str);
+      }
+      break;
+    }
     case 'overalls': {
       const denim = softMat(0x3b6fb6, { sheen: 0.6 });
       const pants = mesh(beanGeometry(br, bodyH, -1, -0.05, 1.03), denim, ol);

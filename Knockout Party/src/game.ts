@@ -325,7 +325,6 @@ export class Match {
         if (this.cfg.demo && Math.random() < 0.002) f.input.jump = true;
       } else if (f.spec.deviceId) {
         const d = device(f.spec.deviceId) ?? (this.netInput ? { input: this.netInput(f.spec.deviceId) } : undefined);
-        f.layoutSharesLift = (d as { layout?: string } | undefined)?.layout === 'switch';
         if (d?.input) {
           // If no physics step ran since the last frame (fast monitors), keep presses so taps aren't lost.
           const keep = this.unstepped;
@@ -428,7 +427,7 @@ export class Match {
   }
 
   // Take a fighter out of the round: fell off, drowned, ground up or burned.
-  eliminate(f: Fighter, how?: string) {
+  eliminate(f: Fighter, how?: string, quiet = false) {
     if (!f.alive) return;
     f.alive = false;
     f.outTimer = 0;
@@ -437,7 +436,7 @@ export class Match {
     f.label.visible = false;
     if (this.cfg.mode === 'hill') { const i = this.rosterIndexOf(f); if (i >= 0) this.respawns.push({ i, t: 5 }); }
     if (!this.cfg.demo) this.onStat?.('outs', f.spec.deviceId);
-    if (!this.cfg.demo) {
+    if (!this.cfg.demo && !quiet) {
       this.snd('gong'); // every time someone is out
       const by = f.lastHitBy && f.lastHitBy !== f && f.sinceHit < 6 ? f.lastHitBy : null;
       this.log(this.arena.outMsg ? this.arena.outMsg(f.name, by?.name ?? null, how) : by ? `${by.name} sent ${f.name} flying!` : `${f.name} fell off!`);
@@ -489,6 +488,25 @@ export class Match {
       }
       return;
     }
+  }
+
+  // Only bots left fighting (every person is out), so there's something to skip.
+  // Not in King of the Hill, where people come back after a few seconds.
+  canSim(): boolean {
+    if (this.cfg.demo || this.paused || this.phase !== 'fight' || this.cfg.mode === 'hill') return false;
+    return !this.fighters.some((f) => f.alive && !f.isBot) && this.aliveSides().length > 1;
+  }
+  // The Sim button: decide the bots' fight right now. Every bot still in is one "ticket" for its side (a boss is three).
+  sim() {
+    if (!this.canSim()) return;
+    const tickets = this.fighters.filter((f) => f.alive).flatMap((f) => Array(f.spec.kind === 'boss' ? 3 : 1).fill(f.team) as number[]);
+    const winner = tickets[Math.floor(Math.random() * tickets.length)];
+    this.log('⏩ Skipped the bots\' fight');
+    if (this.cfg.mode !== 'horde') { this.finishRound(winner); return; }
+    if (winner !== 0) { this.finishHorde(); return; }
+    // Horde: the bots on the players' side won, so the wave is cleared and everyone comes back.
+    for (const f of this.fighters) if (f.alive && f.team === 1) this.eliminate(f, undefined, true);
+    this.setPhase('waveBreak'); this.setBanner(`Wave ${this.wave} cleared!`, 'go'); this.snd('win');
   }
 
   private sideName(team: number) {

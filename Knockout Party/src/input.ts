@@ -48,8 +48,8 @@ export interface Device {
 }
 
 // Controller layouts. Gameplay goes by button POSITION on every controller, like Gang Beasts:
-// bottom = jump/climb, right = sprint, left = headbutt, top = lift. On a Switch controller that's
-// B jump, A sprint, X headbutt, Y lift. Menus on Switch use Nintendo's A = OK, B = back.
+// bottom = jump/climb/sprint, right = lie down, left = headbutt, top = lift. On a Switch controller that's
+// B jump, A lie down, Y headbutt, X lift. Menus on Switch use Nintendo's A = OK, B = back.
 export type PadLayout = 'xbox' | 'playstation' | 'switch';
 export const PAD_LAYOUTS: PadLayout[] = ['xbox', 'playstation', 'switch'];
 export const LAYOUT_NAMES: Record<PadLayout, string> = { xbox: 'Xbox', playstation: 'PlayStation', switch: 'Switch' };
@@ -57,12 +57,12 @@ export const LAYOUT_NAMES: Record<PadLayout, string> = { xbox: 'Xbox', playstati
 const FACE: Record<PadLayout, { jump: number; lie: number; headbutt: number; lift: number }> = {
   xbox: { jump: 0, lie: 1, headbutt: 2, lift: 3 },
   playstation: { jump: 0, lie: 1, headbutt: 2, lift: 3 },
-  switch: { jump: 0, lie: 1, headbutt: 3, lift: 2 }, // Switch: B jumps/sprints, A lies down, X headbutts, Y lifts
+  switch: { jump: 0, lie: 1, headbutt: 2, lift: 3 }, // Switch: B jumps/sprints, A lies down, Y headbutts, X lifts
 };
 export const BUTTON_NAMES: Record<PadLayout, Record<string, string>> = {
   xbox: { jump: 'A', lie: 'B', headbutt: 'X', lift: 'Y', armL: 'LB', armR: 'RB', kick: 'RT', names: 'LT', duck: 'L-stick click', pause: 'Start', select: 'View', confirm: 'A', back: 'B' },
   playstation: { jump: '✕', lie: '○', headbutt: '□', lift: '△', armL: 'L1', armR: 'R1', kick: 'R2', names: 'L2', duck: 'L3', pause: 'Options', select: 'Create', confirm: '✕', back: '○' },
-  switch: { jump: 'B', lie: 'A', headbutt: 'X or Y', lift: 'Y', armL: 'L', armR: 'R', kick: 'ZR', names: 'ZL', duck: 'L-stick click', pause: '+', select: '−', confirm: 'A', back: 'B' },
+  switch: { jump: 'B', lie: 'A', headbutt: 'Y', lift: 'X', armL: 'L', armR: 'R', kick: 'ZR', names: 'ZL', duck: 'L-stick click', pause: '+', select: '−', confirm: 'A', back: 'B' },
 };
 
 const savedLayouts: Record<string, PadLayout> = JSON.parse(localStorage.getItem('kp-pad-layouts') || '{}');
@@ -197,8 +197,6 @@ function pollPads() {
     i.moveY = len > 1 ? -ay / len : -ay;
     // Bottom button: tap = jump, hold while moving = sprint, hold while holding on = climb. Right button: hold = lie down.
     i.jump = b(F.jump); i.sprint = b(F.jump); i.headbutt = b(F.headbutt); i.lift = b(F.lift);
-    // Switch: Y headbutts too (and still lifts while you're holding something; the fighter sorts that out).
-    if (d.layout === 'switch') i.headbutt = b(F.headbutt) || b(F.lift);
     i.armL = b(4); i.armR = b(5); i.kick = b(7) || bv(7) > 0.4; i.duck = b(F.lie) || b(10);
     d.names = b(6) || bv(6) > 0.4;
     const now = p.buttons.map((x) => x.pressed);

@@ -5,6 +5,7 @@
 // accepts and invites travel peer to peer, like online play. A backup code moves an account to another
 // browser or computer.
 import Peer, { DataConnection } from 'peerjs';
+import { Admin, CreatorKey, isGranted, makeCreatorKey, revokeText, signForCreator, verifyProof } from './admin';
 
 const KEY = 'kp-account';
 const PREFIX = 'knockout-party-user-';
@@ -33,8 +34,10 @@ export interface Account {
   outgoing: Friend[];  // requests you sent that haven't been accepted yet
   stats: Stats;
   shareStats?: boolean; // friends can see your stats (default yes)
+  creator?: CreatorKey; // the YouTube Creator tag (only counts with a grant signed by the developer)
+  look?: Record<string, string | number>; // your fighter's costume (one item per slot) and color
 }
-export interface FriendStatus { online: boolean; name?: string; hosting?: string | null; }
+export interface FriendStatus { online: boolean; name?: string; hosting?: string | null; creator?: boolean; }
 export interface Invite { from: Friend; room: string; }
 
 export const prettyCode = (c: string) => `${c.slice(0, 4)}-${c.slice(4)}`;
@@ -65,6 +68,53 @@ export class Accounts {
   onChange: () => void = () => {};
   onInvite: (inv: Invite) => void = () => {};
   onRequest: (from: Friend) => void = () => {};
+  onCreator: (got: boolean) => void = () => {};
+  isCreator = false;     // we hold a genuine YouTube Creator tag
+
+  constructor() { this.checkCreator(); }
+  private async checkCreator() {
+    const k = this.acct?.creator, ok = await isGranted(k);
+    if (this.acct?.creator !== k) return; // changed meanwhile
+    if (this.isCreator !== ok) { this.isCreator = ok; this.onChange(); }
+  }
+  // Our own key pair for the tag (made the first time it's needed).
+  private async creatorKey(): Promise<CreatorKey | null> {
+    const a = this.acct; if (!a) return null;
+    if (!a.creator) { const k = await makeCreatorKey(); a.creator ??= k; if (this.acct === a) this.save(); }
+    return a.creator!;
+  }
+  private async takeGrant(grant: string): Promise<boolean> {
+    const k = this.acct?.creator;
+    if (!k || !(await isGranted({ ...k, grant })) || this.acct?.creator !== k) return false;
+    const isNew = !this.isCreator;
+    k.grant = grant; this.isCreator = true; this.save();
+    if (isNew) this.onCreator(true);
+    return true;
+  }
+  private async takeRevoke(sig: string): Promise<boolean> {
+    const k = this.acct?.creator;
+    if (!k || !(await verifyProof(revokeText(k.x, k.y), sig)) || this.acct?.creator !== k) return false;
+    this.dropCreator(); this.onCreator(false);
+    return true;
+  }
+  private dropCreator() { if (!this.acct) return; delete this.acct.creator; this.isCreator = false; this.save(); }
+  // Developer: give a friend (or with no code, ourselves) the tag, or take it away. Returns whether it worked.
+  async setCreator(admin: Admin, on: boolean, code?: string): Promise<boolean> {
+    if (!code) {
+      if (!on) { this.dropCreator(); return true; }
+      const k = await this.creatorKey(), grant = k && await signForCreator(admin, k.x, k.y);
+      return !!grant && this.takeGrant(grant);
+    }
+    const k = await this.ask(code, { t: 'creator-key?' });
+    if (k?.t !== 'creator-key') return false;
+    const sig = await signForCreator(admin, k.x, k.y, !on);
+    if (!sig) return false;
+    const r = await this.ask(code, { t: on ? 'creator-grant' : 'creator-revoke', sig });
+    if (r?.t !== 'creator-ok') return false;
+    const s = this.status.get(code); if (s) s.creator = on;
+    this.onChange();
+    return true;
+  }
 
   // ---------------- the account ----------------
 
@@ -75,6 +125,13 @@ export class Accounts {
   }
   save() { if (this.acct) localStorage.setItem(KEY, JSON.stringify(this.acct)); this.onChange(); }
   rename(name: string) { if (!this.acct) return; this.acct.name = name.trim().slice(0, 16) || this.acct.name; this.save(); }
+  saveLook(look: Record<string, string | number>) {
+    if (!this.acct) return;
+    const next = { ...this.acct.look, ...look };
+    if (JSON.stringify(next) === JSON.stringify(this.acct.look)) return;
+    this.acct.look = next;
+    this.save();
+  }
   backupCode() { return this.acct ? btoa(unescape(encodeURIComponent(JSON.stringify(this.acct)))) : ''; }
   restore(code: string): boolean {
     try {
@@ -82,6 +139,7 @@ export class Accounts {
       if (!a?.code || typeof a.code !== 'string') return false;
       this.peer?.destroy(); this.peer = null; this.online = false;
       this.acct = { friends: [], incoming: [], outgoing: [], ...a, stats: fixStats(a.stats) };
+      this.isCreator = false; this.checkCreator();
       this.save();
       this.goOnline();
       return true;
@@ -94,7 +152,7 @@ export class Accounts {
     this.peer?.destroy(); this.peer = null; this.online = false;
     this.status.clear();
     localStorage.removeItem(KEY);
-    this.acct = null;
+    this.acct = null; this.isCreator = false;
     this.onChange();
   }
   recordMatch(mode: string, won: boolean, wave = 0) {
@@ -137,7 +195,7 @@ export class Accounts {
       if (m.friend && a.outgoing.some((f) => f.code === from.code)) this.makeFriend(from);
       if (isFriend) this.renameFriend(from);
       const friendNow = a.friends.some((f) => f.code === from.code);
-      c.send({ t: 'hello', name: a.name, friend: friendNow, hosting: friendNow ? this.hosting() : null });
+      c.send({ t: 'hello', name: a.name, friend: friendNow, hosting: friendNow ? this.hosting() : null, creator: this.isCreator });
       setTimeout(() => c.close(), 800);
     } else if (m.t === 'friend-req') {
       if (isFriend) c.send({ t: 'friend-ok', from: a.code, name: a.name });
@@ -152,6 +210,12 @@ export class Accounts {
       const share = a.shareStats !== false;
       c.send({ t: 'stats', name: a.name, share: isFriend && share, stats: isFriend && share ? a.stats : null });
       setTimeout(() => c.close(), 800);
+    } else if (isFriend && m.t === 'creator-key?') {
+      this.creatorKey().then((k) => { if (k) c.send({ t: 'creator-key', x: k.x, y: k.y }); setTimeout(() => c.close(), 800); });
+    } else if (isFriend && (m.t === 'creator-grant' || m.t === 'creator-revoke')) {
+      // Only counts if it's signed with the developer's master key.
+      const sig = String(m.sig ?? '');
+      (m.t === 'creator-grant' ? this.takeGrant(sig) : this.takeRevoke(sig)).then((ok) => { c.send({ t: ok ? 'creator-ok' : 'creator-no' }); setTimeout(() => c.close(), 800); });
     } else if (m.t === 'bye') {
       // They deleted their account: take them off our lists.
       a.friends = a.friends.filter((f) => f.code !== from.code);
@@ -235,7 +299,7 @@ export class Accounts {
     await Promise.all([
       ...a.friends.map(async (f) => {
         const r = await this.ask(f.code, { t: 'hello?', friend: true });
-        if (r?.t === 'hello') { this.status.set(f.code, { online: true, name: r.name, hosting: r.hosting ?? null }); this.renameFriend({ code: f.code, name: String(r.name ?? f.name).slice(0, 16) }); }
+        if (r?.t === 'hello') { this.status.set(f.code, { online: true, name: r.name, hosting: r.hosting ?? null, creator: !!r.creator }); this.renameFriend({ code: f.code, name: String(r.name ?? f.name).slice(0, 16) }); }
         else this.status.set(f.code, { online: false });
       }),
       ...a.outgoing.map(async (f) => {

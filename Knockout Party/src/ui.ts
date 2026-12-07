@@ -11,7 +11,7 @@ import { sfx, setSfx, sfxOn } from './sfx';
 import { NetHost, NetClient, Msg, packInput, findPublicGames } from './net';
 import { NetView, buildSnapshot } from './netview';
 import { Accounts, prettyCode, Friend, Invite, Stats } from './account';
-import { Admin, verifyProof, AdminPrefs } from './admin';
+import { Admin, verifyProof, AdminPrefs, creatorProof, verifyCreator } from './admin';
 
 const COLOR_NAMES: Record<number, string> = {
   0xff5d73: 'Pink', 0xff9f43: 'Orange', 0xffd23f: 'Yellow', 0x7bd389: 'Mint', 0x2ec4b6: 'Teal', 0x4dabf7: 'Blue',
@@ -20,9 +20,19 @@ const COLOR_NAMES: Record<number, string> = {
 const PALETTE = [0xff5d73, 0xff9f43, 0xffd23f, 0x7bd389, 0x2ec4b6, 0x4dabf7, 0x7c6cff, 0xc77dff, 0xff7eb6, 0xf8f9fa, 0x8d6e63, 0x37d67a];
 const BOT_NAMES = ['Bonkers', 'Wobbles', 'Noodle', 'Biscuit', 'Pudding', 'Turbo', 'Mochi', 'Gizmo'];
 const MAX = 8;
+const YT_BADGE = '<span class="yt-badge">▶ YouTube Creator</span>';
 const SUGGEST_EMAIL = 'ephraim.wahlstedt@icloud.com'; // where Recommendations go (visible in the page)
 
-interface LobbyPlayer { deviceId: string; remote?: string; name: string; custom: boolean; color: number; team: number; hat: Hat; face: Face; outfit: Outfit; bottom: Bottom; gloves: Gloves; suit: Suit; facial: Facial; slot: number; row: number; }
+interface LobbyPlayer { deviceId: string; remote?: string; name: string; custom: boolean; color: number; team: number; hat: Hat; face: Face; outfit: Outfit; bottom: Bottom; gloves: Gloves; suit: Suit; facial: Facial; slot: number; row: number; owner?: boolean; }
+
+// A saved look (from an account or an online player): keep only items that exist in this version of the game.
+function checkLook(look: any): Partial<LobbyPlayer> {
+  const out: any = {};
+  for (const s of SLOTS) if (s.items.includes(look?.[s.key])) out[s.key] = look[s.key];
+  if (PALETTE.includes(look?.color)) out.color = look.color;
+  return out;
+}
+const costumeOf = (p: any): Record<string, string> => Object.fromEntries(SLOTS.map((s) => [s.key, p[s.key]]));
 
 // Each computer player always gets the same look.
 // Starting looks for people who join (the item lists are alphabetical, so don't just take the first ones).
@@ -90,7 +100,7 @@ export class UI {
   view: NetView | null = null;       // what a joined player sees during a match
   private snapT = 0;
   private clientLocal = new Map<string, number>(); // our device -> player index in the host's game
-  private clientNext = 0;
+  private clientColor = false;
   private clientLobby: any = null;
   private netPaused = false;
   private chatLast = new Map<string, number>(); // sender -> last message time (rate limit)
@@ -101,6 +111,7 @@ export class UI {
   // Developer master account (see admin.ts)
   admin = new Admin();
   private adminPeers = new Set<string>();                 // hosting: joined players who proved they hold the master key
+  private creatorPeers = new Set<string>();               // ...who proved they have the YouTube Creator tag
   private adminPeerPrefs = new Map<string, AdminPrefs>(); // ...and the powers they've switched on
   private challenges = new Map<string, string>();         // hosting: the random challenge we sent each peer
   private bannedPeers = new Set<string>();
@@ -136,6 +147,7 @@ export class UI {
     this.accounts.onChange = () => { if (this.screen === 'friends') this.renderFriends(); };
     this.accounts.onRequest = (f) => this.notify(`<b>${esc(f.name)}</b> wants to be friends`, [['Accept', `fr-accept" data-code="${f.code}`], ['Later', 'notify-close']]);
     this.accounts.onInvite = (inv) => this.notify(`<b>${esc(inv.from.name)}</b> invited you to their game`, [['Join', `fr-join" data-room="${esc(inv.room)}`], ['No thanks', 'notify-close']]);
+    this.accounts.onCreator = (got) => this.notify(got ? `You got the ${YT_BADGE} tag!` : 'Your YouTube Creator tag was removed.', [['OK', 'notify-close']]);
     this.accounts.goOnline();
     this.admin.init().then(() => { if (this.screen === 'friends') this.renderFriends(); });
     let tick = 0;
@@ -183,20 +195,21 @@ export class UI {
     let name = cleanChat(from).slice(0, 16) || 'Player';
     const dev = peer === 'host' ? this.admin.valid : this.adminPeers.has(peer); // a verified developer
     if (dev) name = '🛡️ ' + name;
+    const yt = peer === 'host' ? this.accounts.isCreator : this.creatorPeers.has(peer); // a verified YouTube creator
     if (!clean) return;
     const c = color ?? this.players.find((p) => p.deviceId.startsWith(`net:${peer}:`))?.color ?? 0xffd23f;
-    this.showChat(name, clean, c, dev);
-    this.net?.broadcast({ t: 'chat', from: name, text: clean, color: c, admin: dev });
+    this.showChat(name, clean, c, dev, yt);
+    this.net?.broadcast({ t: 'chat', from: name, text: clean, color: c, admin: dev, creator: yt });
   }
 
-  // A developer's message is gold, and plays a trumpet fanfare for everyone.
-  private showChat(from: string, text: string, color = 0xffd23f, dev = false) {
+  // A developer's message is gold, and plays a trumpet fanfare for everyone. A YouTube creator's is red, with a chime.
+  private showChat(from: string, text: string, color = 0xffd23f, dev = false, yt = false) {
     const log = this.el('chat-log');
     const line = document.createElement('div');
-    line.className = dev ? 'chat-line dev' : 'chat-line';
-    if (dev) sfx.trumpet();
+    line.className = dev ? 'chat-line dev' : yt ? 'chat-line yt' : 'chat-line';
+    if (dev) sfx.trumpet(); else if (yt) sfx.creator();
     line.style.setProperty('--c', hex(color));
-    line.innerHTML = `<b>${esc(from)}:</b> ${esc(text)}`;
+    line.innerHTML = `${yt ? YT_BADGE + ' ' : ''}<b>${esc(from)}:</b> ${esc(text)}`;
     log.appendChild(line);
     while (log.children.length > 7) log.firstChild!.remove();
     setTimeout(() => line.classList.add('old'), 12000);
@@ -253,7 +266,8 @@ export class UI {
           this.pauseFocus.handle(d, (a, el) => this.action(a, el, d));
         }
       }
-      this.match.update(dt);
+      this.simButton(dt, devs);
+      this.match?.update(dt);
       return;
     }
     if (this.screen === 'results') {
@@ -267,6 +281,21 @@ export class UI {
       if (d.menu.back && this.screen !== 'title') { this.show('title'); sfx.click(); return; }
       this.focus[this.screen]?.handle(d, (a, el) => this.action(a, el, d));
     }
+  }
+
+  // Everyone's out and only bots are fighting: show the Sim button (click, or the top button / R / P).
+  private simT = 0;
+  private simButton(dt: number, devs: Device[]) {
+    const on = !!this.match?.canSim(), btn = this.el('sim-btn');
+    if (on && this.simT === 0) {
+      const pads = this.players.map((p) => devs.find((d) => d.id === p.deviceId)).filter((d): d is Device => !!d);
+      const keys = pads.map((d) => (d.layout ? { xbox: 'Y', playstation: '△', switch: 'X' }[d.layout as string] ?? 'Y' : d.id === 'kb1' ? 'R' : 'P'));
+      btn.querySelector('small')!.textContent = [...new Set(keys)].join(' / ');
+    }
+    this.simT = on ? this.simT + dt : 0;
+    btn.classList.toggle('hidden', !on);
+    // Wait a second before buttons count, so mashing as you get knocked out doesn't skip by accident.
+    if (this.simT > 1 && devs.some((d) => d.menu.y && this.isJoined(d.id))) { sfx.click(); this.match!.sim(); }
   }
 
   private action(act: string, el: HTMLElement, d: Device | null) {
@@ -283,6 +312,7 @@ export class UI {
       case 'net-leave': this.leaveOnline('You left the game.'); break;
       case 'net-cmd': {
         // A joined player clicking their own card: ask the host to change their color/team or looks.
+        if (el.dataset.c === 'mine' && el.dataset.i === '0') this.clientColor = true;
         this.client?.send({ t: 'cmd', i: Number(el.dataset.i), c: el.dataset.c, dir: Number(el.dataset.dir || 1) });
         sfx.click();
         break;
@@ -301,12 +331,18 @@ export class UI {
         });
         break;
       }
-      case 'acct-create': this.accounts.create((this.el('acct-new-name') as HTMLInputElement).value); sfx.join(); break;
+      case 'acct-create': this.accounts.create((this.el('acct-new-name') as HTMLInputElement).value);
+        { const p = this.players.find((x) => x.owner); if (p) this.accounts.saveLook({ ...costumeOf(p), color: p.color }); } // keep what they're already wearing
+        sfx.join(); break;
       case 'acct-copy': navigator.clipboard?.writeText(prettyCode(this.accounts.acct?.code ?? '')); this.friendMsg = 'Friend code copied!'; this.renderFriends(); break;
       case 'acct-backup': navigator.clipboard?.writeText(this.accounts.backupCode()); this.friendMsg = 'Backup code copied. Paste it into Load backup on another computer to use this account there.'; this.renderFriends(); break;
       case 'acct-restore': {
         const v = (this.el('acct-restore-code') as HTMLInputElement).value;
-        this.friendMsg = this.accounts.restore(v) ? 'Account loaded!' : "That backup code didn't work.";
+        if (this.accounts.restore(v)) {
+          this.friendMsg = 'Account loaded!';
+          const p = this.players.find((x) => x.owner), look = checkLook(this.accounts.acct?.look);
+          if (p) { if (this.players.some((o) => o !== p && o.color === look.color)) delete look.color; Object.assign(p, look); }
+        } else this.friendMsg = "That backup code didn't work.";
         this.renderFriends(); break;
       }
       case 'fr-add': {
@@ -346,6 +382,17 @@ export class UI {
         this.admin.setPref(k, !this.admin.prefs[k]);
         this.client?.send({ t: 'admin-prefs', ...this.admin.prefs }); // tell the host we're playing with (if we've joined a game)
         this.renderFriends(); break;
+      }
+      case 'admin-creator': {
+        // Give or take the YouTube Creator tag (no code = our own account).
+        const code = el.dataset.code, on = el.dataset.on === '1';
+        const who = code ? this.accounts.acct?.friends.find((f) => f.code === code)?.name ?? 'Your friend' : 'You';
+        sfx.click(); this.friendMsg = 'Working…'; this.renderFriends();
+        this.accounts.setCreator(this.admin, on, code).then((ok) => {
+          this.friendMsg = !ok ? "That didn't work. They need to be online with the newest version of the game open." : on ? `${who} now ${code ? 'has' : 'have'} the YouTube Creator tag!` : `YouTube Creator tag removed.`;
+          if (this.screen === 'friends') this.renderFriends();
+        });
+        break;
       }
       case 'admin-kick': this.client?.send({ t: 'admin-cmd', c: 'kick', key: el.dataset.key }); sfx.click(); break;
       case 'suggest': this.show('suggest'); this.el('sg-status').textContent = ''; break;
@@ -390,6 +437,7 @@ export class UI {
       }
       case 'ctl-layout': this.controlsLayout = el.dataset.l as PadLayout; this.renderControls(); break;
       // pause
+      case 'sim': el.blur(); this.match?.sim(); break;
       case 'resume': this.closePause(); break;
       case 'restart': this.closePause(); this.startMatch(this.lastRoster); break;
       case 'to-lobby': this.endGame(); this.net?.broadcast({ t: 'lobby-screen' }); this.show('lobby'); break;
@@ -456,15 +504,17 @@ export class UI {
 
   private join(d: Device) { this.addPlayer(d.id); }
 
-  private addPlayer(deviceId: string, remote?: string) {
+  private addPlayer(deviceId: string, remote?: string, remoteLook?: unknown) {
     const used = new Set(this.players.map((p) => p.color));
-    const color = PALETTE.find((c) => !used.has(c)) ?? PALETTE[0];
+    // The first player on this computer is the account owner: they get the account's name and saved look.
+    const owner = !remote && !this.players.some((p) => p.owner);
+    const acct = owner ? this.accounts.acct : null;
+    const look = checkLook(remote ? remoteLook : acct?.look);
+    const color = look.color !== undefined && !used.has(look.color) ? look.color : PALETTE.find((c) => !used.has(c)) ?? PALETTE[0];
     const teamCounts = [0, 1, 2, 3].map((t) => this.players.filter((p) => p.team === t).length);
     const team = teamCounts.indexOf(Math.min(...teamCounts.slice(0, Math.max(2, this.crewTeams))));
     const n = this.players.length;
-    // The first player on this computer is the account owner: they get the account's name.
-    const owner = !remote && !this.players.some((p) => !p.remote) && this.accounts.acct?.name;
-    this.players.push({ deviceId, remote, name: owner || '', custom: !!owner, color, team, ...START_LOOKS[n % START_LOOKS.length], gloves: 'none', suit: 'none', facial: 'none', slot: 0, row: 0 });
+    this.players.push({ deviceId, remote, name: acct?.name ?? '', custom: !!acct, team, ...START_LOOKS[n % START_LOOKS.length], gloves: 'none', suit: 'none', facial: 'none', slot: 0, row: 0, owner, ...look, color });
     this.bots = Math.min(this.bots, MAX - this.players.length);
     sfx.join();
   }
@@ -481,6 +531,7 @@ export class UI {
       let c = p.color;
       for (let i = 0; i < PALETTE.length; i++) { c = cycle(PALETTE, c, dir); if (!taken.has(c)) break; }
       p.color = c;
+      if (p.owner) this.accounts.saveLook({ color: c });
     } else if (this.cfg.mode === 'crews') {
       p.team = (p.team + dir + 4) % 4;
     }
@@ -490,6 +541,7 @@ export class UI {
   private cycleLook(p: LobbyPlayer, what: string, dir: number, render = true) {
     const slot = SLOTS.find((x) => x.key === what);
     if (slot) (p as any)[slot.key] = cycle(slot.items as string[], (p as any)[slot.key], dir);
+    if (p.owner) this.accounts.saveLook(costumeOf(p));
     if (render) this.renderLobby();
   }
 
@@ -659,7 +711,7 @@ export class UI {
       html += `<div class="card" style="--c:${hex(color)}">
         <img class="avatar ui-clickable" data-act="me" data-dev="${p.deviceId}" src="${img}" alt="" />
         <input class="name ui-clickable" data-dev="${p.deviceId}" value="${esc(this.nameOf(p))}" data-auto="${esc(p.custom ? '' : this.nameOf(p))}" maxlength="16" />
-        ${this.isAdminPlayer(p) ? '<div class="royal dev-badge">🛡️ Developer</div>' : ''}${isRoyalName(this.nameOf(p)) ? '<div class="royal">👑 Royal headbutt unlocked</div>' : ''}${teamLine}${this.deviceLine(p.deviceId, i)}
+        ${this.isAdminPlayer(p) ? '<div class="royal dev-badge">🛡️ Developer</div>' : ''}${this.isCreatorPlayer(p) ? YT_BADGE : ''}${isRoyalName(this.nameOf(p)) ? '<div class="royal">👑 Royal headbutt unlocked</div>' : ''}${teamLine}${this.deviceLine(p.deviceId, i)}
         <div class="looks">
           ${this.costumeRows(p, (k) => `data-act="look" data-dev="${p.deviceId}" data-slot="${k}"`, !p.remote)}
         </div>
@@ -725,8 +777,7 @@ export class UI {
   // Which buttons change hat / face / outfit for this device.
   private lookKeys(devId: string) {
     const dev = allDevices().find((d) => d.id === devId);
-    // (In menus a Switch's X changes the face and Y the outfit, even though Y also headbutts in a match.)
-    if (dev?.layout) { const n = BUTTON_NAMES[dev.layout]; return { hat: n.confirm, face: dev.layout === 'switch' ? 'X' : n.headbutt, outfit: n.lift }; }
+    if (dev?.layout) { const n = BUTTON_NAMES[dev.layout]; return { hat: n.confirm, face: n.headbutt, outfit: n.lift }; }
     return devId === 'kb2' ? { hat: '/', face: 'L', outfit: 'P' } : { hat: '␣', face: 'F', outfit: 'R' };
   }
 
@@ -854,6 +905,11 @@ export class UI {
     if (p.remote) return this.adminPeers.has(p.deviceId.split(':')[1]);
     return this.admin.valid && p === this.players.find((x) => !x.remote);
   }
+  // The account owner of a computer that has the YouTube Creator tag.
+  private isCreatorPlayer(p: LobbyPlayer) {
+    if (p.remote) return p.deviceId.endsWith(':0') && this.creatorPeers.has(p.deviceId.split(':')[1]);
+    return this.accounts.isCreator && !!p.owner;
+  }
   // Developer powers that player has switched on (only the developer's first player gets them).
   private powersOf(p: LobbyPlayer): AdminPrefs | null {
     if (!this.isAdminPlayer(p)) return null;
@@ -889,7 +945,7 @@ export class UI {
     } else if (m.t === 'join') {
       if (!this.accountPeers.has(peer)) { this.net?.send(peer, { t: 'need-account' }); return; }
       if (this.screen !== 'lobby' || this.players.length >= MAX || this.players.some((p) => p.deviceId === key(m.i))) return;
-      this.addPlayer(key(m.i), `Online · ${String(m.label ?? 'player').slice(0, 30)}`);
+      this.addPlayer(key(m.i), `Online · ${String(m.label ?? 'player').slice(0, 30)}`, m.look);
     } else if (m.t === 'leave') {
       this.players = this.players.filter((p) => p.deviceId !== key(m.i));
     } else if (m.t === 'cmd') {
@@ -903,6 +959,10 @@ export class UI {
     } else if (m.t === 'admin-proof') {
       const ch = this.challenges.get(peer);
       if (ch) verifyProof(`${ch}:${peer}`, String(m.sig ?? '')).then((ok) => { if (ok) { this.adminPeers.add(peer); this.renderLobby(); } });
+      return;
+    } else if (m.t === 'creator-proof') {
+      const ch = this.challenges.get(peer);
+      if (ch) verifyCreator(m, `creator:${ch}:${peer}`).then((ok) => { if (ok) { this.creatorPeers.add(peer); this.renderLobby(); } });
       return;
     } else if (m.t === 'admin-prefs') {
       this.adminPeerPrefs.set(peer, { royal: !!m.royal, grip: !!m.grip });
@@ -929,7 +989,7 @@ export class UI {
       code: this.net?.code, mode: this.cfg.mode, rounds: this.cfg.roundsToWin, hillPoints: this.cfg.hillPoints, difficulty: this.cfg.difficulty,
       arena: this.cfg.arena === 'random' ? 'Random' : ARENAS.find((a) => a.id === this.cfg.arena)?.name,
       problem: this.startProblem(),
-      players: this.players.map((p) => ({ key: p.deviceId, name: this.nameOf(p), color: shown(p), team: p.team, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial, slot: p.slot, admin: this.isAdminPlayer(p),
+      players: this.players.map((p) => ({ key: p.deviceId, name: this.nameOf(p), color: shown(p), team: p.team, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial, slot: p.slot, pick: p.color, admin: this.isAdminPlayer(p), creator: this.isCreatorPlayer(p),
         label: p.remote ? p.remote.replace(/^Online · /, '') : (allDevices().find((d) => d.id === p.deviceId)?.label ?? 'Host') + ' (host)' })),
       bots: Array.from({ length: this.bots }, (_, i) => ({ name: BOT_NAMES[i], color: this.cfg.mode === 'crews' ? TEAM_COLORS[bt[i]] : this.cfg.mode === 'horde' ? 0x3d8bff : free[i] ?? PALETTE[i], team: bt[i] ?? 0, ...BOT_LOOKS[i] })),
     };
@@ -945,7 +1005,7 @@ export class UI {
     const c = new NetClient();
     try { await c.join(code); } catch (e: any) { c.close(); this.status(e.message); return; }
     this.client = c;
-    this.clientLocal.clear(); this.clientNext = 0; this.clientLobby = null;
+    this.clientLocal.clear(); this.clientColor = false; this.clientLobby = null;
     c.onMessage = (m) => this.clientMessage(m);
     c.onSnapshot = (buf) => this.view?.onSnapshot(buf);
     c.onClose = (why) => this.leaveOnline(why);
@@ -976,11 +1036,27 @@ export class UI {
     this.status(why);
   }
 
+  // In someone else's game: remember what our first player is wearing. (`pick` is missing from older hosts,
+  // which don't know about saved looks and would give us a default one.) The color is only saved if we
+  // changed it ourselves, since the host gives us another one when ours is taken.
+  private saveClientLook() {
+    const me = this.client && this.clientLobby?.players?.find((p: any) => p.key === `net:${this.client!.peer.id}:0`);
+    if (!me || me.pick === undefined) return;
+    const look = checkLook(me);
+    delete look.color;
+    this.accounts.saveLook({ ...(look as Record<string, string>), ...(this.clientColor && PALETTE.includes(me.pick) ? { color: me.pick } : {}) });
+  }
+
   private clientMessage(m: Msg) {
     switch (m.t) {
-      case 'lobby': this.clientLobby = m.s; if (this.screen === 'netlobby') this.renderNetLobby(); break;
-      case 'chat': this.showChat(m.from, m.text, m.color, !!m.admin); break;
+      case 'lobby': this.clientLobby = m.s; this.saveClientLook(); if (this.screen === 'netlobby') this.renderNetLobby(); break;
+      case 'chat': this.showChat(m.from, m.text, m.color, !!m.admin, !!m.creator); break;
       case 'challenge':
+        // Same for the YouTube Creator tag, with our own key.
+        if (this.accounts.isCreator && this.client) {
+          const c = this.client;
+          creatorProof(this.accounts.acct!.creator!, `creator:${m.n}:${c.peer.id}`).then((p) => c.send({ t: 'creator-proof', ...p })).catch(() => {});
+        }
         // The host wants proof we're the developer: sign their challenge with the master key (if we have it).
         if (this.admin.valid && this.client) {
           const c = this.client;
@@ -1041,9 +1117,12 @@ export class UI {
       const i = this.clientLocal.get(dev.id);
       if (i === undefined) {
         if (dev.anyPressed && !dev.menu.back) {
-          const n = this.clientNext++;
+          // Lowest free spot: number 0 is the account owner (so leaving and rejoining keeps it).
+          const taken = new Set(this.clientLocal.values());
+          let n = 0; while (taken.has(n)) n++;
+          if (n === 0) this.clientColor = false;
           this.clientLocal.set(dev.id, n);
-          c.send({ t: 'join', i: n, label: dev.label });
+          c.send({ t: 'join', i: n, label: dev.label, look: n === 0 ? this.accounts.acct?.look : undefined });
           if (n === 0 && this.accounts.acct) c.send({ t: 'name', i: 0, name: this.accounts.acct.name }); // the account owner
           sfx.join();
         } else if (dev.menu.back && this.clientLocal.size === 0) { this.leaveOnline(''); return; }
@@ -1051,7 +1130,7 @@ export class UI {
       }
       if (dev.menu.back) { c.send({ t: 'leave', i }); this.clientLocal.delete(dev.id); continue; }
       const dir = dev.menu.right ? 1 : dev.menu.left ? -1 : 0;
-      if (dir) c.send({ t: 'cmd', i, c: 'mine', dir });
+      if (dir) { c.send({ t: 'cmd', i, c: 'mine', dir }); if (i === 0) this.clientColor = true; }
       if (dev.menu.confirm) c.send({ t: 'cmd', i, c: 'item', dir: 1 });
       if (dev.menu.x) c.send({ t: 'cmd', i, c: 'item', dir: -1 });
       if (dev.menu.y) c.send({ t: 'cmd', i, c: 'slot' });
@@ -1074,7 +1153,7 @@ export class UI {
       html += `<div class="card${isMine ? ' mine' : ''}" style="--c:#${p.color.toString(16).padStart(6, '0')}">
         <img class="avatar" src="${previewImage({ color: p.color, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial })}" alt="" />
         ${isMine ? `<input class="name ui-clickable" data-netname="${idx}" value="${esc(p.name)}" maxlength="16" />` : `<div class="name">${esc(p.name)}</div>`}
-        ${p.admin ? '<div class="royal dev-badge">🛡️ Developer</div>' : ''}<div class="dev">P${i + 1} · ${esc(p.label)}${isMine ? ' · you' : ''}</div>
+        ${p.admin ? '<div class="royal dev-badge">🛡️ Developer</div>' : ''}${p.creator ? YT_BADGE : ''}<div class="dev">P${i + 1} · ${esc(p.label)}${isMine ? ' · you' : ''}</div>
         ${!isMine && !p.admin && this.admin.valid ? `<button class="ui-clickable tiny" data-act="admin-kick" data-key="${esc(p.key)}">🛡️ Kick</button>` : ''}
         ${isMine ? `<div class="looks">
           ${st.mode === 'horde' ? '' : `<div class="mine-row"><button class="arrow ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="mine" data-dir="-1">◀</button><span>${st.mode === 'crews' ? 'Team' : 'Color'}</span><button class="arrow ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="mine" data-dir="1">▶</button></div>`}
@@ -1112,7 +1191,7 @@ export class UI {
     } else {
       const st = a.stats;
       html += `<div class="acct-card">
-        <div><input id="acct-name" class="ui-clickable" maxlength="16" value="${esc(a.name)}" /><div class="acct-stats">${st.matches} match${st.matches === 1 ? '' : 'es'} · ${st.wins} win${st.wins === 1 ? '' : 's'} <button class="ui-clickable tiny" data-act="stats">📊 Stats</button> · ${A.online ? '<span class="dot on"></span>online' : '<span class="dot"></span>offline (open in another tab?)'}</div></div>
+        <div><input id="acct-name" class="ui-clickable" maxlength="16" value="${esc(a.name)}" />${A.isCreator ? YT_BADGE : ''}<div class="acct-stats">${st.matches} match${st.matches === 1 ? '' : 'es'} · ${st.wins} win${st.wins === 1 ? '' : 's'} <button class="ui-clickable tiny" data-act="stats">📊 Stats</button> · ${A.online ? '<span class="dot on"></span>online' : '<span class="dot"></span>offline (open in another tab?)'}</div></div>
         <div class="acct-code"><span>Your friend code</span><b>${prettyCode(a.code)}</b><button class="ui-clickable tiny" data-act="acct-copy">Copy</button></div>
       </div>
       <div class="join-row"><input id="fr-code" class="ui-clickable" maxlength="9" placeholder="FRIEND CODE" autocomplete="off" spellcheck="false" /><button class="ui-clickable" data-act="fr-add">Add friend</button></div>`;
@@ -1126,6 +1205,7 @@ export class UI {
           ${s?.hosting && !this.net && !this.client ? `<button class="ui-clickable tiny" data-act="fr-join" data-room="${esc(s.hosting)}">Join</button>` : ''}
           ${s?.online && this.net ? `<button class="ui-clickable tiny" data-act="fr-invite" data-code="${f.code}">Invite</button>` : ''}
           ${s?.online ? `<button class="ui-clickable tiny" data-act="fr-stats" data-code="${f.code}" title="See their stats">📊</button>` : ''}
+          ${s?.online && this.admin.valid ? `<button class="ui-clickable tiny" data-act="admin-creator" data-code="${f.code}" data-on="${s.creator ? 0 : 1}">${s.creator ? '▶ Take tag' : '▶ Give tag'}</button>` : ''}
           <button class="ui-clickable tiny" data-act="fr-remove" data-code="${f.code}">Remove</button></div>`;
       }
       for (const f of a.outgoing) html += `<div class="fr-row"><span class="dot"></span><b>${esc(f.name)}</b><span class="code">${prettyCode(f.code)}</span><span class="grow">request sent, waiting…</span><button class="ui-clickable tiny" data-act="fr-remove" data-code="${f.code}">Cancel</button></div>`;
@@ -1144,6 +1224,7 @@ export class UI {
       html += `<div class="admin-box"><b>🛡️ Master account</b>
         <div class="admin-row"><span>Royal headbutt (every headbutt is a knockout)</span><button class="ui-clickable tiny" data-act="admin-pref" data-k="royal">${onOff(pr.royal)}</button></div>
         <div class="admin-row"><span>Unlimited grip</span><button class="ui-clickable tiny" data-act="admin-pref" data-k="grip">${onOff(pr.grip)}</button></div>
+        ${a ? `<div class="admin-row"><span>My ${YT_BADGE} tag (give it to friends who are online with ▶ Give tag)</span><button class="ui-clickable tiny" data-act="admin-creator" data-on="${A.isCreator ? 0 : 1}">${onOff(A.isCreator)}</button></div>` : ''}
         <div class="hint">Works in your games and in other people's (their game checks your key). You also get a 🛡️ Developer badge, and a Kick button on other players' cards in online games.</div>
         <button class="ui-clickable tiny" data-act="admin-forget">Forget the master key on this computer</button></div>`;
     } else {

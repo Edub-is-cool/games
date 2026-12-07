@@ -105,6 +105,8 @@ export const sfx = {
   gong,
   alert,
   trumpet,
+  // A YouTube creator's chat message: three quick rising bells and a sparkle.
+  creator() { [659, 988, 1319].forEach((f, i) => setTimeout(() => { tone(f, 0.35, 'sine', 0.22); tone(f * 2, 0.2, 'triangle', 0.08); }, i * 110)); setTimeout(() => tone(2637, 0.5, 'sine', 0.06), 340); },
   horn() { tone(220, 0.9, 'sawtooth', 0.12); tone(277, 0.9, 'sawtooth', 0.1); tone(330, 0.9, 'square', 0.06); },
   chomp() { noise(0.12, 0.6, 400); tone(140, 0.18, 'sawtooth', 0.25, 0.5); setTimeout(() => { noise(0.1, 0.5, 350); tone(110, 0.2, 'sawtooth', 0.22, 0.5); }, 150); },
   punch(power: number) { noise(0.09, 0.5 * power, 900); tone(160 + Math.random() * 40, 0.12, 'sine', 0.35 * power, 0.5); },

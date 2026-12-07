@@ -15,27 +15,27 @@ export const P = {
 export type Hat = 'none' | 'party' | 'cap' | 'beanie' | 'bow' | 'tophat' | 'cowboy' | 'headphones' | 'viking' | 'chef' | 'flower' | 'propeller' | 'crown' | 'brow' | 'hardhat' | 'wizard' | 'pirate' | 'helmet' | 'bunny' | 'halo' | 'bucket';
 export type Face = 'happy' | 'grin' | 'cool' | 'angry' | 'sleepy' | 'surprised' | 'goon';
 // "Outfit" is the top (upper body) slot.
-export type Outfit = 'none' | 'tshirt' | 'hoodie' | 'jersey' | 'tank' | 'sweater' | 'hawaiian' | 'vest' | 'apron' | 'labcoat' | 'tux' | 'raincoat' | 'overalls' | 'stripes' | 'bowtie' | 'cape' | 'scarf' | 'belt';
+export type Outfit = 'none' | 'tshirt' | 'hoodie' | 'jersey' | 'tank' | 'sweater' | 'hawaiian' | 'vest' | 'apron' | 'labcoat' | 'tux' | 'raincoat' | 'overalls' | 'stripes' | 'bowtie' | 'cape' | 'scarf' | 'belt' | 'safety';
 export type Bottom = 'none' | 'jeans' | 'shorts' | 'sweats' | 'cargo' | 'trunks' | 'skirt' | 'tutu' | 'plaid';
 export type Gloves = 'none' | 'boxing' | 'mittens' | 'rubber' | 'cartoon' | 'driving' | 'oven' | 'garden';
 // Full-body animal onesies: they cover the top, bottom and hat slots (your face peeks out of the hood).
-export type Suit = 'none' | 'bear' | 'shark' | 'chicken' | 'frog' | 'cat' | 'dino' | 'penguin' | 'bunny' | 'lion' | 'robot';
+export type Suit = 'none' | 'bear' | 'shark' | 'chicken' | 'frog' | 'cat' | 'dino' | 'penguin' | 'bunny' | 'lion' | 'robot' | 'builder';
 export type Facial = 'none' | 'mustache' | 'handlebar' | 'beard' | 'goatee' | 'sideburns';
 export type Kind = 'normal' | 'goon' | 'boss';
 
 export const HATS: Hat[] = ['party', 'cap', 'beanie', 'bow', 'tophat', 'cowboy', 'headphones', 'viking', 'chef', 'flower', 'propeller', 'hardhat', 'wizard', 'pirate', 'helmet', 'bunny', 'halo', 'bucket', 'crown', 'none'];
 export const FACES: Face[] = ['happy', 'grin', 'cool', 'angry', 'sleepy', 'surprised'];
-export const OUTFITS: Outfit[] = ['none', 'tshirt', 'hoodie', 'jersey', 'tank', 'sweater', 'hawaiian', 'vest', 'apron', 'labcoat', 'tux', 'raincoat', 'overalls', 'stripes', 'bowtie', 'cape', 'scarf', 'belt'];
+export const OUTFITS: Outfit[] = ['none', 'tshirt', 'hoodie', 'jersey', 'tank', 'sweater', 'hawaiian', 'vest', 'apron', 'labcoat', 'tux', 'raincoat', 'overalls', 'stripes', 'bowtie', 'cape', 'scarf', 'belt', 'safety'];
 export const BOTTOMS: Bottom[] = ['none', 'jeans', 'shorts', 'sweats', 'cargo', 'trunks', 'skirt', 'tutu', 'plaid'];
 export const GLOVES: Gloves[] = ['none', 'boxing', 'mittens', 'rubber', 'cartoon', 'driving', 'oven', 'garden'];
-export const SUITS: Suit[] = ['none', 'bear', 'shark', 'chicken', 'frog', 'cat', 'dino', 'penguin', 'bunny', 'lion', 'robot'];
+export const SUITS: Suit[] = ['none', 'bear', 'shark', 'chicken', 'frog', 'cat', 'dino', 'penguin', 'bunny', 'lion', 'robot', 'builder'];
 export const FACIALS: Facial[] = ['none', 'mustache', 'handlebar', 'beard', 'goatee', 'sideburns'];
 export const HAT_NAMES: Record<Hat, string> = { none: 'No hat', party: 'Party hat', cap: 'Cap', beanie: 'Beanie', bow: 'Bow', tophat: 'Top hat', cowboy: 'Cowboy hat', headphones: 'Headphones', viking: 'Viking helmet', chef: 'Chef hat', flower: 'Flower', propeller: 'Propeller cap', crown: 'Crown', brow: 'Brow', hardhat: 'Hard hat', wizard: 'Wizard hat', pirate: 'Pirate hat', helmet: 'Bike helmet', bunny: 'Bunny ears', halo: 'Halo', bucket: 'Bucket hat' };
 export const FACE_NAMES: Record<Face, string> = { happy: 'Happy', grin: 'Big grin', cool: 'Shades', angry: 'Angry', sleepy: 'Sleepy', surprised: 'Surprised', goon: 'Goon' };
-export const OUTFIT_NAMES: Record<Outfit, string> = { none: 'No top', tshirt: 'T-shirt', hoodie: 'Hoodie', jersey: 'Jersey', tank: 'Tank top', sweater: 'Sweater', hawaiian: 'Hawaiian shirt', vest: 'Puffer vest', apron: 'Apron', labcoat: 'Lab coat', tux: 'Tuxedo', raincoat: 'Raincoat', overalls: 'Overalls', stripes: 'Striped shirt', bowtie: 'Bow tie', cape: 'Cape', scarf: 'Scarf', belt: 'Belt' };
+export const OUTFIT_NAMES: Record<Outfit, string> = { none: 'No top', tshirt: 'T-shirt', hoodie: 'Hoodie', jersey: 'Jersey', tank: 'Tank top', sweater: 'Sweater', hawaiian: 'Hawaiian shirt', vest: 'Puffer vest', apron: 'Apron', labcoat: 'Lab coat', tux: 'Tuxedo', raincoat: 'Raincoat', overalls: 'Overalls', stripes: 'Striped shirt', bowtie: 'Bow tie', cape: 'Cape', scarf: 'Scarf', belt: 'Belt', safety: 'Safety vest' };
 export const BOTTOM_NAMES: Record<Bottom, string> = { none: 'No bottoms', jeans: 'Jeans', shorts: 'Shorts', sweats: 'Sweatpants', cargo: 'Cargo pants', trunks: 'Swim trunks', skirt: 'Skirt', tutu: 'Tutu', plaid: 'Plaid shorts' };
 export const GLOVE_NAMES: Record<Gloves, string> = { none: 'Bare hands', boxing: 'Boxing gloves', mittens: 'Mittens', rubber: 'Rubber gloves', cartoon: 'White gloves', driving: 'Leather gloves', oven: 'Oven mitts', garden: 'Gardening gloves' };
-export const SUIT_NAMES: Record<Suit, string> = { none: 'No suit', bear: 'Bear suit', shark: 'Shark suit', chicken: 'Chicken suit', frog: 'Frog suit', cat: 'Cat suit', dino: 'Dino suit', penguin: 'Penguin suit', bunny: 'Bunny suit', lion: 'Lion suit', robot: 'Robot suit' };
+export const SUIT_NAMES: Record<Suit, string> = { none: 'No suit', bear: 'Bear suit', shark: 'Shark suit', chicken: 'Chicken suit', frog: 'Frog suit', cat: 'Cat suit', dino: 'Dino suit', penguin: 'Penguin suit', bunny: 'Bunny suit', lion: 'Lion suit', robot: 'Robot suit', builder: 'Construction worker' };
 export const FACIAL_NAMES: Record<Facial, string> = { none: 'Clean shaven', mustache: 'Mustache', handlebar: 'Handlebar mustache', beard: 'Beard', goatee: 'Goatee', sideburns: 'Sideburns' };
 
 // Each slot's items in alphabetical order by name ("none" stays first, so it's easy to get back to nothing).
@@ -154,8 +154,9 @@ function faceOut(o: THREE.Object3D, pos: THREE.Vector3, dir: THREE.Vector3) {
   o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
 }
 
+type AnimalSuit = Exclude<Suit, 'none' | 'builder'>;
 // Animal suit colors: the suit, its belly / inner color, and a detail color.
-const SUIT_DEF: Record<Exclude<Suit, 'none'>, { main: number; belly: number; detail: number }> = {
+const SUIT_DEF: Record<AnimalSuit, { main: number; belly: number; detail: number }> = {
   bear: { main: 0x8d5a3b, belly: 0xd9b08c, detail: 0x5a3a26 },
   shark: { main: 0x6b8cae, belly: 0xf2f4f7, detail: 0x3f5a78 },
   chicken: { main: 0xfafafa, belly: 0xffe9b0, detail: 0xe53935 },
@@ -170,7 +171,10 @@ const SUIT_DEF: Record<Exclude<Suit, 'none'>, { main: number; belly: number; det
 
 export function buildVisual(look: Look, s = 1): Visual {
   const kind = look.kind ?? 'normal';
-  const suit = kind === 'normal' && look.suit && look.suit !== 'none' ? look.suit : null;
+  // The construction worker is a ready-made set of clothes (plus a tool belt and work boots), not a onesie.
+  const builder = kind === 'normal' && look.suit === 'builder';
+  if (builder) look = { ...look, hat: 'hardhat', outfit: 'safety', bottom: 'jeans', gloves: look.gloves && look.gloves !== 'none' ? look.gloves : 'driving' };
+  const suit = kind === 'normal' && look.suit && look.suit !== 'none' && look.suit !== 'builder' ? look.suit : null;
   const sd = suit ? SUIT_DEF[suit] : null;
   // In a suit, the body, arms and legs are the suit; your head (face) stays your own color.
   const main = suit === 'robot' ? softMat(sd!.main, { metalness: 0.75, roughness: 0.3, sheen: 0 }) : softMat(sd ? sd.main : look.color);
@@ -189,7 +193,7 @@ export function buildVisual(look: Look, s = 1): Visual {
   // ---- body ----
   v.body.add(mesh(beanGeometry(br, bodyH), main, OL));
   // Light belly patch. Shirts and overalls cover it, so it's tucked away under those.
-  const covers = ['stripes', 'overalls', 'tshirt', 'hoodie', 'jersey', 'tank', 'sweater', 'hawaiian', 'vest', 'apron', 'labcoat', 'tux', 'raincoat'];
+  const covers = ['stripes', 'overalls', 'tshirt', 'hoodie', 'jersey', 'tank', 'sweater', 'hawaiian', 'vest', 'apron', 'labcoat', 'tux', 'raincoat', 'safety'];
   if (!covers.includes(look.outfit)) {
     const belly = mesh(new THREE.SphereGeometry(br * 0.72, 32, 20), light, 0, false);
     belly.scale.set(0.9, 1.15, 0.32);
@@ -205,6 +209,7 @@ export function buildVisual(look: Look, s = 1): Visual {
   if (kind === 'normal' && look.facial && look.facial !== 'none') addFacial(v.head, look.facial, hr, s);
   addHat(v, kind === 'boss' ? 'crown' : kind === 'goon' ? 'brow' : look.hat, hr, s, look.color);
   if (suit && sd) addSuit(v, suit, sd, s, hr, bodyH, br);
+  if (builder) addToolBelt(v, s, bodyH, br);
 
   // ---- arms: tapered, with sleeves from the top, and hands (bare or gloved) ----
   const top = look.outfit;
@@ -212,8 +217,8 @@ export function buildVisual(look: Look, s = 1): Visual {
   v.arms.forEach((g, i) => buildArm(g, i ? 1 : -1, s, main, sleeve ? sleeveMat(top, look.color, s) : null, sleeve, look.gloves ?? 'none', v, OL));
 
   // ---- legs with sneakers ----
-  const shoe = sd ? softMat(suit === 'chicken' || suit === 'penguin' ? 0xffb703 : sd.main) : softMat(0xffffff, { sheen: 0 });
-  const sole = softMat(sd ? sd.detail : darken(look.color, 0.55), { sheen: 0 });
+  const shoe = sd ? softMat(suit === 'chicken' || suit === 'penguin' ? 0xffb703 : sd.main) : softMat(builder ? 0xb5793a : 0xffffff, { sheen: 0 });
+  const sole = softMat(sd ? sd.detail : builder ? 0x2b2420 : darken(look.color, 0.55), { sheen: 0 });
   addBottom(v, look.bottom ?? 'none', s, bodyH, br);
   if (top === 'overalls') addBottom(v, 'overalls-legs', s, bodyH, br);
   v.legs.forEach((g) => {
@@ -671,7 +676,7 @@ function plaidTexture() {
 
 // ---------- animal suits ----------
 // A hood over the back of the head (the face stays open), plus each animal's ears, fins, comb or eyes, and a tail.
-function addSuit(v: Visual, suit: Exclude<Suit, 'none'>, sd: { main: number; belly: number; detail: number }, s: number, r: number, bodyH: number, br: number) {
+function addSuit(v: Visual, suit: AnimalSuit, sd: { main: number; belly: number; detail: number }, s: number, r: number, bodyH: number, br: number) {
   const ol = 0.018 * s;
   const mat = softMat(sd.main), det = softMat(sd.detail), belly = softMat(sd.belly);
   const h = v.head, b = v.body;
@@ -904,8 +909,48 @@ function addOutfit(v: Visual, outfit: Outfit, color: number, s: number, bodyH: n
       buckle.position.set(0, -0.12 * s, br * 1.02); b.add(buckle);
       break;
     }
+    case 'safety': shirt(-0.4, 0.76, softMat(0xffffff, { map: safetyTexture() }), 1.06); break;
     case 'none': break;
   }
+}
+
+// Orange safety vest with yellow and silver reflective bands: two round the middle, and one over each shoulder.
+function safetyTexture() {
+  const W = 512, H = 256;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d')!;
+  g.fillStyle = '#ff6a13'; g.fillRect(0, 0, W, H);
+  const band = (x: number, y: number, w: number, h: number) => {
+    const p = 9;
+    g.fillStyle = '#e4ff3a'; g.fillRect(x, y, w, h);
+    g.fillStyle = '#e9edf2'; if (w > h) g.fillRect(x, y + p, w, h - p * 2); else g.fillRect(x + p, y, w - p * 2, h);
+  };
+  // The texture wraps round from the front (both ends) to the back (the middle).
+  for (const x of [46, W - 46, W / 2 - 46, W / 2 + 46]) band(x - 15, 0, 30, 130);
+  band(0, 118, W, 36); band(0, 192, W, 36);
+  g.fillStyle = '#3a3f4a'; g.fillRect(0, 0, 3, H); g.fillRect(W - 3, 0, 3, H); // zip down the front
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// Leather belt with a buckle, two pouches (pencil, screwdriver) and a hammer on the hip.
+function addToolBelt(v: Visual, s: number, bodyH: number, br: number) {
+  const ol = 0.014 * s, y = -bodyH * 0.4;
+  const leather = softMat(0x7a4a24), dark = softMat(0x5a3418), steel = softMat(0xb8c0cc, { metalness: 0.75, roughness: 0.3, sheen: 0 });
+  v.body.add(mesh(beanGeometry(br, bodyH, -0.48, -0.32, 1.1), leather, ol));
+  const at = (yaw: number) => { const g = new THREE.Group(); g.position.set(Math.sin(yaw) * br * 1.06, y, Math.cos(yaw) * br * 1.06); g.rotation.y = yaw; v.body.add(g); return g; };
+  const part = (g: THREE.Group, geo: THREE.BufferGeometry, m: THREE.Material, x: number, py: number, z: number) => { const o = mesh(geo, m, ol); o.position.set(x * s, py * s, z * s); g.add(o); return o; };
+  part(at(0), new RoundedBoxGeometry(0.09 * s, 0.07 * s, 0.03 * s, 2, 0.01 * s), softMat(0xffc93c, { metalness: 0.7, roughness: 0.25 }), 0, 0, 0);
+  for (const side of [-1, 1]) {
+    const g = at(side * 0.75);
+    part(g, new RoundedBoxGeometry(0.12 * s, 0.12 * s, 0.06 * s, 2, 0.02 * s), leather, 0, -0.06, 0.01);
+    part(g, new RoundedBoxGeometry(0.13 * s, 0.035 * s, 0.07 * s, 2, 0.012 * s), dark, 0, -0.01, 0.01);
+    const tool = side < 0 ? softMat(0xffd23f) : softMat(0xe53935);
+    part(g, new THREE.CylinderGeometry(0.014 * s, 0.014 * s, 0.1 * s, 10), tool, side * 0.03, 0.05, 0.01);
+  }
+  const ham = at(1.75);
+  part(ham, new THREE.CylinderGeometry(0.018 * s, 0.018 * s, 0.22 * s, 10), softMat(0xc9965a), 0, -0.07, 0.02);
+  part(ham, new RoundedBoxGeometry(0.13 * s, 0.05 * s, 0.05 * s, 2, 0.012 * s), steel, 0, 0.05, 0.02);
 }
 
 // ---------- knockout damage: the clay gets beaten up a bit more with every knockout this round ----------

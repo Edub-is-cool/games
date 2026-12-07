@@ -116,7 +116,6 @@ export class Fighter {
   phase = 0;
   grabbedBy = 0;
   superHeadbutt = false; // easter egg
-  layoutSharesLift = false; // set for Switch players: Y is both headbutt and lift
   sincePunch = 9;   // seconds since the last punch (either hand)
   throwPower = 1;   // bots throw weaker than people
   throwAim = 0;     // random sideways error on throws (radians)
@@ -336,8 +335,12 @@ export class Fighter {
     const standH = P.body.y * s;
     const lying = inp.duck && !ko; // lie down flat (and crawl slowly)
     const ray = new RAPIER.Ray({ x: p.x, y: p.y, z: p.z }, { x: 0, y: -1, z: 0 });
+    // Things we're holding (and fighters holding us) don't count as ground: pushing off something that's
+    // attached to us would lift both of us into the air.
+    const tied = new Set(ctx.fighters.filter((o) => o !== this && (this.holds(o) || o.holds(this))).map((o) => o.id));
+    const attached = (b: RAPIER.RigidBody) => b.isDynamic() && (this.arms.some((a) => a.grabbed?.handle === b.handle) || tied.has(tag(b)?.fighterId ?? -1));
     const hit = this.physics.world.castRay(ray, standH + 0.6 * s, true, undefined, undefined, undefined, undefined,
-      (c) => !c.isSensor() && !this.owns(c.parent()!));
+      (c) => !c.isSensor() && !this.owns(c.parent()!) && !attached(c.parent()!));
     const toi = hit ? hit.timeOfImpact : 99;
     this.grounded = toi < standH + 0.18 * s && up.y > 0.4;
 
@@ -477,9 +480,7 @@ export class Fighter {
 
     // --- headbutt: wind up (lean back), lunge head-first, then recover. No punching or another
     // headbutt until it's over, so it can't be spammed. ---
-    // (Lifting what you're holding takes priority over a headbutt on a shared button, like Switch Y.)
-    const liftingSomething = inp.lift && this.holdingAnything();
-    if (inp.headbutt && !prev.headbutt && this.headbuttCd <= 0 && this.hbT < 0 && strength > 0.5 && !(liftingSomething && this.layoutSharesLift)) {
+    if (inp.headbutt && !prev.headbutt && this.headbuttCd <= 0 && this.hbT < 0 && strength > 0.5) {
       this.hbT = 0; this.headbuttCd = HB_END + 0.25; this.headbuttHits.clear();
       this.headbuttMomentum = Math.max(0, v.x * this.facing.x + v.z * this.facing.z); // run into it for a harder hit
       this.head.rb.applyImpulse(this.facing.clone().multiplyScalar(-1.6 * this.head.mass * Math.sqrt(s)), true); // pull the head back
@@ -581,12 +582,18 @@ export class Fighter {
         force.clampLength(0, mass * 90);
         target.applyImpulse({ x: force.x * dt, y: force.y * dt, z: force.z * dt }, true);
         // Push back down on ourselves a little (the weight of what we're carrying).
-        rb.applyImpulse({ x: 0, y: -Math.max(0, force.y) * 0.3 * dt, z: 0 }, true);
+        // With no floor under us we take all of it, or lifting in mid-air would fly us upward.
+        rb.applyImpulse({ x: 0, y: -Math.max(0, force.y) * (airborne ? 1 : 0.3) * dt, z: 0 }, true);
       }
     }
 
     // --- climb: hold jump while holding on to hang steady; swap hands (L, R, L, R) and each fresh grab pulls you up a step ---
-    const anchors = this.arms.filter((a) => a.joint).map((a) => this.handPos(a));
+    // Walls and ledges hold our weight. Fighters and objects don't: pulling up on one pulls it down just as hard
+    // (so you can climb up on it if it's standing on something, but you can't fly by pulling on it).
+    const gripping = this.arms.filter((a) => a.joint && a.grabbed);
+    const solid = gripping.filter((a) => !a.grabbed!.isDynamic());
+    const pulling = solid.length ? solid : gripping;
+    const anchors = pulling.map((a) => this.handPos(a));
     if (inp.jump && anchors.length && strength > 0) {
       const grip = anchors.reduce((acc, x) => acc.add(x), new THREE.Vector3()).divideScalar(anchors.length);
       const toGrip = grip.clone().sub(p).setY(0);
@@ -605,6 +612,15 @@ export class Fighter {
         f = new THREE.Vector3(0, M * g + (wantVy - v.y) * 6 * M, 0).add(below ? this.facing.clone().multiplyScalar(0) : this.facing.clone().multiplyScalar(4 * M)).sub(new THREE.Vector3(v.x, 0, v.z).multiplyScalar(3 * M));
       }
       this.push(this.body, f, dt);
+      if (!solid.length) {
+        for (const a of pulling) {
+          const back = f.clone().multiplyScalar(-dt / pulling.length);
+          const id = tag(a.grabbed!)?.fighterId;
+          const o = id === undefined ? undefined : ctx.fighters.find((x) => x.id === id);
+          if (o) o.applyImpulseAll(back.divideScalar(o.totalMass));
+          else a.grabbed!.applyImpulse(back, true);
+        }
+      }
     }
 
     // --- grip: you can't hold on forever ---

@@ -53,3 +53,40 @@ export class Admin {
     return toB64(await crypto.subtle.sign(ALG, this.key, new TextEncoder().encode(text)));
   }
 }
+
+// ---------------- the YouTube Creator tag ----------------
+// Only the developer can hand it out. The creator's account makes its own key pair; the developer signs the
+// public half with the master key (the grant). To show the tag in a game, the creator's browser signs the host's
+// challenge with its private half, so seeing someone's grant isn't enough to copy their tag.
+
+const EC = { name: 'ECDSA', namedCurve: 'P-256' } as const;
+export interface CreatorKey { x: string; y: string; d: string; grant?: string; }
+
+const isCoord = (s: unknown): s is string => typeof s === 'string' && /^[A-Za-z0-9_-]{43}$/.test(s);
+// What the master key signs. (Host challenges it signs always end in ":<peer id>", so they can never match these.)
+export const grantText = (x: string, y: string) => `creator-grant:${x}.${y}`;
+export const revokeText = (x: string, y: string) => `creator-revoke:${x}.${y}`;
+
+export async function makeCreatorKey(): Promise<CreatorKey> {
+  const pair = await crypto.subtle.generateKey(EC, true, ['sign', 'verify']);
+  const j = await crypto.subtle.exportKey('jwk', pair.privateKey);
+  return { x: j.x!, y: j.y!, d: j.d! };
+}
+export async function isGranted(k: { x?: unknown; y?: unknown; grant?: unknown } | undefined): Promise<boolean> {
+  return !!k && isCoord(k.x) && isCoord(k.y) && typeof k.grant === 'string' && verifyProof(grantText(k.x, k.y), k.grant);
+}
+// The developer's side: sign a grant (or the order to take it away) for a creator's public key.
+export async function signForCreator(admin: Admin, x: unknown, y: unknown, revoke = false): Promise<string | null> {
+  return isCoord(x) && isCoord(y) ? admin.sign(revoke ? revokeText(x, y) : grantText(x, y)) : null;
+}
+export async function creatorProof(k: CreatorKey, text: string) {
+  const key = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', x: k.x, y: k.y, d: k.d }, EC, false, ['sign']);
+  return { x: k.x, y: k.y, grant: k.grant, sig: toB64(await crypto.subtle.sign(ALG, key, new TextEncoder().encode(text))) };
+}
+export async function verifyCreator(p: any, text: string): Promise<boolean> {
+  try {
+    if (!(await isGranted(p))) return false;
+    const key = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', x: p.x, y: p.y, ext: true }, EC, false, ['verify']);
+    return await crypto.subtle.verify(ALG, key, fromB64(String(p.sig ?? '')), new TextEncoder().encode(text));
+  } catch { return false; }
+}

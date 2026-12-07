@@ -38,6 +38,13 @@ export const GLOVE_NAMES: Record<Gloves, string> = { none: 'Bare hands', boxing:
 export const SUIT_NAMES: Record<Suit, string> = { none: 'No suit', bear: 'Bear suit', shark: 'Shark suit', chicken: 'Chicken suit', frog: 'Frog suit', cat: 'Cat suit', dino: 'Dino suit', penguin: 'Penguin suit', bunny: 'Bunny suit', lion: 'Lion suit', robot: 'Robot suit' };
 export const FACIAL_NAMES: Record<Facial, string> = { none: 'Clean shaven', mustache: 'Mustache', handlebar: 'Handlebar mustache', beard: 'Beard', goatee: 'Goatee', sideburns: 'Sideburns' };
 
+// Each slot's items in alphabetical order by name ("none" stays first, so it's easy to get back to nothing).
+function alphabetical<T extends string>(list: T[], names: Record<T, string>) {
+  list.sort((x, y) => (x === 'none' ? -1 : y === 'none' ? 1 : names[x].localeCompare(names[y])));
+}
+alphabetical(HATS, HAT_NAMES); alphabetical(FACES, FACE_NAMES); alphabetical(FACIALS, FACIAL_NAMES); alphabetical(OUTFITS, OUTFIT_NAMES);
+alphabetical(BOTTOMS, BOTTOM_NAMES); alphabetical(GLOVES, GLOVE_NAMES); alphabetical(SUITS, SUIT_NAMES);
+
 // The costume slots, in the order the lobby shows them.
 export type SlotKey = 'hat' | 'face' | 'facial' | 'outfit' | 'bottom' | 'gloves' | 'suit';
 export const SLOTS: { key: SlotKey; label: string; icon: string; items: readonly string[]; names: Record<string, string> }[] = [
@@ -57,6 +64,9 @@ export interface Visual {
   arms: [THREE.Group, THREE.Group]; legs: [THREE.Group, THREE.Group];
   main: THREE.MeshPhysicalMaterial; light: THREE.MeshPhysicalMaterial; hand: THREE.MeshPhysicalMaterial;
   spin?: THREE.Object3D; // propeller
+  wear?: THREE.Object3D[]; // knockout damage marks currently shown (see setWear)
+  wearLevel?: number;
+  scale?: number;
 }
 
 const INK = 0x1a1426;
@@ -64,8 +74,40 @@ const INK = 0x1a1426;
 function lighten(c: number, t: number) { return new THREE.Color(c).lerp(new THREE.Color(0xffffff), t); }
 function darken(c: number, t: number) { return new THREE.Color(c).lerp(new THREE.Color(0x000000), t); }
 
+// Clay: matte with a soft, low highlight, and a sculpted surface (little dents and smudges, like
+// fingerprints in modeling clay) from a shared bump texture. Metal, glass and shiny bits pass their own options.
+let clayBump: THREE.CanvasTexture | null = null;
+function clayTexture() {
+  if (clayBump) return clayBump;
+  const N = 256, cv = document.createElement('canvas'); cv.width = cv.height = N;
+  const g = cv.getContext('2d')!;
+  g.fillStyle = '#808080'; g.fillRect(0, 0, N, N);
+  // Soft dents and bumps.
+  for (let i = 0; i < 260; i++) {
+    const x = Math.random() * N, y = Math.random() * N, r = 4 + Math.random() * 16, v = Math.random() < 0.5 ? 60 : 200;
+    const grad = g.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, `rgba(${v},${v},${v},0.8)`); grad.addColorStop(1, 'rgba(128,128,128,0)');
+    g.fillStyle = grad; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+  }
+  // Faint thumbprint ridges here and there.
+  g.lineWidth = 1.2;
+  for (let p = 0; p < 6; p++) {
+    const cx = Math.random() * N, cy = Math.random() * N, rot = Math.random() * Math.PI;
+    for (let k = 3; k < 22; k += 3) {
+      g.strokeStyle = `rgba(${k % 2 ? 180 : 80},${k % 2 ? 180 : 80},${k % 2 ? 180 : 80},0.5)`;
+      g.beginPath(); g.ellipse(cx, cy, k * 1.3, k, rot, 0, Math.PI * 1.6); g.stroke();
+    }
+  }
+  clayBump = new THREE.CanvasTexture(cv);
+  clayBump.wrapS = clayBump.wrapT = THREE.RepeatWrapping;
+  clayBump.repeat.set(2, 2);
+  return clayBump;
+}
 function softMat(color: number | THREE.Color, opts: Partial<THREE.MeshPhysicalMaterialParameters> = {}) {
-  return toyMaterial(color, { roughness: 0.5, clearcoat: 0.3, clearcoatRoughness: 0.4, sheen: 0.4, sheenRoughness: 0.6, sheenColor: new THREE.Color(0xffffff), ...opts });
+  const shiny = opts.metalness !== undefined || (opts.clearcoat ?? 0) >= 0.8 || opts.emissive !== undefined;
+  return toyMaterial(color, shiny
+    ? { roughness: 0.5, clearcoat: 0.3, clearcoatRoughness: 0.4, ...opts }
+    : { roughness: 0.82, clearcoat: 0, specularIntensity: 0.35, sheen: 0.25, sheenRoughness: 0.9, sheenColor: new THREE.Color(0xfff4e8), bumpMap: clayTexture(), bumpScale: 3.5, ...opts });
 }
 
 function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, outline = 0, shadow = true) {
@@ -139,7 +181,7 @@ export function buildVisual(look: Look, s = 1): Visual {
   const v: Visual = {
     body: new THREE.Group(), head: new THREE.Group(),
     arms: [new THREE.Group(), new THREE.Group()], legs: [new THREE.Group(), new THREE.Group()],
-    main, light, hand: light.clone(),
+    main, light, hand: light.clone(), scale: s,
   };
   const bodyH = (P.body.half + P.body.r) * s; // half height of the bean
   const br = P.body.r * s;
@@ -863,6 +905,46 @@ function addOutfit(v: Visual, outfit: Outfit, color: number, s: number, bodyH: n
       break;
     }
     case 'none': break;
+  }
+}
+
+// ---------- knockout damage: the clay gets beaten up a bit more with every knockout this round ----------
+// 1 dent in the head, 2 a bandage, 3 a black eye, 4 an arm bandage, 5 a bruise on the body, 6+ a crack.
+export function setWear(v: Visual, level: number) {
+  level = Math.min(6, Math.max(0, level));
+  if (v.wearLevel === level) return;
+  for (const o of v.wear ?? []) { o.parent?.remove(o); o.traverse((c) => { const m = c as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } }); }
+  v.wear = []; v.wearLevel = level;
+  const s = v.scale ?? 1, r = P.head.r * s, br = P.body.r * s;
+  const add = (parent: THREE.Object3D, o: THREE.Object3D) => { parent.add(o); v.wear!.push(o); return o; };
+  const onHeadAt = (o: THREE.Object3D, yaw: number, pitch: number, out = 0) => { const { pos, dir } = onHead(r, yaw, pitch, out); faceOut(o, pos, dir); return add(v.head, o); };
+  const bandageMat = () => new THREE.MeshStandardMaterial({ color: 0xf2dcc0, roughness: 0.9 });
+  if (level >= 1) { // a squashed dent: a darker, flattened patch
+    const dent = new THREE.Mesh(new THREE.SphereGeometry(0.075 * s, 16, 10), new THREE.MeshStandardMaterial({ color: 0x000000, transparent: true, opacity: 0.22, roughness: 1, depthWrite: false }));
+    dent.scale.set(1.3, 1, 0.25); onHeadAt(dent, 1.15, 0.55, -0.004 * s);
+  }
+  if (level >= 2) { // a criss-cross bandage on the head
+    const g = new THREE.Group();
+    for (const a of [0.7, -0.7]) { const strip = new THREE.Mesh(new RoundedBoxGeometry(0.16 * s, 0.045 * s, 0.015 * s, 2, 0.007 * s), bandageMat()); strip.rotation.z = a; g.add(strip); }
+    onHeadAt(g, -0.75, 0.6, 0.004 * s);
+  }
+  if (level >= 3) { // a black eye
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.075 * s, 0.022 * s, 8, 24), new THREE.MeshStandardMaterial({ color: 0x4a2a5a, transparent: true, opacity: 0.75, roughness: 1 }));
+    onHeadAt(ring, -0.36, 0.12, -0.008 * s);
+  }
+  if (level >= 4) { // a bandage wrapped round one arm
+    const wrap = new THREE.Mesh(new THREE.CylinderGeometry(0.098 * s, 0.092 * s, 0.09 * s, 16), bandageMat());
+    wrap.position.y = 0.02 * s; add(v.arms[1], wrap);
+  }
+  if (level >= 5) { // a bruise on the belly
+    const bruise = new THREE.Mesh(new THREE.CircleGeometry(0.07 * s, 20), new THREE.MeshStandardMaterial({ color: 0x5a2a6a, transparent: true, opacity: 0.45, roughness: 1, depthWrite: false }));
+    bruise.position.set(0.12 * s, 0.05 * s, br * 1.03); bruise.rotation.y = 0.35; add(v.body, bruise);
+  }
+  if (level >= 6) { // a crack across the top of the head
+    const crack = new THREE.Group();
+    let x = 0, y = 0;
+    for (let i = 0; i < 4; i++) { const seg = new THREE.Mesh(new THREE.BoxGeometry(0.05 * s, 0.008 * s, 0.006 * s), new THREE.MeshBasicMaterial({ color: 0x1a1426 })); const a = (i % 2 ? -0.6 : 0.5); seg.position.set(x, y, 0); seg.rotation.z = a; crack.add(seg); x += Math.cos(a) * 0.045 * s; y += Math.sin(a) * 0.045 * s; }
+    onHeadAt(crack, 0.25, 0.95, 0.002 * s);
   }
 }
 

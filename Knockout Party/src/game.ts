@@ -160,7 +160,7 @@ export class Match {
     if (!this.zone) return;
     // The hill moves every 25 s (with a warning).
     this.zoneT -= dt;
-    if (this.zoneT < 3 && !this.zoneWarned) { this.zoneWarned = true; this.toast('⛰️ The hill is about to move!'); }
+    if (this.zoneT < 3 && !this.zoneWarned) { this.zoneWarned = true; this.alert('⛰️ The hill is about to move!'); }
     if (this.zoneT <= 0) { this.placeZone(); this.snd('beep', true); }
     // One fighter alone on the hill scores; two or more = contested, nobody scores.
     const inside = this.fighters.filter((f) => this.inZone(f));
@@ -240,7 +240,7 @@ export class Match {
     const focus = this.fighters.map((f) => f.pos());
     this.r.updateCamera(focus, 1, 9, true);
     this.renderHud();
-    if (!this.cfg.demo) this.toast(`${this.arenaDef.name} — ${this.arenaDef.hazard}`);
+    if (!this.cfg.demo) this.alert(`${this.arenaDef.name}: ${this.arenaDef.hazard}`, false);
   }
 
   private freeSlot(): number {
@@ -284,7 +284,7 @@ export class Match {
         if (f && !f.removed) f.destroy(this.r.scene);
         this.fighters = this.fighters.filter((x) => x !== f);
         const nf = this.spawn({ name: e.name, color: HORDE_BLUE, team: 0, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip }, spawns[i % spawns.length], i, 4);
-        if (nf) nf.koCount = kos;
+        if (nf) { nf.koCount = kos; nf.showWear(); }
       }
     });
     this.fighters = this.fighters.filter((f) => !f.removed);
@@ -358,7 +358,7 @@ export class Match {
       this.arena.update(STEP, this.simT, this.fighters, {
         shake: (n) => this.shake(n),
         hazardHit: (f, at) => { this.particles.burst(at, 0xffffff, 14, 5); this.snd('crush'); this.shake(0.6); this.log(`${f.name} got squashed!`); },
-        announce: (t) => { if (!this.cfg.demo) this.toast(t); },
+        announce: (t) => { if (!this.cfg.demo) this.alert(t); }, // map alerts: big, on the right, with an alarm
         roundTime: () => this.roundT,
         horde: () => this.cfg.mode === 'horde',
         sound: (name) => this.snd(name as keyof typeof sfx),
@@ -548,8 +548,12 @@ export class Match {
 
   // ---------------- drawing ----------------
 
+  private koSig = '';
   private render(dt: number) {
     for (const f of this.fighters) if (!f.removed) f.syncMeshes(dt);
+    // Redraw the scoreboard when anyone's knockout count changes (for the knockout pips).
+    const sig = this.fighters.map((f) => f.koCount).join(',');
+    if (sig !== this.koSig) { this.koSig = sig; this.renderHud(); }
     for (const p of this.arena.props) {
       const t = p.rb.translation(), q = p.rb.rotation();
       p.mesh.position.set(t.x, t.y, t.z);
@@ -568,13 +572,15 @@ export class Match {
 
   private renderHud() {
     if (this.cfg.demo) return;
-    const chip = (name: string, color: number, value: string, out: boolean) =>
-      `<div class="chip${out ? ' out' : ''}" style="--c:#${color.toString(16).padStart(6, '0')}"><span class="dot"></span>${esc(name)}<b>${value}</b></div>`;
+    // Knockout pips: one dot per knockout this round (wear and tear at a glance).
+    const pips = (i: number) => { const n = this.rosterFighter.get(i)?.koCount ?? 0; return n ? `<span class="ko-pips" title="Knockouts this round">${n > 5 ? `●×${n}` : '●'.repeat(n)}</span>` : ''; };
+    const chip = (name: string, color: number, value: string, out: boolean, i = -1) =>
+      `<div class="chip${out ? ' out' : ''}" style="--c:#${color.toString(16).padStart(6, '0')}"><span class="dot"></span>${esc(name)}${i >= 0 ? pips(i) : ''}<b>${value}</b></div>`;
     let html = '';
     if (this.cfg.mode === 'horde') {
       const enemies = this.fighters.filter((f) => f.alive && f.team === 1).length;
       html = `<div class="hud-title">Horde · Wave ${this.wave} · ${enemies} enemies left</div><div class="chips">` +
-        this.roster.map((e, i) => chip(e.name, HORDE_BLUE, this.rosterFighter.get(i)?.alive ? '' : 'out', !this.rosterFighter.get(i)?.alive)).join('') + '</div>';
+        this.roster.map((e, i) => chip(e.name, HORDE_BLUE, this.rosterFighter.get(i)?.alive ? '' : 'out', !this.rosterFighter.get(i)?.alive, i)).join('') + '</div>';
     } else if (this.cfg.mode === 'crews') {
       html = `<div class="hud-title">Crews · Round ${this.round} · first to ${this.cfg.roundsToWin}</div><div class="chips">`;
       for (let t = 0; t < 4; t++) {
@@ -586,10 +592,10 @@ export class Match {
     } else if (this.cfg.mode === 'hill') {
       const goal = this.cfg.hillPoints ?? 60;
       html = `<div class="hud-title">King of the Hill · first to ${goal} points</div><div class="chips">` +
-        this.roster.map((e, i) => chip(e.name, e.color, String(Math.floor(this.hillScore[i])), !this.rosterFighter.get(i)?.alive)).join('') + '</div>';
+        this.roster.map((e, i) => chip(e.name, e.color, String(Math.floor(this.hillScore[i])), !this.rosterFighter.get(i)?.alive, i)).join('') + '</div>';
     } else {
       html = `<div class="hud-title">Brawl · Round ${this.round} · first to ${this.cfg.roundsToWin}</div><div class="chips">` +
-        this.roster.map((e, i) => chip(e.name, e.color, '★'.repeat(this.wins[i]) || '–', !this.rosterFighter.get(i)?.alive)).join('') + '</div>';
+        this.roster.map((e, i) => chip(e.name, e.color, '★'.repeat(this.wins[i]) || '–', !this.rosterFighter.get(i)?.alive, i)).join('') + '</div>';
     }
     this.hud.innerHTML = html;
     this.emit?.({ t: 'hud', html });
@@ -617,6 +623,11 @@ export class Match {
   }
 
   private toast(text: string) { this.log(text); }
+  // A map alert (train coming, low sign, sharks…): big on the right of the screen, with an alarm sound.
+  private alert(text: string, sound = true) {
+    showAlert(text, sound);
+    this.emit?.({ t: 'alert', text, snd: sound });
+  }
 
   dispose() {
     this.ended = true;
@@ -624,6 +635,7 @@ export class Match {
     this.setBanner('');
     this.hud.innerHTML = '';
     this.feed.innerHTML = '';
+    document.getElementById('alerts')!.innerHTML = '';
   }
 }
 
@@ -639,6 +651,21 @@ export function showBanner(text: string, cls = '') {
   banner.dataset.text = text;
   banner.textContent = text;
   banner.className = text ? 'show ' + cls : '';
+}
+
+let lastAlarm = 0;
+export function showAlert(text: string, sound = true) {
+  const box = document.getElementById('alerts')!;
+  const el = document.createElement('div');
+  el.className = 'alert-item';
+  el.textContent = text;
+  box.appendChild(el);
+  while (box.children.length > 3) box.firstChild!.remove();
+  // The alarm, but not more than once every 1.5 s (several alerts at once shouldn't blare on and on).
+  const now = performance.now();
+  if (sound && now - lastAlarm > 1500) { lastAlarm = now; sfx.alert(); }
+  setTimeout(() => el.classList.add('fade'), 4500);
+  setTimeout(() => el.remove(), 5300);
 }
 
 export function feedLog(text: string) {

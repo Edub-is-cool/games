@@ -6,7 +6,7 @@ import { Match, MatchConfig, Mode, RosterEntry, TEAM_COLORS, TEAM_NAMES, esc } f
 import { Renderer, Quality } from './render';
 import { ARENAS } from './arenas';
 import type { Difficulty } from './ai';
-import { HATS, FACES, OUTFITS, BOTTOMS, SLOTS, SlotKey, Hat, Face, Outfit, Bottom, Gloves, Suit, Facial, previewImage } from './cosmetics';
+import { SLOTS, SlotKey, Hat, Face, Outfit, Bottom, Gloves, Suit, Facial, previewImage } from './cosmetics';
 import { sfx, setSfx, sfxOn } from './sfx';
 import { NetHost, NetClient, Msg, packInput, findPublicGames } from './net';
 import { NetView, buildSnapshot } from './netview';
@@ -25,6 +25,13 @@ const SUGGEST_EMAIL = 'ephraim.wahlstedt@icloud.com'; // where Recommendations g
 interface LobbyPlayer { deviceId: string; remote?: string; name: string; custom: boolean; color: number; team: number; hat: Hat; face: Face; outfit: Outfit; bottom: Bottom; gloves: Gloves; suit: Suit; facial: Facial; slot: number; row: number; }
 
 // Each computer player always gets the same look.
+// Starting looks for people who join (the item lists are alphabetical, so don't just take the first ones).
+const START_LOOKS: { hat: Hat; face: Face; outfit: Outfit; bottom: Bottom }[] = [
+  { hat: 'party', face: 'happy', outfit: 'tshirt', bottom: 'jeans' }, { hat: 'cap', face: 'grin', outfit: 'hoodie', bottom: 'shorts' },
+  { hat: 'beanie', face: 'cool', outfit: 'stripes', bottom: 'sweats' }, { hat: 'headphones', face: 'happy', outfit: 'jersey', bottom: 'cargo' },
+  { hat: 'propeller', face: 'surprised', outfit: 'overalls', bottom: 'none' }, { hat: 'bow', face: 'sleepy', outfit: 'sweater', bottom: 'skirt' },
+  { hat: 'cowboy', face: 'grin', outfit: 'scarf', bottom: 'jeans' }, { hat: 'tophat', face: 'cool', outfit: 'tux', bottom: 'none' },
+];
 const BOT_LOOKS: { hat: Hat; face: Face; outfit: Outfit; bottom: Bottom; gloves: Gloves; suit: Suit; facial?: Facial }[] = [
   { hat: 'cowboy', face: 'grin', outfit: 'scarf', bottom: 'jeans', gloves: 'driving', suit: 'none', facial: 'handlebar' }, { hat: 'propeller', face: 'surprised', outfit: 'overalls', bottom: 'none', gloves: 'none', suit: 'none' },
   { hat: 'chef', face: 'happy', outfit: 'apron', bottom: 'cargo', gloves: 'oven', suit: 'none', facial: 'mustache' }, { hat: 'none', face: 'angry', outfit: 'none', bottom: 'none', gloves: 'none', suit: 'shark' },
@@ -418,11 +425,14 @@ export class UI {
         continue;
       }
       const rows = this.rows();
-      p.row = Math.min(p.row, rows.length - 1);
+      // Only the first player on this computer changes the match settings (mode, arena, bots…);
+      // everyone else stays on their own fighter (color and costume).
+      const first = p === this.players.find((x) => !x.remote);
+      p.row = first ? Math.min(p.row, rows.length - 1) : 0;
       if (d.menu.back) { this.leave(d.id); return; }
       if (d.menu.start) { this.startMatch(); return; }
-      if (d.menu.down) { p.row = (p.row + 1) % rows.length; dirty = true; sfx.click(); }
-      if (d.menu.up) { p.row = (p.row - 1 + rows.length) % rows.length; dirty = true; sfx.click(); }
+      if (first && d.menu.down) { p.row = (p.row + 1) % rows.length; dirty = true; sfx.click(); }
+      if (first && d.menu.up) { p.row = (p.row - 1 + rows.length) % rows.length; dirty = true; sfx.click(); }
       const row = rows[p.row];
       const dir = d.menu.right ? 1 : d.menu.left ? -1 : 0;
       if (dir) {
@@ -454,7 +464,7 @@ export class UI {
     const n = this.players.length;
     // The first player on this computer is the account owner: they get the account's name.
     const owner = !remote && !this.players.some((p) => !p.remote) && this.accounts.acct?.name;
-    this.players.push({ deviceId, remote, name: owner || '', custom: !!owner, color, team, hat: HATS[n % HATS.length], face: FACES[n % FACES.length], outfit: OUTFITS[(n * 3 + 1) % OUTFITS.length], bottom: BOTTOMS[(n + 1) % BOTTOMS.length], gloves: 'none', suit: 'none', facial: 'none', slot: 0, row: 0 });
+    this.players.push({ deviceId, remote, name: owner || '', custom: !!owner, color, team, ...START_LOOKS[n % START_LOOKS.length], gloves: 'none', suit: 'none', facial: 'none', slot: 0, row: 0 });
     this.bots = Math.min(this.bots, MAX - this.players.length);
     sfx.join();
   }
@@ -623,9 +633,11 @@ export class UI {
     // The hat / face / outfit buttons, if every local player uses the same ones; otherwise each card shows its own.
     const local = this.players.filter((p) => !p.remote).map((p) => this.lookKeys(p.deviceId));
     const same = local.length > 0 && local.every((k) => k.hat === local[0].hat && k.face === local[0].face && k.outfit === local[0].outfit);
-    const chip = (k: 'hat' | 'face' | 'outfit', what: string) => `<span class="chip">${same ? `<kbd>${local[0][k]}</kbd>` : ''}${what}</span>`; // hat key = change, face key = back, outfit key = next part
+    const chip = (k: 'hat' | 'face' | 'outfit', what: string) => `<span class="hint-chip">${same ? `<kbd>${local[0][k]}</kbd>` : ''}${what}</span>`; // hat key = change, face key = back, outfit key = next part
     html += `<div class="row me-row" data-row="me"><span class="lbl">Your fighter</span><span class="chips">${
-      this.cfg.mode === 'horde' ? '<span class="chip">Everyone is blue</span>' : `<span class="chip">◀ ▶ ${this.cfg.mode === 'crews' ? 'team' : 'color'}</span>`}${chip('outfit', 'next part')}${chip('hat', 'change')}${chip('face', 'back')}</span><span class="cursors">${cursorsOn('me')}</span></div>`;
+      this.cfg.mode === 'horde' ? '<span class="hint-chip">Everyone is blue</span>' : `<span class="hint-chip">◀ ▶ ${this.cfg.mode === 'crews' ? 'team' : 'color'}</span>`}${chip('outfit', 'next part')}${chip('hat', 'change')}${chip('face', 'back')}</span><span class="cursors">${cursorsOn('me')}</span></div>`;
+    const p1 = this.players.find((x) => !x.remote);
+    if (this.players.filter((x) => !x.remote).length > 1 && p1) html += `<div class="mode-desc">Only P${this.players.indexOf(p1) + 1} can change the settings below.</div>`;
     html += setting('mode', 'Mode', { brawl: 'Brawl', crews: 'Crews', horde: 'Horde', hill: 'King of the Hill' }[this.cfg.mode]);
     html += `<div class="mode-desc">${modeDesc}</div>`;
     if (this.cfg.mode === 'hill') html += setting('rounds', 'Points to win', String(this.cfg.hillPoints ?? 60));

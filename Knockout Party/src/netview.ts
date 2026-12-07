@@ -5,10 +5,10 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { Physics } from './physics';
 import { ARENAS, ArenaInstance } from './arenas';
 import { Renderer, Particles } from './render';
-import { buildVisual, Visual } from './cosmetics';
+import { buildVisual, setWear, Visual } from './cosmetics';
 import type { FighterSpec } from './fighter';
 import type { Match } from './game';
-import { showBanner, feedLog } from './game';
+import { showBanner, feedLog, showAlert } from './game';
 import { namesHeld } from './input';
 import { sfx } from './sfx';
 import type { Msg } from './net';
@@ -28,7 +28,8 @@ export function buildSnapshot(m: Match): ArrayBuffer {
   out[o++] = fighters.length;
   for (const f of fighters) {
     out[o++] = f.id;
-    out[o++] = (f.alive ? 1 : 0) | (f.isKO() ? 2 : 0) | (f.grip < 35 && f.holdingAnything() ? 4 : 0);
+    // flags: 1 in the round, 2 knocked out, 4 grip low; bits 3-5 knockouts this round (max 7); bits 6-9 daze (0-15).
+    out[o++] = (f.alive ? 1 : 0) | (f.isKO() ? 2 : 0) | (f.grip < 35 && f.holdingAnything() ? 4 : 0) | (Math.min(7, f.koCount) << 3) | (Math.round(Math.min(100, f.daze) / 100 * 15) << 6);
     for (const p of f.parts) {
       const t = p.rb.translation(), q = p.rb.rotation();
       out[o++] = t.x; out[o++] = t.y; out[o++] = t.z;
@@ -83,6 +84,7 @@ class FighterView {
   ko = false;
   lowGrip = false;
   pos = new THREE.Vector3();
+  dazeBar: HTMLElement;
   constructor(public id: number, public spec: FighterSpec, scene: THREE.Scene) {
     const s = spec.kind === 'boss' ? 1.55 : spec.kind === 'goon' ? 0.95 : 1;
     this.visual = buildVisual({ color: spec.color, hat: spec.hat ?? 'none', face: spec.face ?? 'happy', outfit: spec.outfit ?? 'none', bottom: spec.bottom, gloves: spec.gloves, suit: spec.suit, facial: spec.facial, kind: spec.kind }, s);
@@ -91,7 +93,9 @@ class FighterView {
     for (const p of this.parts) { p.visible = false; scene.add(p); }
     const el = document.createElement('div');
     el.className = 'nametag';
-    el.textContent = spec.name;
+    el.innerHTML = `<span class="nt-name"></span><div class="nt-daze"><i></i></div>`;
+    el.querySelector('.nt-name')!.textContent = spec.name;
+    this.dazeBar = el.querySelector('.nt-daze i') as HTMLElement;
     el.style.setProperty('--c', '#' + spec.color.toString(16).padStart(6, '0'));
     this.label = new CSS2DObject(el);
     this.label.position.set(0, 0.62 * s, 0);
@@ -139,6 +143,7 @@ export class NetView {
       case 'shake': this.r.addShake(m.n); break;
       case 'banner': showBanner(m.text, m.cls); break;
       case 'feed': feedLog(m.text); break;
+      case 'alert': showAlert(m.text, !!m.snd); break;
       case 'hud': document.getElementById('hud')!.innerHTML = m.html; break;
       case 'zone': this.showZone(m); break;
     }
@@ -211,6 +216,8 @@ export class NetView {
         const fa = a.fighters.get(id), fb = b.fighters.get(id) ?? fa;
         if (!fa || !fb) { for (const p of v.parts) p.visible = false; continue; }
         v.alive = !!(fb.flags & 1); v.ko = !!(fb.flags & 2); v.lowGrip = !!(fb.flags & 4);
+        setWear(v.visual, (fb.flags >> 3) & 7); // knockout damage marks
+        if (v.label.visible) { v.dazeBar.style.width = `${v.ko ? 100 : Math.round(((fb.flags >> 6) & 15) / 15 * 100)}%`; v.dazeBar.classList.toggle('ko', v.ko); }
         v.parts.forEach((p, i) => {
           const o = i * 7, A = fa.parts, B = fb.parts;
           p.visible = true;
@@ -268,5 +275,6 @@ export class NetView {
     showBanner('');
     document.getElementById('hud')!.innerHTML = '';
     document.getElementById('feed')!.innerHTML = '';
+    document.getElementById('alerts')!.innerHTML = '';
   }
 }

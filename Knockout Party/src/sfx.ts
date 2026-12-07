@@ -86,8 +86,24 @@ function trumpet() {
   }
 }
 
+// Map alert: a loud two-tone alarm (ding-dong, twice) so warnings like "train coming" can't be missed.
+function alert() {
+  if (muted || !gestured) return;
+  const c = ac(), t0 = c.currentTime;
+  [[988, 0], [740, 0.16], [988, 0.32], [740, 0.48]].forEach(([f, at]) => {
+    const o = c.createOscillator(), o2 = c.createOscillator(), g = c.createGain();
+    o.type = 'square'; o2.type = 'sine'; o.frequency.value = f; o2.frequency.value = f * 2;
+    const t = t0 + at;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.16, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+    const g2 = c.createGain(); g2.gain.value = 0.3;
+    o.connect(g); o2.connect(g2).connect(g); g.connect(master!);
+    o.start(t); o2.start(t); o.stop(t + 0.17); o2.stop(t + 0.17);
+  });
+}
+
 export const sfx = {
   gong,
+  alert,
   trumpet,
   horn() { tone(220, 0.9, 'sawtooth', 0.12); tone(277, 0.9, 'sawtooth', 0.1); tone(330, 0.9, 'square', 0.06); },
   chomp() { noise(0.12, 0.6, 400); tone(140, 0.18, 'sawtooth', 0.25, 0.5); setTimeout(() => { noise(0.1, 0.5, 350); tone(110, 0.2, 'sawtooth', 0.22, 0.5); }, 150); },

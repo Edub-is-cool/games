@@ -1239,16 +1239,20 @@ function makeHotdog() {
 }
 
 const hotdogs: ArenaDef = {
-  id: 'hotdogs', name: 'Hot Dog Drop', hazard: 'The floor is six trapdoors: four giant hot dogs on one drops it open',
+  id: 'hotdogs', name: 'Hot Dog Drop', hazard: 'Six trapdoors and a safe bar down the middle: four giant hot dogs on a door drops it open',
   sky: [0x2f2a3a, 0x5a4a60, 0x3e3448],
   build(physics, scene) {
     const b = new Builder(physics, scene);
     const W = 22, D = 15;
     const doors: (Rect & { fill: number; open: number; openT: number; rb: RAPIER.RigidBody; mesh: THREE.Group; ring: THREE.MeshPhysicalMaterial })[] = [];
-    // The whole floor is six trapdoors: a 3 × 2 grid.
-    const DW = W / 3, DD = D / 2;
-    const rects: Rect[] = [0, 1, 2].flatMap((i) => [0, 1].map((j) => ({ x: -W / 2 + DW * (i + 0.5), z: -D / 2 + DD * (j + 0.5), w: DW, d: DD })));
+    // Six trapdoors in a 3 × 2 grid, with a solid 3 m bar across the middle between the two rows (user request).
+    const BAR = 3;
+    const DW = W / 3, DD = (D - BAR) / 2;
+    const rects: Rect[] = [0, 1, 2].flatMap((i) => [-1, 1].map((sz) => ({ x: -W / 2 + DW * (i + 0.5), z: sz * (BAR / 2 + DD / 2), w: DW, d: DD })));
     floorWithHoles(b, W, D, rects, patternTexture('#d9c7a0', '#cdb98f', 12, 0.015, 'tiles'));
+    // Hazard stripes along both edges of the middle bar.
+    const barStripe = patternTexture('#ffcc00', '#222222', 12, 0.01, 'checker'); barStripe.repeat.set(16, 0.3);
+    for (const sz of [-1, 1]) b.box(0, 0.02, sz * (BAR / 2 - 0.15), W, 0.04, 0.3, toyMaterial(0xffffff, { map: barStripe }), { collide: false, square: true });
     room(b, W, D, toyMaterial(0xc85a4a, { roughness: 0.85, clearcoat: 0 }), toyMaterial(0xffd23f));
     const pitMat = toyMaterial(0x1d1a22, { clearcoat: 0 });
     for (const r of rects) {
@@ -1300,8 +1304,9 @@ const hotdogs: ArenaDef = {
     let dropT = 1;
     const HOTDOG = 2.4, OPEN_AT = 4 * HOTDOG; // four giant hot dogs' worth of weight opens a door
     const doorDanger = (p: THREE.Vector3) => Math.min(...doors.map((d) => rectDist(p, d) + (d.open > 0.2 ? 0 : (1 - d.fill) * 3)));
-    // Spread everyone over all six doors.
-    const spawns = [0, 1, 2].flatMap((k) => rects.map((r) => new THREE.Vector3(r.x + (k - 1) * 1.6, 0.1, r.z + (k % 2 ? 1 : -1) * 1.2))).slice(0, 15);
+    // Spread everyone over all six doors (and a few on the bar).
+    const spawns = [0, 1, 2].flatMap((k) => rects.map((r) => new THREE.Vector3(r.x + (k - 1) * 1.6, 0.1, r.z + (k % 2 ? 0.8 : -0.8)))).slice(0, 12)
+      .concat([-6, 0, 6].map((x) => new THREE.Vector3(x, 0.1, 0)));
     return {
       id: 'hotdogs', name: 'Hot Dog Drop', killY: -6, center: new THREE.Vector3(0, 0, 0), props: b.props, indoor: true,
       spawns, edgeDist: doorDanger,

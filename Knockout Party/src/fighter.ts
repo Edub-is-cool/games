@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { RAPIER, Physics, fighterGroups, GRAVITY, tag, BodyTag } from './physics';
 import { FighterInput, emptyInput } from './input';
-import { P, buildVisual, Hat, Face, Outfit, Bottom, Gloves, Suit, Facial, Visual } from './cosmetics';
+import { P, buildVisual, setWear, Hat, Face, Outfit, Bottom, Gloves, Suit, Facial, Visual } from './cosmetics';
 
 export type FighterKind = 'normal' | 'goon' | 'boss';
 export type { Hat, Face, Outfit };
@@ -88,6 +88,9 @@ export class Fighter {
   group = new THREE.Group();
   label: CSS2DObject;
   labelEl: HTMLDivElement;
+  private dazeBar!: HTMLElement;
+  // Knockout damage marks for this round (call after changing koCount from outside, e.g. Horde waves).
+  showWear() { setWear(this.visual, this.koCount); }
   badge: CSS2DObject;
   badgeEl: HTMLDivElement;
   input: FighterInput = emptyInput();
@@ -149,7 +152,10 @@ export class Fighter {
 
     this.labelEl = document.createElement('div');
     this.labelEl.className = 'nametag';
-    this.labelEl.textContent = this.name;
+    // Name, and under it a daze bar (how close to a knockout) shown with the names.
+    this.labelEl.innerHTML = `<span class="nt-name"></span><div class="nt-daze"><i></i></div>`;
+    this.labelEl.querySelector('.nt-name')!.textContent = this.name;
+    this.dazeBar = this.labelEl.querySelector('.nt-daze i') as HTMLElement;
     this.labelEl.style.setProperty('--c', '#' + this.color.toString(16).padStart(6, '0'));
     this.label = new CSS2DObject(this.labelEl);
     this.label.position.set(0, 0.62 * this.s, 0);
@@ -681,6 +687,7 @@ export class Fighter {
     for (let i = 0; i < this.koCount; i++) d += d < 10 ? 1.2 : 1;
     this.koT = d;
     this.koCount++;
+    this.showWear(); // one more mark on the clay
     this.hbT = -1;
     this.daze = 0;
     for (const a of this.arms) this.release(a, false);
@@ -791,6 +798,11 @@ export class Fighter {
 
   syncMeshes(dt = 0) {
     if (this.removed) return;
+    if (this.label?.visible) { // (the name tag doesn't exist yet while the fighter is being built)
+      const ko = this.koT > 0;
+      this.dazeBar.style.width = `${ko ? 100 : Math.min(100, this.daze)}%`;
+      this.dazeBar.classList.toggle('ko', ko);
+    }
     this.lastPos.copy(v3(this.body.rb.translation()));
     this.lastHead.copy(v3(this.head.rb.translation()));
     // Hands flash red as grip runs out.

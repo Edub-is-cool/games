@@ -2,6 +2,8 @@
 import * as THREE from 'three';
 import { Physics, STEP, MAX_FIGHTERS, GRAVITY } from './physics';
 import { Fighter, FighterContext, FighterSpec } from './fighter';
+import { TagId } from './tags';
+import { AchievementId } from './achievements';
 import type { Hat, Face, Outfit, Bottom, Gloves, Suit, Facial } from './cosmetics';
 import { ARENAS, ArenaDef, ArenaInstance } from './arenas';
 import { Bot, Difficulty } from './ai';
@@ -24,6 +26,7 @@ export interface RosterEntry {
   gloves?: Gloves;
   suit?: Suit;
   facial?: Facial;
+  tags?: TagId[];       // account tags (Champion and VIP show effects in a match)
   royal?: boolean;      // developer powers (see admin.ts)
   strongGrip?: boolean;
 }
@@ -82,6 +85,9 @@ export class Match {
   private respawns: { i: number; t: number }[] = [];
   private zoneState = { color: 0xffffff, contested: false };
   // Account stats: called with a fighter's device when it lands a knockout, gets knocked out of the round, or its side wins a round.
+  // A fighter earned an achievement (see achievements.ts).
+  onAchieve?: (id: AchievementId, deviceId: string) => void;
+  private crowAt = -99; // round time when Mama Crow last took someone (Crow's Nest)
   onStat?: (what: 'kos' | 'outs' | 'rounds', deviceId: string | undefined) => void;
   private banner: HTMLElement;
   private feed: HTMLElement;
@@ -208,7 +214,7 @@ export class Match {
       this.fighters = this.fighters.filter((x) => x !== old);
       const spawns = this.arena.spawns.filter((p) => !this.zone || p.distanceTo(this.zone.pos) > 2.5);
       const at = (spawns.length ? spawns : this.arena.spawns)[Math.floor(Math.random() * (spawns.length ? spawns.length : this.arena.spawns.length))];
-      this.spawn({ name: e.name, color: e.color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip }, at, rs.i, 2);
+      this.spawn({ name: e.name, color: e.color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags }, at, rs.i, 2);
       this.renderHud();
     }
   }
@@ -224,11 +230,11 @@ export class Match {
     this.emit?.({ t: 'round', arena: this.arenaDef.id });
     this.r.setSky(...this.arenaDef.sky);
     this.r.camDir.copy(this.arena.cameraDir ?? Renderer.DEFAULT_CAM);
-    this.simT = 0; this.roundT = 0; this.acc = 0;
+    this.simT = 0; this.roundT = 0; this.acc = 0; this.crowAt = -99;
     const spawns = [...this.arena.spawns].sort(() => Math.random() - 0.5);
     this.roster.forEach((e, i) => {
       const color = this.cfg.mode === 'crews' ? TEAM_COLORS[e.team] : this.cfg.mode === 'horde' ? HORDE_BLUE : e.color;
-      this.spawn({ name: e.name, color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip }, spawns[i % spawns.length], i);
+      this.spawn({ name: e.name, color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags }, spawns[i % spawns.length], i);
     });
     if (this.cfg.mode === 'horde') {
       this.wave = 0;
@@ -283,7 +289,7 @@ export class Match {
         const kos = f?.koCount ?? 0; // in Horde, knockouts add up over the whole game, not per wave
         if (f && !f.removed) f.destroy(this.r.scene);
         this.fighters = this.fighters.filter((x) => x !== f);
-        const nf = this.spawn({ name: e.name, color: HORDE_BLUE, team: 0, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip }, spawns[i % spawns.length], i, 4);
+        const nf = this.spawn({ name: e.name, color: HORDE_BLUE, team: 0, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags }, spawns[i % spawns.length], i, 4);
         if (nf) { nf.koCount = kos; nf.showWear(); }
       }
     });
@@ -360,17 +366,19 @@ export class Match {
         announce: (t) => { if (!this.cfg.demo) this.alert(t); }, // map alerts: big, on the right, with an alarm
         roundTime: () => this.roundT,
         horde: () => this.cfg.mode === 'horde',
+        calm: () => this.betweenWaves(),
         sound: (name) => this.snd(name as keyof typeof sfx),
         draw: () => { if (this.phase === 'fight' && this.cfg.mode !== 'horde') this.finishRound(undefined); },
         splash: (at, big) => { this.particles.burst(at, 0xdff4ff, big ? 16 : 6, big ? 5 : 2.5, 'puff'); },
         burst: (at, color, n) => this.particles.burst(at, color, n, 4),
-        eliminate: (f, how) => { this.eliminate(f, how); if (how === 'burn' || how === 'grind' || how === 'acid' || how === 'train' || how === 'lava') { this.snd('crush'); this.shake(0.5); } if (how === 'shark') { this.snd('chomp'); this.shake(0.4); } },
+        eliminate: (f, how) => { this.eliminate(f, how); if (how === 'crow') { this.crowAt = this.roundT; this.shake(0.5); } if (how === 'burn' || how === 'grind' || how === 'acid' || how === 'train' || how === 'lava') { this.snd('crush'); this.shake(0.5); } if (how === 'shark') { this.snd('chomp'); this.shake(0.4); if (!f.isBot && f.spec.deviceId) this.onAchieve?.('fishfood', f.spec.deviceId); } },
       });
       this.physics.step();
     }
     if (steps === 4) this.acc = 0;
     this.unstepped = steps === 0;
 
+    this.vipSparkles(dt);
     this.checkOuts(dt);
     if (this.phase === 'fight' || this.phase === 'countdown') this.roundT += dt;
     this.runPhase(dt);
@@ -386,6 +394,7 @@ export class Match {
         this.particles.burst(at, ko ? 0xffe14d : 0xffffff, ko ? 18 : 7, ko ? 6 : 3.5);
         // The easter-egg royal headbutt shows off (gold burst + kill-feed line); the developer's version is quiet.
         if (a.superHeadbutt && power > 2 && !a.spec.royal) { this.particles.burst(at, 0xffc93c, 30, 9); this.shake(0.8); if (!this.cfg.demo) this.log(`👑 ${a.name} used the royal headbutt!`); }
+        if (ko && a.spec.tags?.includes('champion')) this.particles.burst(at, 0xffc93c, 34, 8); // 🏆 Champion: gold explosion
         if (this.cfg.demo) return;
         this.snd('punch', Math.min(1.2, power));
         if (ko) { this.snd('ko'); this.shake(0.5); if (!this.cfg.demo) this.log(`${a.name} knocked out ${t.name}!`); this.onStat?.('kos', a.spec.deviceId); }
@@ -406,15 +415,40 @@ export class Match {
     };
   }
 
+  // 💎 VIP: a trail of sparkles while running. 🌟 Completionist: a rainbow one.
+  private sparkleT = 0;
+  private vipSparkles(dt: number) {
+    this.sparkleT -= dt;
+    if (this.sparkleT > 0) return;
+    this.sparkleT = 0.2;
+    for (const f of this.fighters) {
+      if (!f.alive || f.removed || f.isKO() || !f.spec.tags?.some((t) => t === 'vip' || t === 'completionist')) continue;
+      const v = f.body.rb.linvel();
+      if (Math.hypot(v.x, v.z) > 1.5) this.particles.burst(f.pos(), f.spec.tags.includes('completionist') ? new THREE.Color().setHSL((this.simT * 0.5) % 1, 1, 0.6).getHex() : 0xc77dff, 3, 1.5);
+    }
+  }
+
+  // 🧪 Tester: end this round as a draw (Brawl and Crews).
+  canSkip() { return this.phase === 'fight' && (this.cfg.mode === 'brawl' || this.cfg.mode === 'crews'); }
+  skipRound() { if (this.canSkip()) { this.log('🧪 A tester skipped the round'); this.finishRound(undefined); } }
+
   private checkOuts(dt: number) {
     for (const f of this.fighters) {
       if (f.removed) continue;
-      if (f.alive && f.pos().y < this.arena.killY) this.eliminate(f);
+      // (Swimmers are safe between Horde waves: they float back up.)
+      if (f.alive && f.pos().y < this.arena.killY && !(f.swimming && this.betweenWaves())) this.eliminate(f);
       if (!f.alive) {
         f.outTimer += dt;
         if (f.outTimer > 1.5) f.destroy(this.r.scene);
       }
     }
+  }
+
+  // Horde, from the moment the last enemy is out until the next wave's countdown ends.
+  private betweenWaves() {
+    if (this.cfg.mode !== 'horde') return false;
+    if (this.phase !== 'fight') return this.phase === 'waveBreak' || this.phase === 'countdown';
+    return !this.fighters.some((f) => f.alive && f.team === 1);
   }
 
   // Round wins of a fighter's side (0 in Horde or for fighters not in the roster).
@@ -521,6 +555,11 @@ export class Match {
       this.setBanner('Draw!', 'go');
       this.setPhase('roundEnd');
       return;
+    }
+    if (this.arenaDef.id === 'cheese') for (const f of this.fighters) if (f.alive && f.team === team && !f.isBot && f.spec.deviceId) this.onAchieve?.('bigcheese', f.spec.deviceId);
+    // Mama Crow just decided the round: whoever she left standing is a Mommy's Boy.
+    if (this.roundT - this.crowAt < 2) {
+      for (const f of this.fighters) if (f.alive && f.team === team && !f.isBot && f.spec.deviceId) { this.log(`🍼 ${f.name} is a Mommy's Boy!`); this.onAchieve?.('mommysboy', f.spec.deviceId); }
     }
     const idx = this.cfg.mode === 'crews' ? team : this.roster.findIndex((e) => e.team === team);
     this.wins[idx]++;

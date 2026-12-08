@@ -123,7 +123,7 @@ export class NetView {
   simT = 0;
   private qa = new THREE.Quaternion();
   private qb = new THREE.Quaternion();
-  private noFx = { shake() {}, hazardHit() {}, announce() {}, splash() {}, burst() {}, eliminate() {}, roundTime: () => 0, sound() {}, draw() {}, horde: () => false };
+  private noFx = { shake() {}, hazardHit() {}, announce() {}, splash() {}, burst() {}, eliminate() {}, roundTime: () => 0, sound() {}, draw() {}, horde: () => false, calm: () => false };
 
   constructor(public r: Renderer) {
     this.particles = new Particles(r.scene);

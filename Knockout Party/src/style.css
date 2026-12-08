@@ -221,7 +221,11 @@ body:not(.guest) .guest-only { display: none; }
 .admin-row { display: flex; justify-content: space-between; align-items: center; font-size: 14px; }
 .admin-load { opacity: 0.6; }
 .dev-badge { color: #7bd3ff; }
-.yt-badge { display: inline-block; font-size: 12px; font-weight: 700; color: #fff; background: #d81f1f; border-radius: 8px; padding: 2px 8px; white-space: nowrap; }
+.tag { display: inline-block; font-size: 12px; font-weight: 700; color: #fff; background: #555; border-radius: 8px; padding: 2px 8px; margin: 1px 0; white-space: nowrap; }
+.tag-moderator { background: #1f6fd8; } .tag-champion { background: #b87900; } .tag-youtube { background: #d81f1f; } .tag-vip { background: #8a2be2; } .tag-tester { background: #1f8a4c; } .tag-completionist { background: linear-gradient(90deg, #e53935, #e07b00, #2e9e4f, #1f6fd8, #8a2be2); }
+.tag-row { flex-wrap: wrap; gap: 6px; } .tag-row button.on { background: #ffd23f; }
+.chat-line.tagged { border: 2px solid var(--t); font-weight: 700; box-shadow: 0 0 10px var(--t); }
+.chat-line.t-moderator { --t: #4da3ff; } .chat-line.t-champion { --t: #ff9f1c; } .chat-line.t-vip { --t: #c77dff; } .chat-line.t-completionist { --t: #ffd23f; background: linear-gradient(90deg, rgba(150, 20, 40, .9), rgba(150, 90, 0, .9), rgba(20, 110, 50, .9), rgba(20, 70, 150, .9), rgba(100, 30, 150, .9)); } .chat-line.t-tester { --t: #4cd98a; }
 
 .tiny.danger { background: #ff6b6b; color: #fff; border-color: var(--ink); }
 .tiny.danger:hover, .tiny.danger.focus { background: #ff3b3b; }
@@ -233,6 +237,11 @@ body:not(.guest) .guest-only { display: none; }
 .chat-line.dev b { color: #ffd23f; text-shadow: 0 0 6px rgba(255, 210, 63, 0.8); }
 
 /* ---------- stats ---------- */
+#scr-settings { overflow-y: auto; justify-content: flex-start; padding-top: 50px; } #scr-settings > * { flex-shrink: 0; }
+.title-pair { display: flex; gap: 12px; } .title-pair button { flex: 1; min-width: 0; font-size: 20px; }
+#scr-achievements { background: #241a3d; backdrop-filter: none; overflow-y: auto; justify-content: flex-start; padding-top: 70px; } #scr-achievements > * { flex-shrink: 0; }
+.ach { opacity: 0.6; } .ach.got { opacity: 1; border-color: #ffd23f; background: rgba(255, 210, 63, 0.14); }
+.ach .bar { height: 8px; border-radius: 4px; background: rgba(0, 0, 0, 0.4); margin-top: 6px; overflow: hidden; } .ach .bar i { display: block; height: 100%; background: #ffd23f; }
 #scr-stats { background: #241a3d; backdrop-filter: none; overflow-y: auto; justify-content: flex-start; padding-top: 70px; }
 .stat-name { font-size: 22px; }
 .stat-name span { font-size: 14px; opacity: 0.6; letter-spacing: 2px; margin-left: 8px; }
@@ -246,6 +255,8 @@ body:not(.guest) .guest-only { display: none; }
 
 .set-pads { width: min(560px, 92vw); display: flex; flex-direction: column; gap: 6px; }
 .pad-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: rgba(255, 255, 255, 0.06); border-radius: 12px; padding: 8px 12px; font-size: 15px; }
+.pad-row.key-row { display: grid; grid-template-columns: 1.1fr 1fr 1fr; padding: 4px 12px; }
+.key-btn { min-height: 28px; font-size: 14px; } .key-btn.on { background: #ffd23f; font-weight: 700; }
 .pad-row small { opacity: 0.55; margin-left: 6px; }
 .layout-pick { display: inline-flex; gap: 4px; flex-wrap: wrap; justify-content: center; }
 .layout-pick .tiny { font-size: 11px; padding: 2px 6px; opacity: 0.7; }

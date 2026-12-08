@@ -5,6 +5,8 @@
 // Powers: a verified 🛡️ Developer badge, royal headbutt / unlimited grip on demand (also in other
 // people's games, because their host checks the proof), and kicking players from any online game.
 
+import { GRANT_IDS, TagId } from './tags';
+
 const PUBLIC_JWK: JsonWebKey = { kty: 'EC', crv: 'P-256', x: 'omfk2dxwrTJBeKL3O5fUg0nVpnp1ACyiS5kZuGevlc0', y: 'jOyf0iwgmLZK7dDVLItiM2FCXKmIxGuyn3hFG4cpy-k', ext: true };
 const KEY = 'kp-master-key', PREFS = 'kp-admin-prefs';
 const ALG = { name: 'ECDSA', hash: 'SHA-256' } as const;
@@ -54,39 +56,51 @@ export class Admin {
   }
 }
 
-// ---------------- the YouTube Creator tag ----------------
-// Only the developer can hand it out. The creator's account makes its own key pair; the developer signs the
-// public half with the master key (the grant). To show the tag in a game, the creator's browser signs the host's
-// challenge with its private half, so seeing someone's grant isn't enough to copy their tag.
+// ---------------- tags (Moderator, YouTube Creator, ...; see tags.ts) ----------------
+// Only the developer can hand them out. The person's account makes its own key pair; the developer signs the
+// public half plus the tag's name with the master key (the grant). To use a tag in a game, their browser signs
+// the host's challenge with its private half, so seeing someone's grant isn't enough to copy their tag.
+// (Messages are still called creator-*, and YouTube's grant has its own text, because that tag came first.)
 
 const EC = { name: 'ECDSA', namedCurve: 'P-256' } as const;
-export interface CreatorKey { x: string; y: string; d: string; grant?: string; }
+export interface TagKey { x: string; y: string; d: string; grant?: string; grants?: Partial<Record<TagId, string>>; }
+
+// Tags taken away for good: put the `x` of someone's key here and no updated copy of the game accepts their tags.
+const REVOKED: string[] = [];
 
 const isCoord = (s: unknown): s is string => typeof s === 'string' && /^[A-Za-z0-9_-]{43}$/.test(s);
 // What the master key signs. (Host challenges it signs always end in ":<peer id>", so they can never match these.)
-export const grantText = (x: string, y: string) => `creator-grant:${x}.${y}`;
-export const revokeText = (x: string, y: string) => `creator-revoke:${x}.${y}`;
+export const grantText = (tag: TagId, x: string, y: string) => (tag === 'youtube' ? `creator-grant:${x}.${y}` : `tag-grant:${tag}:${x}.${y}`);
+export const revokeText = (tag: TagId, x: string, y: string) => (tag === 'youtube' ? `creator-revoke:${x}.${y}` : `tag-revoke:${tag}:${x}.${y}`);
 
-export async function makeCreatorKey(): Promise<CreatorKey> {
+export async function makeTagKey(): Promise<TagKey> {
   const pair = await crypto.subtle.generateKey(EC, true, ['sign', 'verify']);
   const j = await crypto.subtle.exportKey('jwk', pair.privateKey);
   return { x: j.x!, y: j.y!, d: j.d! };
 }
-export async function isGranted(k: { x?: unknown; y?: unknown; grant?: unknown } | undefined): Promise<boolean> {
-  return !!k && isCoord(k.x) && isCoord(k.y) && typeof k.grant === 'string' && verifyProof(grantText(k.x, k.y), k.grant);
+// Which tags this key really holds (each grant checked against the developer's public key).
+export async function grantedTags(k: any): Promise<TagId[]> {
+  if (!k || !isCoord(k.x) || !isCoord(k.y) || REVOKED.includes(k.x)) return [];
+  const ok = await Promise.all(GRANT_IDS.map((t) => {
+    const g = t === 'youtube' ? k.grant : k.grants?.[t];
+    return typeof g === 'string' && verifyProof(grantText(t, k.x, k.y), g);
+  }));
+  return GRANT_IDS.filter((_, i) => ok[i]);
 }
-// The developer's side: sign a grant (or the order to take it away) for a creator's public key.
-export async function signForCreator(admin: Admin, x: unknown, y: unknown, revoke = false): Promise<string | null> {
-  return isCoord(x) && isCoord(y) ? admin.sign(revoke ? revokeText(x, y) : grantText(x, y)) : null;
+// The developer's side: sign a grant (or the order to take it away) for someone's public key.
+export async function signTag(admin: Admin, tag: TagId, x: unknown, y: unknown, revoke = false): Promise<string | null> {
+  return isCoord(x) && isCoord(y) ? admin.sign(revoke ? revokeText(tag, x, y) : grantText(tag, x, y)) : null;
 }
-export async function creatorProof(k: CreatorKey, text: string) {
+export async function tagProof(k: TagKey, text: string) {
   const key = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', x: k.x, y: k.y, d: k.d }, EC, false, ['sign']);
-  return { x: k.x, y: k.y, grant: k.grant, sig: toB64(await crypto.subtle.sign(ALG, key, new TextEncoder().encode(text))) };
+  return { x: k.x, y: k.y, grant: k.grant, grants: k.grants, sig: toB64(await crypto.subtle.sign(ALG, key, new TextEncoder().encode(text))) };
 }
-export async function verifyCreator(p: any, text: string): Promise<boolean> {
+// The tags a joined player has proven (none if the proof is bad).
+export async function verifyTags(p: any, text: string): Promise<TagId[]> {
   try {
-    if (!(await isGranted(p))) return false;
+    const tags = await grantedTags(p);
+    if (!tags.length) return [];
     const key = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', x: p.x, y: p.y, ext: true }, EC, false, ['verify']);
-    return await crypto.subtle.verify(ALG, key, fromB64(String(p.sig ?? '')), new TextEncoder().encode(text));
-  } catch { return false; }
+    return (await crypto.subtle.verify(ALG, key, fromB64(String(p.sig ?? '')), new TextEncoder().encode(text))) ? tags : [];
+  } catch { return []; }
 }

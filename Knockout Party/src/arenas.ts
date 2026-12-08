@@ -41,6 +41,7 @@ export interface ArenaFx {
   roundTime(): number; // seconds into the current round (or Horde wave)
   sound(name: string): void;
   draw(): void; // end the round as a draw (jungle platform fell)
+  calm(): boolean;  // between Horde waves: nobody drowns and sharks stay away
   horde(): boolean; // playing Horde (players are team 0, goons team 1)
 }
 
@@ -539,7 +540,8 @@ function makeSharks(b: Builder, count: number, waterY: number, center: THREE.Vec
     update(dt: number, t: number, fighters: Fighter[], fx: ArenaFx) {
       const rt = fx.roundTime();
       // Early in a round there are no sharks: they wait deep down (out of sight) and only arrive later.
-      if (rt < activeAt) {
+      // Between Horde waves they stay away too.
+      if (rt < activeAt || fx.calm()) {
         arrived = false;
         for (const sh of list) {
           sh.target = null; sh.leap = null; sh.rest = 0; sh.leapCd = 2 + list.indexOf(sh) * 1.5;
@@ -701,9 +703,11 @@ function makeOcean(b: Builder, waterY: number) {
         else if (f.grounded) f.swimming = false;
         if (!wet) { if (!f.swimming) f.waterT = Math.max(0, f.waterT - dt * 2); inWater.delete(f.id); continue; }
         if (!inWater.has(f.id)) { inWater.add(f.id); fx.splash(new THREE.Vector3(p.x, waterY + 0.1, p.z), true); }
-        f.waterT += dt;
+        // Between Horde waves nobody gets tired (or sinks while knocked out), and everyone starts the next wave rested.
+        const calm = fx.calm();
+        f.waterT = calm ? 0 : f.waterT + dt;
         // Swim for a few seconds, then tire out and sink. Knocked out = can't swim.
-        const tired = f.isKO() ? 1 : THREE.MathUtils.clamp((f.waterT - SWIM_TIME) / 1.2, 0, 1);
+        const tired = calm ? 0 : f.isKO() ? 1 : THREE.MathUtils.clamp((f.waterT - SWIM_TIME) / 1.2, 0, 1);
         const M = f.totalMass, keep = 1 - tired;
         const body = f.body.rb, v = body.linvel();
         const lift = (M * 20 + ((waterY + 0.2 - p.y) * 30 - v.y * 6) * M) * keep;
@@ -2675,4 +2679,503 @@ const junk: ArenaDef = {
   },
 };
 
-export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, highway, spleef, junk, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring];
+// ---------------- 18. Big Cheese (a block of cheese a mouse keeps popping holes in; melted nacho cheese rains down) ----------------
+
+const cheese: ArenaDef = {
+  id: 'cheese', name: 'Big Cheese', hazard: 'A mouse pops holes in the cheese and bites anyone close, and melted nacho cheese rains down',
+  sky: [0xf2a65a, 0xfff0d0, 0xf7d9a8],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const W = 26, D = 18, T = 4; // the block: its top is at y = 0
+    // Where holes can pop (x, z, radius). They start plugged, so the cheese looks whole. The middle and the spawns stay solid.
+    const SITES: [number, number, number][] = [
+      [-9, -4.5, 1.3], [-3.2, -5, 1.1], [3.4, -4.6, 1.5], [9, -4.8, 1.2], [-6.2, 0.2, 1.4],
+      [6.4, -0.2, 1.3], [-9, 4.8, 1.5], [-2.8, 4.9, 1.2], [3.2, 4.7, 1.4], [9.2, 4.4, 1.1],
+    ];
+    const top = toyMaterial(0xffd65c, { roughness: 0.55, clearcoat: 0.25 }), side = toyMaterial(0xf0b93a, { roughness: 0.7, clearcoat: 0.1 });
+
+    // The block you see: one solid slab with round holes.
+    const shape = new THREE.Shape();
+    shape.moveTo(-W / 2, -D / 2); shape.lineTo(W / 2, -D / 2); shape.lineTo(W / 2, D / 2); shape.lineTo(-W / 2, D / 2); shape.closePath();
+    for (const [x, z, r] of SITES) { const h = new THREE.Path(); h.absarc(x, z, r, 0, Math.PI * 2, true); shape.holes.push(h); }
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: T, bevelEnabled: false, curveSegments: 32 });
+    geo.rotateX(Math.PI / 2); // lay it flat: the shape's y becomes z, and it goes down from y = 0
+    const block = b.add(new THREE.Mesh(geo, [top, side]));
+    block.castShadow = true; block.receiveShadow = true;
+
+    // The block you stand on: boxes around square gaps, with the gaps' corners filled in so each hole is eight-sided.
+    const solid = (x: number, z: number, w: number, d: number, rotY = 0) => {
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY);
+      b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cuboid(w / 2, T / 2, d / 2).setTranslation(x, -T / 2, z).setRotation(q).setFriction(0.9).setCollisionGroups(worldGroups()), physics.ground));
+    };
+    const cuts = (half: number, at: (s: [number, number, number]) => number) => [...new Set([-half, half, ...SITES.flatMap((s) => [at(s) - s[2], at(s) + s[2]])])].sort((a, c) => a - c);
+    const xs = cuts(W / 2, (s) => s[0]), zs = cuts(D / 2, (s) => s[1]);
+    for (let j = 0; j < zs.length - 1; j++) {
+      const z0 = zs[j], z1 = zs[j + 1];
+      let start: number | null = null;
+      for (let i = 0; i < xs.length; i++) {
+        const mx = (xs[i] + xs[i + 1]) / 2, mz = (z0 + z1) / 2;
+        const full = i < xs.length - 1 && !SITES.some(([x, z, r]) => Math.abs(mx - x) < r && Math.abs(mz - z) < r);
+        if (full && start === null) start = xs[i];
+        if (!full && start !== null) { solid((start + xs[i]) / 2, (z0 + z1) / 2, xs[i] - start, z1 - z0); start = null; }
+      }
+    }
+    for (const [x, z, r] of SITES) for (let k = 0; k < 4; k++) {
+      const a = Math.PI / 4 + (k * Math.PI) / 2;
+      solid(x + Math.cos(a) * (r + 0.4), z + Math.sin(a) * (r + 0.4), 0.8, r * 0.83, -a);
+    }
+
+    // The plugs filling the holes until a mouse pops them.
+    type Site = { x: number; z: number; r: number; state: number; mesh: THREE.Mesh; col: RAPIER.Collider }; // state: 0 whole, 1 wobbling, 2 hole
+    const sites: Site[] = SITES.map(([x, z, r]) => {
+      const mesh = b.add(new THREE.Mesh(new THREE.CylinderGeometry(r, r, T, 40), [side, top, side]));
+      mesh.position.set(x, -T / 2, z); mesh.receiveShadow = true;
+      const col = physics.world.createCollider(RAPIER.ColliderDesc.cylinder(T / 2, r).setTranslation(x, -T / 2, z).setFriction(0.9).setCollisionGroups(worldGroups()), physics.ground);
+      b.colliders.push(col);
+      return { x, z, r, state: 0, mesh, col };
+    });
+    const setSite = (s: Site, state: number) => {
+      if (s.state === state) return;
+      s.state = state;
+      s.mesh.visible = state < 2;
+      s.col.setEnabled(state < 2);
+    };
+
+    // Dents on the sides, so it reads as cheese from the camera.
+    const dent = toyMaterial(0xd99a24, { roughness: 0.8, clearcoat: 0 });
+    for (const [x, y, r] of [[-10, -1.6, 0.7], [-6.5, -2.8, 0.5], [-3, -1.5, 0.9], [1, -2.7, 0.6], [4.5, -1.4, 0.7], [8, -2.4, 1], [11.2, -1.2, 0.5]]) {
+      const c = b.add(new THREE.Mesh(new THREE.CircleGeometry(r, 28), dent)); c.position.set(x, y, D / 2 + 0.02);
+    }
+
+    // A plate of nachos on a table, far below.
+    const table = b.add(new THREE.Mesh(new THREE.PlaneGeometry(400, 400), toyMaterial(0x9c6234, { roughness: 0.9, clearcoat: 0 })));
+    table.rotation.x = -Math.PI / 2; table.position.y = -16;
+    const plate = b.add(new THREE.Mesh(new THREE.CylinderGeometry(34, 28, 1.6, 64), toyMaterial(0xf4f1ea))); plate.position.y = -15;
+    const chip = toyMaterial(0xe8a33d, { roughness: 0.85, clearcoat: 0 });
+    for (let i = 0; i < 22; i++) {
+      const a = (i / 22) * Math.PI * 2, r = 20 + (i % 3) * 3;
+      const c = b.add(new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 0.5, 3), chip));
+      c.position.set(Math.cos(a) * r, -12.5 + (i % 2), Math.sin(a) * r); c.rotation.set(0.5 + (i % 4) * 0.2, i * 1.3, 0.4);
+    }
+    const bowl = b.add(new THREE.Mesh(new THREE.CylinderGeometry(6, 4, 5, 32), toyMaterial(0x3d8bff))); bowl.position.set(-30, -12, -16);
+    const salsa = b.add(new THREE.Mesh(new THREE.CylinderGeometry(5.6, 5.6, 0.3, 32), toyMaterial(0xc62828))); salsa.position.set(-30, -9.5, -16);
+
+    b.crate(-1.5, 0.6, -1.5, 0.8, 0xe0b070); b.crate(1.8, 0.6, 1.6, 0.6, 0xe0b070); // crackers
+    b.ball(0, 0.7, 2.6, 0xd6372e); b.ball(0.4, 0.7, -2.8, 0x6b8e23);                // a tomato and an olive
+
+    // ---- the mice ----
+    const makeMouse = () => {
+      const g = new THREE.Group();
+      const fur = toyMaterial(0x9a8f88, { roughness: 0.9, clearcoat: 0 }), pink = toyMaterial(0xf5a3b5), ink = toyMaterial(0x16121a), white = toyMaterial(0xffffff);
+      const add = (geom: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, outline = 0) => { const o = new THREE.Mesh(geom, m); o.position.set(x, y, z); o.castShadow = true; if (outline) withOutline(o, outline); g.add(o); return o; };
+      add(new THREE.CapsuleGeometry(0.62, 1.4, 8, 24), fur, 0, -0.6, 0, 0.03);
+      add(new THREE.SphereGeometry(0.66, 32, 20), fur, 0, 0.75, 0.12, 0.03);
+      const snout = add(new THREE.ConeGeometry(0.38, 0.75, 20), fur, 0, 0.62, 0.8); snout.rotation.x = Math.PI / 2;
+      add(new THREE.SphereGeometry(0.13, 14, 10), pink, 0, 0.64, 1.2);
+      for (const sx of [-1, 1]) {
+        const ear = add(new THREE.SphereGeometry(0.42, 20, 14), fur, sx * 0.55, 1.3, -0.05, 0.025); ear.scale.z = 0.3;
+        const inner = add(new THREE.SphereGeometry(0.29, 18, 12), pink, sx * 0.55, 1.3, 0.06); inner.scale.z = 0.3;
+        add(new THREE.SphereGeometry(0.12, 14, 10), ink, sx * 0.28, 0.95, 0.66);
+        add(new THREE.SphereGeometry(0.04, 8, 6), white, sx * 0.25, 1.0, 0.77);
+        const brow = add(new THREE.BoxGeometry(0.28, 0.06, 0.06), ink, sx * 0.28, 1.12, 0.66); brow.rotation.z = sx * 0.45; // cross about visitors
+        add(new THREE.BoxGeometry(0.1, 0.2, 0.05), white, sx * 0.06, 0.36, 0.95); // teeth
+        for (const k of [-1, 0, 1]) { const wh = add(new THREE.CylinderGeometry(0.012, 0.012, 0.6, 5), ink, sx * 0.42, 0.58 + k * 0.08, 0.95); wh.rotation.z = Math.PI / 2 + sx * k * 0.2; }
+        add(new THREE.SphereGeometry(0.2, 14, 10), pink, sx * 0.62, 0.08, 0.5); // paws on the rim
+      }
+      g.position.set(0, -30, 0);
+      return b.add(g);
+    };
+    type Mouse = { g: THREE.Group; site: Site | null; phase: 'idle' | 'warn' | 'up' | 'down'; t: number; wait: number; biteCd: number; lunge: number; prey: Fighter | null };
+    const mice: Mouse[] = [0, 1].map((i) => ({ g: makeMouse(), site: null, phase: 'idle', t: 0, wait: 6 + i * 4, biteCd: 0, lunge: -1, prey: null }));
+    const goHome = (m: Mouse, wait: number) => { m.phase = 'idle'; m.t = 0; m.wait = wait; m.site = null; m.lunge = -1; m.prey = null; m.g.position.set(0, -30, 0); };
+
+    // ---- the nacho cheese ----
+    const FALL = 1.5, SPLAT = 4, RADIUS = 1.5; // seconds of warning, how long the puddle stays, how close gets you knocked out
+    const goo = toyMaterial(0xff9a1f, { roughness: 0.2, clearcoat: 1, emissive: 0x7a3500, emissiveIntensity: 0.35 });
+    const drops = [0, 1, 2].map(() => {
+      const blob = b.add(new THREE.Mesh(new THREE.SphereGeometry(0.8, 24, 16), goo)); blob.castShadow = true; blob.visible = false;
+      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.6, 2, 20), goo); tail.position.y = 1.2; blob.add(tail);
+      const ring = b.add(new THREE.Mesh(new THREE.RingGeometry(RADIUS - 0.3, RADIUS, 36), new THREE.MeshBasicMaterial({ color: 0xff5a00, transparent: true, opacity: 0, depthWrite: false })));
+      ring.rotation.x = -Math.PI / 2; ring.position.y = 0.05;
+      const puddle = b.add(new THREE.Mesh(new THREE.SphereGeometry(RADIUS, 28, 14), goo)); puddle.visible = false;
+      return { blob, ring, puddle, x: 0, z: 0, t: -99 }; // t: < -10 not in use, < 0 waiting its turn, 0..FALL falling, then the puddle
+    });
+    let nextDrip = 9, lastRt = 0;
+
+    const draw = (t: number) => {
+      for (const s of sites) {
+        const k = s.state === 1 ? 0.05 : 0;
+        s.mesh.position.set(s.x + Math.sin(t * 45) * k, -T / 2 + Math.abs(Math.sin(t * 30)) * k * 2, s.z + Math.cos(t * 38) * k);
+      }
+      for (const d of drops) {
+        const falling = d.t >= 0 && d.t < FALL, splat = d.t >= FALL && d.t < FALL + SPLAT;
+        (d.ring.material as THREE.MeshBasicMaterial).opacity = falling ? 0.55 + 0.35 * Math.sin(t * 18) : 0;
+        d.ring.position.set(d.x, 0.05, d.z);
+        d.blob.visible = falling;
+        d.blob.position.set(d.x, 0.6 + 24 * (1 - (Math.max(0, d.t) / FALL) ** 2), d.z);
+        d.puddle.visible = splat;
+        const left = Math.max(0.01, 1 - Math.max(0, d.t - FALL) / SPLAT);
+        d.puddle.position.set(d.x, 0, d.z);
+        d.puddle.scale.set(0.5 + left * 0.5, 0.08 * left, 0.5 + left * 0.5);
+      }
+    };
+
+    return {
+      id: 'cheese', name: 'Big Cheese', killY: -8, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      movers: mice.map((m) => m.g),
+      state: { sites, mice, drops },
+      spawns: [[-6, -4.6], [6.2, -4.6], [0.1, -3], [-3, 0], [3, 0], [-6, 4.8], [0.2, 4.9], [6.2, 4.5], [9.5, 0], [-9.5, 0.2], [0.1, -6.8], [0, 7.2], [-6, 7.2], [6, 7.2], [0, 1.5]].map(([x, z]) => new THREE.Vector3(x, 0.1, z)),
+      // Bots keep away from the edge, holes, spots about to pop, and any mouse that's out.
+      edgeDist: (p) => {
+        let d = rectEdgeDist(p, [{ x: 0, z: 0, w: W, d: D }]);
+        for (const s of sites) {
+          if (!s.state) continue;
+          const mouse = mice.some((m) => m.site === s && m.phase !== 'idle');
+          d = Math.min(d, Math.hypot(p.x - s.x, p.z - s.z) - s.r - (mouse ? 0.8 : 0));
+        }
+        return d;
+      },
+      outMsg: (v, by) => (by ? `${by} knocked ${v} off the cheese!` : `${v} fell off the cheese!`),
+      netState: () => [...sites.map((s) => s.state), ...drops.flatMap((d) => [d.x, d.z, d.t])],
+      applyNetState: (a) => {
+        sites.forEach((s, i) => setSite(s, a[i] ?? 0));
+        drops.forEach((d, i) => { const o = sites.length + i * 3; d.x = a[o] ?? 0; d.z = a[o + 1] ?? 0; d.t = a[o + 2] ?? -99; });
+      },
+      update(dt, t, fighters, fx) {
+        draw(t);
+        if (!fighters.length) return; // joined players: the host says what happens
+        const alive = fighters.filter((f) => f.alive && !f.removed);
+        const rt = fx.roundTime();
+        // A new Horde wave: the cheese grows back (except where someone is in the hole).
+        if (rt < lastRt - 1) {
+          for (const s of sites) if (!alive.some((f) => { const p = f.pos(); return Math.hypot(p.x - s.x, p.z - s.z) < s.r + 0.5 && p.y < 0.6; })) setSite(s, 0);
+          mice.forEach((m, i) => goHome(m, 6 + i * 4));
+          for (const d of drops) d.t = -99;
+          nextDrip = 9;
+        }
+        lastRt = rt;
+        if (fx.calm()) for (const d of drops) d.t = -99; // between Horde waves: no cheese hanging in mid-air
+        if (rt <= 3 || fx.calm()) return; // nothing during the countdown
+
+        mice.forEach((m, i) => {
+          m.t += dt; m.biteCd -= dt;
+          if (m.phase === 'idle') {
+            if (i === 1 && rt < 35) return; // the second mouse joins in later
+            m.wait -= dt;
+            if (m.wait > 0) return;
+            // Mostly new holes; now and then (or when they're all popped) back out of an old one.
+            const free = sites.filter((s) => !mice.some((o) => o.site === s));
+            const whole = free.filter((s) => s.state === 0), holes = free.filter((s) => s.state === 2);
+            const pool = whole.length && (!holes.length || Math.random() < 0.75) ? whole : holes;
+            if (!pool.length) return;
+            let site = pool[Math.floor(Math.random() * pool.length)];
+            if (alive.length && Math.random() < 0.5) { // go where somebody is
+              const p = alive[Math.floor(Math.random() * alive.length)].pos();
+              site = [...pool].sort((x, y) => Math.hypot(x.x - p.x, x.z - p.z) - Math.hypot(y.x - p.x, y.z - p.z))[0];
+            }
+            m.site = site; m.phase = 'warn'; m.t = 0;
+            if (site.state === 0) setSite(site, 1);
+            return;
+          }
+          const s = m.site!;
+          if (m.phase === 'warn') {
+            if (Math.random() < dt * 8) fx.burst(new THREE.Vector3(s.x, 0.1, s.z), 0xffd65c, 3); // crumbs
+            if (m.t < 1.3) return;
+            m.phase = 'up'; m.t = 0; m.biteCd = 0.5;
+            if (s.state === 1) {
+              setSite(s, 2);
+              fx.burst(new THREE.Vector3(s.x, 0.4, s.z), 0xffd65c, 24); fx.sound('crush'); fx.shake(0.4);
+              // Anyone standing on it gets popped into the air.
+              for (const f of alive) {
+                const p = f.pos(), dx = p.x - s.x, dz = p.z - s.z, d = Math.hypot(dx, dz);
+                if (d < s.r + 0.2 && p.y < 2) f.applyImpulseAll(new THREE.Vector3(d > 0.05 ? (dx / d) * 3.5 : 3.5, 6, d > 0.05 ? (dz / d) * 3.5 : 0));
+              }
+            }
+          }
+          if (m.phase === 'up') {
+            const rise = Math.min(1, m.t / 0.25);
+            let best: Fighter | null = null, bestD = Infinity;
+            for (const f of alive) { const p = f.pos(), d = Math.hypot(p.x - s.x, p.z - s.z); if (p.y > -0.5 && p.y < 2.5 && d < bestD) { bestD = d; best = f; } }
+            if (best && m.lunge < 0) { const p = best.pos(); m.g.rotation.y = Math.atan2(p.x - s.x, p.z - s.z); }
+            // Somebody close: lunge out and bite.
+            if (best && m.lunge < 0 && m.biteCd <= 0 && rise >= 1 && bestD < s.r + 1.8) { m.lunge = 0; m.prey = best; fx.sound('whoosh'); }
+            let out = 0;
+            if (m.lunge >= 0) {
+              const before = m.lunge;
+              m.lunge += dt;
+              out = Math.sin(Math.min(1, m.lunge / 0.5) * Math.PI) * 1.3;
+              if (before < 0.25 && m.lunge >= 0.25 && m.prey?.alive && !m.prey.removed) {
+                // The mouse bites wherever it was looking: move out of the way in time and it misses.
+                const f = m.prey, p = f.pos(), a = m.g.rotation.y;
+                const nose = new THREE.Vector3(s.x + Math.sin(a) * 2.3, 0.8, s.z + Math.cos(a) * 2.3);
+                const onWay = Math.hypot(p.x - s.x, p.z - s.z) < s.r + 2 && (p.x - s.x) * Math.sin(a) + (p.z - s.z) * Math.cos(a) > 0;
+                if (onWay && Math.hypot(p.x - nose.x, p.z - nose.z) < 1.6 && p.y < 2.5) {
+                  if (!f.isKO()) f.knockOut(2);
+                  f.applyImpulseAll(new THREE.Vector3(Math.sin(a) * 5, 3, Math.cos(a) * 5));
+                  fx.sound('chomp'); fx.burst(p, 0xffffff, 12); fx.shake(0.3);
+                }
+              }
+              if (m.lunge >= 0.5) { m.lunge = -1; m.prey = null; m.biteCd = 1.2; }
+            }
+            m.g.position.set(s.x + Math.sin(m.g.rotation.y) * out, -2.6 + rise * 2.6 + Math.sin(t * 6) * 0.04, s.z + Math.cos(m.g.rotation.y) * out);
+            if (m.t > 4 && m.lunge < 0) { m.phase = 'down'; m.t = 0; }
+          } else if (m.phase === 'down') {
+            m.g.position.set(s.x, -m.t * 7, s.z);
+            if (m.t > 0.5) goHome(m, Math.max(2, 4.5 - rt / 40) + Math.random() * 1.5);
+          }
+        });
+
+        // Melted nacho cheese: three dollops, one after another.
+        if (rt > nextDrip) {
+          nextDrip = rt + Math.max(7.5, 12 - rt / 20);
+          fx.announce('🧀 Melted nacho cheese incoming!');
+          drops.forEach((d, i) => {
+            const p = alive.length && Math.random() < 0.7 ? alive[Math.floor(Math.random() * alive.length)].pos() : null;
+            const clamp = (v: number, half: number) => Math.max(-half, Math.min(half, v));
+            d.x = clamp(p ? p.x + (Math.random() - 0.5) * 2 : (Math.random() - 0.5) * W, W / 2 - 1);
+            d.z = clamp(p ? p.z + (Math.random() - 0.5) * 2 : (Math.random() - 0.5) * D, D / 2 - 1);
+            d.t = -i * 0.7;
+          });
+        }
+        for (const d of drops) {
+          if (d.t < -10 || d.t > FALL + SPLAT) continue;
+          const before = d.t;
+          d.t += dt;
+          if (before >= FALL || d.t < FALL) continue;
+          fx.sound('crush'); fx.shake(0.35);
+          fx.burst(new THREE.Vector3(d.x, 0.4, d.z), 0xff9a1f, 22);
+          for (const f of alive) {
+            const p = f.pos();
+            if (Math.hypot(p.x - d.x, p.z - d.z) > RADIUS || p.y > 3.5 || p.y < -1) continue;
+            if (!f.isKO()) f.knockOut(3);
+            fx.burst(p, 0xff9a1f, 8);
+          }
+        }
+        for (const pr of b.props) {
+          if (pr.rb.translation().y < -9) { pr.rb.setTranslation({ x: 0, y: 4, z: 0 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); }
+        }
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// ---------------- 19. Crow's Nest (don't break the eggs... or break them all) ----------------
+
+const nest: ArenaDef = {
+  id: 'nest', name: "Crow's Nest", hazard: 'Break an egg and the baby crow knocks you out. Break them ALL and Mama Crow comes for the worst egg breaker!',
+  sky: [0x6fb7e8, 0xfff2d8, 0xdcebdc],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const R = 9.5, MAX_EGGS = 6;
+    const rnd = (a: number, c: number) => a + Math.random() * (c - a);
+
+    // The nest: a round floor with a twig rim (and four gaps in it).
+    const straw = toyMaterial(0xa9814f, { roughness: 1, clearcoat: 0 }), dark = toyMaterial(0x6b4a2c, { roughness: 1, clearcoat: 0 });
+    b.cylinder(0, -0.5, 0, R, 1, straw, 48);
+    const bowl = b.add(new THREE.Mesh(new THREE.SphereGeometry(R, 40, 16, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), dark));
+    bowl.scale.y = 0.42; bowl.position.y = -0.9; bowl.castShadow = true;
+    const SEG = 28, inGap = (i: number) => i % 7 < 2;
+    for (let i = 0; i < SEG; i++) {
+      if (inGap(i)) continue;
+      const a = ((i + 0.5) / SEG) * Math.PI * 2, q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -a);
+      b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cuboid(0.35, 0.25, (Math.PI * R) / SEG).setTranslation(Math.cos(a) * (R - 0.3), 0.25, Math.sin(a) * (R - 0.3)).setRotation(q).setFriction(0.9).setCollisionGroups(worldGroups()), physics.ground));
+    }
+    // Lots of twigs (just for show): piled on the rim, and lying flat on the floor.
+    const twigs = (n: number, mat: THREE.Material, place: (o: THREE.Object3D, i: number) => void) => {
+      const im = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.06, 0.08, 2.2, 6), mat, n), o = new THREE.Object3D();
+      for (let i = 0; i < n; i++) { place(o, i); o.updateMatrix(); im.setMatrixAt(i, o.matrix); }
+      im.castShadow = im.receiveShadow = true; im.frustumCulled = false;
+      b.add(im);
+    };
+    const rimTwig = (o: THREE.Object3D) => {
+      const a = rnd(0, Math.PI * 2), gap = inGap(Math.floor((a / (Math.PI * 2)) * SEG));
+      o.position.set(Math.cos(a) * (R - 0.3 + rnd(-0.25, 0.35)), gap ? rnd(-0.7, -0.15) : rnd(-0.6, 0.45), Math.sin(a) * (R - 0.3 + rnd(-0.25, 0.35)));
+      o.rotation.set(Math.PI / 2, 0, 0); o.rotation.set(Math.PI / 2 + rnd(-0.25, 0.25), 0, a + rnd(-0.3, 0.3));
+    };
+    twigs(170, dark, rimTwig); twigs(170, toyMaterial(0x8a6238, { roughness: 1, clearcoat: 0 }), rimTwig);
+    twigs(90, toyMaterial(0xc39a60, { roughness: 1, clearcoat: 0 }), (o) => {
+      const a = rnd(0, Math.PI * 2), r = Math.sqrt(Math.random()) * (R - 1.6);
+      o.position.set(Math.cos(a) * r, 0, Math.sin(a) * r); o.rotation.set(Math.PI / 2, 0, rnd(0, Math.PI));
+    });
+
+    // The tree: branches holding the nest, leaves around and below.
+    const bark = toyMaterial(0x5c4330, { roughness: 1, clearcoat: 0 });
+    const trunk = b.add(new THREE.Mesh(new THREE.CylinderGeometry(2.6, 4, 50, 16), bark)); trunk.position.set(0, -29, 0);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + 0.3, br = b.add(new THREE.Mesh(new THREE.CylinderGeometry(0.5, 1.1, 15, 10), bark));
+      br.position.set(Math.cos(a) * 6, -6.5, Math.sin(a) * 6); br.rotation.set(Math.sin(a) * 0.9, 0, -Math.cos(a) * 0.9);
+    }
+    const perch = b.add(new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.6, 18, 10), bark)); perch.rotation.z = Math.PI / 2 - 0.12; perch.position.set(7, 2, -14);
+    const leaf = [toyMaterial(0x4c9a4a, { clearcoat: 0 }), toyMaterial(0x3b7f41, { clearcoat: 0 })];
+    for (let i = 0; i < 34; i++) {
+      const a = rnd(0, Math.PI * 2), r = rnd(13, 34), l = b.add(new THREE.Mesh(new THREE.SphereGeometry(rnd(2.5, 5), 12, 8), leaf[i % 2]));
+      l.position.set(Math.cos(a) * r, rnd(-24, -11), Math.sin(a) * r);
+    }
+    // Shiny things crows collect.
+    b.ball(-2.5, 0.7, 3, 0xffc93c); b.barrel(3, 0.7, -2.5, 0xb8c0cc); b.crate(-3.5, 0.6, -2, 0.6, 0xd65a8a);
+
+    // ---- crows ----
+    const black = toyMaterial(0x23222e, { roughness: 0.6 }), beakMat = toyMaterial(0xf0a020), white = toyMaterial(0xffffff), red = toyMaterial(0xd82020);
+    const makeCrow = (mama: boolean) => {
+      const g = new THREE.Group();
+      const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, ol = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = true; if (ol) withOutline(o, ol); g.add(o); return o; };
+      add(new THREE.SphereGeometry(0.5, 24, 16), black, 0, 0.5, 0, 0.025).scale.set(0.9, 0.9, mama ? 1.4 : 1);
+      add(new THREE.SphereGeometry(0.34, 24, 16), black, 0, 1.05, 0.35, 0.02);
+      const beak = add(new THREE.ConeGeometry(0.13, 0.5, 12), beakMat, 0, 1.0, 0.82); beak.rotation.x = Math.PI / 2;
+      for (const sx of [-1, 1]) {
+        add(new THREE.SphereGeometry(0.11, 14, 10), white, sx * 0.16, 1.16, 0.6);
+        add(new THREE.SphereGeometry(0.055, 10, 8), mama ? red : black, sx * 0.17, 1.16, 0.69);
+        const leg = add(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 6), beakMat, sx * 0.18, 0, 0); leg.castShadow = false;
+      }
+      if (mama) { const tail = add(new THREE.ConeGeometry(0.35, 0.9, 4), black, 0, 0.5, -0.9); tail.rotation.x = -Math.PI / 2; tail.scale.z = 0.3; }
+      else for (const k of [-1, 0, 1]) { const tuft = add(new THREE.ConeGeometry(0.04, 0.25, 6), black, k * 0.07, 1.45, 0.3); tuft.rotation.z = -k * 0.5; } // baby fluff
+      const wings = [-1, 1].map((sx) => {
+        const w = new THREE.Group(); w.position.set(sx * 0.4, 0.65, 0); g.add(w);
+        const f = new THREE.Mesh(new THREE.SphereGeometry(0.5, 16, 10), black); f.scale.set(mama ? 1.7 : 0.6, 0.12, 0.7); f.position.x = sx * (mama ? 0.8 : 0.25); f.castShadow = true; w.add(f);
+        return w;
+      });
+      return { g, wings };
+    };
+    const PERCH = new THREE.Vector3(7, 2.6, -14);
+    const mama = makeCrow(true); mama.g.scale.setScalar(2.2); mama.g.position.copy(PERCH); b.add(mama.g);
+
+    // ---- eggs ----
+    const eggTex = canvasTex(128, 128, (g) => {
+      g.fillStyle = '#a9dcd0'; g.fillRect(0, 0, 128, 128);
+      for (let i = 0; i < 60; i++) { g.fillStyle = i % 2 ? '#6f8f7a' : '#7a6a4c'; g.beginPath(); g.arc(Math.random() * 128, Math.random() * 128, 1 + Math.random() * 3, 0, Math.PI * 2); g.fill(); }
+    });
+    const shellMat = toyMaterial(0xffffff, { map: eggTex, roughness: 0.45, side: THREE.DoubleSide });
+    const BABY = 1.6; // how long a hatched baby crow stays
+    type Egg = { g: THREE.Group; egg: THREE.Mesh; shell: THREE.Mesh; baby: { g: THREE.Group; wings: THREE.Group[] }; col: RAPIER.Collider; state: number; x: number; z: number; t: number; yaw: number }; // state: 0 empty, 1 egg, 2 hatched
+    const eggs: Egg[] = Array.from({ length: MAX_EGGS }, () => {
+      const g = b.add(new THREE.Group());
+      const egg = new THREE.Mesh(new THREE.SphereGeometry(0.5, 28, 20), shellMat); egg.scale.set(1, 1.35, 1); egg.position.y = 0.65; egg.castShadow = true; withOutline(egg, 0.02); g.add(egg);
+      const shell = new THREE.Mesh(new THREE.SphereGeometry(0.52, 24, 12, 0, Math.PI * 2, Math.PI * 0.55, Math.PI * 0.45), shellMat); shell.position.y = 0.5; g.add(shell);
+      const baby = makeCrow(false); g.add(baby.g);
+      const col = physics.world.createCollider(RAPIER.ColliderDesc.capsule(0.15, 0.48).setTranslation(0, -40, 0).setCollisionGroups(worldGroups()), physics.ground);
+      col.setEnabled(false); b.colliders.push(col);
+      g.visible = false;
+      return { g, egg, shell, baby, col, state: 0, x: 0, z: 0, t: 0, yaw: 0 };
+    });
+    const broken = new Map<Fighter, number>(); // eggs each fighter has broken this round
+    let eggT = 0, lastRt = 0, started = false;
+    let hunt: { list: Fighter[]; t: number } | null = null; // Mama Crow is after these
+    let goingHome = false;
+
+    const layEgg = (alive: Fighter[]) => {
+      const e = eggs.find((x) => x.state === 0);
+      if (!e) return;
+      // Somewhere clear of fighters and other eggs.
+      for (let k = 0; k < 20; k++) {
+        const a = rnd(0, Math.PI * 2), r = Math.sqrt(Math.random()) * (R - 2);
+        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        if (eggs.some((o) => o.state && Math.hypot(o.x - x, o.z - z) < 2) || alive.some((f) => { const p = f.pos(); return Math.hypot(p.x - x, p.z - z) < 1.3; })) continue;
+        e.state = 1; e.x = x; e.z = z; e.t = 0; e.yaw = rnd(0, 6);
+        e.col.setTranslationWrtParent({ x, y: 0.63, z }); e.col.setEnabled(true);
+        return;
+      }
+    };
+    const clearEgg = (e: Egg) => { e.state = 0; e.col.setEnabled(false); };
+
+    const draw = (t: number) => {
+      for (const e of eggs) {
+        e.g.visible = e.state > 0;
+        if (!e.state) continue;
+        e.g.position.set(e.x, 0, e.z);
+        const grow = e.state === 1 ? Math.min(1, e.t / 0.4) : 1;
+        e.g.scale.setScalar(Math.max(0.01, grow));
+        e.egg.visible = e.state === 1;
+        e.egg.rotation.z = Math.sin(t * 3 + e.x) * 0.05;
+        e.shell.visible = e.baby.g.visible = e.state === 2;
+        e.baby.g.rotation.set(Math.max(0, Math.sin(e.t * 16)) * 0.5, e.yaw, 0); // pecking
+        e.baby.g.position.y = 0.2 + Math.abs(Math.sin(e.t * 9)) * 0.35;
+        e.baby.g.scale.setScalar(Math.max(0.01, Math.min(1, e.t / 0.12, (BABY - e.t) / 0.3)));
+        e.baby.wings.forEach((w, i) => { w.rotation.z = (i ? 1 : -1) * Math.sin(t * 30) * 0.7; });
+      }
+      const flying = mama.g.position.distanceTo(PERCH) > 0.3;
+      mama.wings.forEach((w, i) => { w.rotation.z = (i ? 1 : -1) * (flying ? Math.sin(t * 16) * 0.8 : -1.1); w.scale.x = flying ? 1 : 0.6; });
+    };
+    const flyTo = (to: THREE.Vector3, speed: number, dt: number) => {
+      const d = to.clone().sub(mama.g.position), len = d.length();
+      if (len > 0.01) {
+        mama.g.position.addScaledVector(d, Math.min(1, (speed * dt) / len));
+        if (Math.hypot(d.x, d.z) > 0.1) mama.g.rotation.y = Math.atan2(d.x, d.z);
+      }
+      return len;
+    };
+
+    return {
+      id: 'nest', name: "Crow's Nest", killY: -9, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      movers: [mama.g],
+      state: { eggs, broken },
+      spawns: ringSpawns(15, 5.5),
+      edgeDist: (p) => R - Math.hypot(p.x, p.z),
+      outMsg: (v, by, how) => (how === 'crow' ? `🐦‍⬛ Mama Crow got ${v} for breaking the most eggs!` : by ? `${by} kicked ${v} out of the nest!` : `${v} fell out of the nest!`),
+      netState: () => eggs.flatMap((e) => [e.state, e.x, e.z, e.t, e.yaw]),
+      applyNetState: (a) => eggs.forEach((e, i) => { e.state = a[i * 5] ?? 0; e.x = a[i * 5 + 1] ?? 0; e.z = a[i * 5 + 2] ?? 0; e.t = a[i * 5 + 3] ?? 0; e.yaw = a[i * 5 + 4] ?? 0; }),
+      update(dt, t, fighters, fx) {
+        draw(t);
+        if (!fighters.length) return; // joined players: the host says what happens
+        const alive = fighters.filter((f) => f.alive && !f.removed), rt = fx.roundTime();
+        if (rt < lastRt - 1) { for (const e of eggs) clearEgg(e); broken.clear(); hunt = null; goingHome = true; started = false; } // a new Horde wave
+        lastRt = rt;
+        for (const e of eggs) if (e.state) { e.t += dt; if (e.state === 2 && e.t > BABY) clearEgg(e); }
+        for (const pr of b.props) if (pr.rb.translation().y < -10) { pr.rb.setTranslation({ x: 0, y: 4, z: 0 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); }
+        if (goingHome && !hunt && flyTo(PERCH, 14, dt) < 0.2) { goingHome = false; mama.g.rotation.y = -0.45; }
+        if (rt <= 3 || fx.calm()) return; // nothing during the countdown
+
+        // Mama Crow on the hunt: one victim after another.
+        if (hunt) {
+          hunt.t += dt;
+          hunt.list = hunt.list.filter((f) => f.alive && !f.removed);
+          const f = hunt.list[0];
+          if (!f) { hunt = null; goingHome = true; started = false; eggT = 2; return; } // then new eggs, and everyone starts again at zero
+          if (hunt.t < 1.2) { mama.g.position.y = PERCH.y + Math.abs(Math.sin(hunt.t * 12)) * 0.5; return; } // hopping mad
+          const p = f.pos();
+          if (flyTo(p.clone().setY(p.y + 0.3), 17, dt) < 1) {
+            fx.burst(p, 0x23222e, 24);
+            f.applyImpulseAll(new THREE.Vector3(rnd(-3, 3), 14, -4));
+            fx.eliminate(f, 'crow');
+          }
+          return;
+        }
+
+        // Eggs keep appearing: three to start with, then one every few seconds.
+        if (!started) {
+          eggT -= dt;
+          if (eggT > 0) return;
+          started = true; broken.clear(); eggT = 5;
+          for (let i = 0; i < 3; i++) layEgg(alive);
+        }
+        eggT -= dt;
+        if (eggT <= 0) { eggT = 5; layEgg(alive); }
+
+        // Punch, kick or headbutt an egg: it pops open and the baby crow knocks you out.
+        let hit = false;
+        for (const f of alive) {
+          const e = f.strikePoints().map((sp) => eggs.find((x) => x.state === 1 && x.t > 0.4 && Math.hypot(sp.x - x.x, sp.z - x.z) < 0.8 && sp.y < 1.6)).find(Boolean);
+          if (!e) continue;
+          hit = true;
+          const p = f.pos(), dx = p.x - e.x, dz = p.z - e.z, d = Math.hypot(dx, dz) || 1;
+          e.state = 2; e.t = 0; e.yaw = Math.atan2(dx, dz); e.col.setEnabled(false);
+          broken.set(f, (broken.get(f) ?? 0) + 1);
+          fx.burst(new THREE.Vector3(e.x, 0.8, e.z), 0xa9dcd0, 16); fx.sound('chomp');
+          if (!f.isKO()) f.knockOut(2.5);
+          f.applyImpulseAll(new THREE.Vector3((dx / d) * 3, 2.5, (dz / d) * 3));
+        }
+        // Every egg broken: Mama Crow goes after whoever still in has broken the most (everyone who's tied).
+        if (hit && !eggs.some((e) => e.state === 1)) {
+          const most = Math.max(0, ...alive.map((f) => broken.get(f) ?? 0));
+          if (most > 0) {
+            hunt = { list: alive.filter((f) => broken.get(f) === most), t: 0 };
+            fx.announce('🐦‍⬛ All the eggs are broken! MAMA CROW IS ANGRY!'); fx.sound('horn'); fx.shake(0.5);
+          }
+        }
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, highway, spleef, cheese, nest, junk, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring];

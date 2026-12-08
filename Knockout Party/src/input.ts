@@ -89,9 +89,15 @@ let tabHeld = false;
 
 window.addEventListener('keydown', (e) => {
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) return; // typing in a box isn't game input
+  if (capture) {
+    // Settings is waiting for a new key.
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (!e.repeat && e.code && !e.code.startsWith('Meta')) { const cb = capture; capture = null; cb(e.code); }
+    return;
+  }
   keys.add(e.code);
   tapped.add(e.code);
-  if (e.code === 'Tab' || e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+  if (e.code === 'Tab' || e.code === 'Space' || e.code.startsWith('Arrow') || (bound(e.code) && e.code !== 'Enter' && !e.metaKey)) e.preventDefault();
 });
 window.addEventListener('keyup', (e) => { keys.delete(e.code); });
 window.addEventListener('blur', () => { keys.clear(); mouse.left = mouse.right = false; });
@@ -136,17 +142,53 @@ function padLabel(name: string) {
 }
 
 // Keyboard layouts. kb1 = WASD side (mouse buttons also work as arms), kb2 = arrows side.
-const KB = {
+// These are the defaults; players can change them in Settings (saved in localStorage `kp-keys`).
+export type KbId = 'kb1' | 'kb2';
+export type KeyAction = 'up' | 'down' | 'left' | 'right' | 'jump' | 'sprint' | 'lift' | 'armL' | 'armR' | 'headbutt' | 'kick' | 'duck' | 'names' | 'pause';
+export const KEY_ACTIONS: [KeyAction, string][] = [['up', 'Move up'], ['down', 'Move down'], ['left', 'Move left'], ['right', 'Move right'], ['jump', 'Jump / climb'], ['sprint', 'Sprint'],
+  ['armL', 'Left arm'], ['armR', 'Right arm'], ['lift', 'Lift'], ['headbutt', 'Headbutt'], ['kick', 'Kick'], ['duck', 'Lie down'], ['names', 'Show names'], ['pause', 'Pause']];
+const KB: Record<KbId, Record<KeyAction, string>> = {
   kb1: { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', jump: 'Space', sprint: 'ShiftLeft', lift: 'KeyR',
-    armL: 'KeyQ', armR: 'KeyE', headbutt: 'KeyF', kick: 'KeyC', duck: 'ControlLeft', names: 'Tab', pause: 'Escape', confirm: ['Space', 'Enter'], back: ['Escape'] },
+    armL: 'KeyQ', armR: 'KeyE', headbutt: 'KeyF', kick: 'KeyC', duck: 'ControlLeft', names: 'Tab', pause: 'Escape' },
   kb2: { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', jump: 'Slash', sprint: 'ShiftRight', lift: 'KeyP',
-    armL: 'Comma', armR: 'Period', headbutt: 'KeyL', kick: 'KeyK', duck: 'ControlRight', names: 'Quote', pause: 'Backspace', confirm: ['Slash'], back: ['Backspace'] },
+    armL: 'Comma', armR: 'Period', headbutt: 'KeyL', kick: 'KeyK', duck: 'ControlRight', names: 'Quote', pause: 'Backspace' },
 };
+// Menus always use the default keys, so changing your keys can never lock you out of them.
+const MENU_KB = {
+  kb1: { confirm: ['Space', 'Enter'], back: ['Escape'] },
+  kb2: { confirm: ['Slash'], back: ['Backspace'] },
+};
+const binds: Record<KbId, Record<KeyAction, string>> = { kb1: { ...KB.kb1 }, kb2: { ...KB.kb2 } };
+try {
+  const saved = JSON.parse(localStorage.getItem('kp-keys') || '{}');
+  for (const id of ['kb1', 'kb2'] as KbId[]) for (const [a] of KEY_ACTIONS) if (typeof saved?.[id]?.[a] === 'string') binds[id][a] = saved[id][a];
+} catch { /* keep the defaults */ }
+const bound = (code: string) => (['kb1', 'kb2'] as KbId[]).some((id) => Object.values(binds[id]).includes(code));
+
+export const keyOf = (id: KbId, a: KeyAction) => keyName(binds[id][a]);
+// Put `code` on an action. If another action (on either keyboard side) had that key, the two swap keys.
+export function bindKey(id: KbId, action: KeyAction, code: string) {
+  const old = binds[id][action];
+  for (const k of ['kb1', 'kb2'] as KbId[]) for (const [a] of KEY_ACTIONS) if (binds[k][a] === code) binds[k][a] = old;
+  binds[id][action] = code;
+  localStorage.setItem('kp-keys', JSON.stringify(binds));
+}
+export function resetKeys() {
+  for (const id of ['kb1', 'kb2'] as KbId[]) binds[id] = { ...KB[id] };
+  localStorage.removeItem('kp-keys');
+}
+// Call back with the next key pressed (instead of it counting as game input).
+let capture: ((code: string) => void) | null = null;
+export function captureKey(cb: ((code: string) => void) | null) { capture = cb; }
+
+const KEY_NAMES: Record<string, string> = { Space: 'Space', Slash: '/', Comma: ',', Period: '.', Quote: "'", Semicolon: ';', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Minus: '-', Equal: '=', Backquote: '`',
+  ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', ShiftLeft: 'Left Shift', ShiftRight: 'Right Shift', ControlLeft: 'Left Ctrl', ControlRight: 'Right Ctrl', AltLeft: 'Left Alt', AltRight: 'Right Alt', Escape: 'Esc', CapsLock: 'Caps Lock' };
+export function keyName(code: string) { return KEY_NAMES[code] ?? code.replace(/^Key|^Digit/, '').replace(/^Numpad/, 'Num '); }
 
 const prevKbState = new Map<string, Record<string, boolean>>();
 
-function pollKeyboard(id: 'kb1' | 'kb2') {
-  const m = KB[id];
+function pollKeyboard(id: KbId) {
+  const m = binds[id], def = KB[id];
   const d = getDevice(id, id === 'kb1' ? 'Keyboard (WASD)' : 'Keyboard (arrows)');
   const k = (c: string) => keys.has(c) || tapped.has(c);
   const x = (k(m.right) ? 1 : 0) - (k(m.left) ? 1 : 0);
@@ -160,8 +202,8 @@ function pollKeyboard(id: 'kb1' | 'kb2') {
   i.headbutt = k(m.headbutt); i.kick = k(m.kick); i.duck = k(m.duck);
   d.names = k(m.names);
   const now: Record<string, boolean> = {
-    up: k(m.up), down: k(m.down), left: k(m.left), right: k(m.right),
-    confirm: m.confirm.some(k), back: m.back.some(k), pause: k(m.pause), x: k(m.headbutt), y: k(m.lift),
+    up: k(def.up), down: k(def.down), left: k(def.left), right: k(def.right),
+    confirm: MENU_KB[id].confirm.some(k), back: MENU_KB[id].back.some(k), pause: k(m.pause), x: k(def.headbutt), y: k(def.lift),
     any: i.jump || i.armL || i.armR || i.headbutt || i.kick || i.lift || i.sprint,
   };
   const prev = prevKbState.get(id) || {};

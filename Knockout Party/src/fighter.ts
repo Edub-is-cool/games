@@ -1,6 +1,7 @@
 // A fighter is an "active ragdoll": six physics bodies (body, head, two arms, two legs)
 // joined at the joints. Forces push it to stand upright, walk, swing its arms and legs.
 // When it gets knocked out those forces switch off and it goes limp.
+import { TagId } from './tags';
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { RAPIER, Physics, fighterGroups, GRAVITY, tag, BodyTag } from './physics';
@@ -24,6 +25,7 @@ export interface FighterSpec {
   gloves?: Gloves;
   suit?: Suit;
   facial?: Facial;
+  tags?: TagId[];
   royal?: boolean;      // developer power: royal headbutt
   strongGrip?: boolean; // developer power: grip never runs out
 }
@@ -550,6 +552,7 @@ export class Fighter {
           }
         }
       }
+      else if (inp.lift) target = shoulder.clone().addScaledVector(UP, 0.56 * s).addScaledVector(this.facing, 0.12 * s); // lift with empty hands: arms up
       if (target && strength > 0) {
         const f = target.sub(hand).multiplyScalar(k * a.part.mass).sub(hvel.clone().multiplyScalar(c * a.part.mass));
         f.clampLength(0, a.part.mass * 650);
@@ -564,8 +567,9 @@ export class Fighter {
     }
 
     // --- lift: hold Y to carry what we're holding up over our head ---
-    // No lifting while someone is holding or lifting us (two fighters lifting each other would launch both).
-    if (inp.lift && strength > 0 && this.grabbedBy === 0 && this.liftedT <= 0) {
+    // No lifting while someone is lifting us (two fighters lifting each other would launch both). Bots also can't while
+    // they're being held; people can, or a bot that grabs you back would switch your lift button off.
+    if (inp.lift && strength > 0 && (!this.isBot || this.grabbedBy === 0) && this.liftedT <= 0) {
       const held = this.arms.find((a) => a.joint && a.grabbed && a.grabbed.isDynamic())?.grabbed;
       if (held) {
         const t = tag(held);

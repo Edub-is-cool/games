@@ -1,6 +1,6 @@
 // Menus: title, lobby (join, match settings, bots), pause, results, controls, settings.
 // Everything works with a controller alone, a keyboard, or the mouse.
-import { allDevices, Device, setLayout, PAD_LAYOUTS, LAYOUT_NAMES, BUTTON_NAMES, PadLayout } from './input';
+import { allDevices, Device, setLayout, PAD_LAYOUTS, LAYOUT_NAMES, BUTTON_NAMES, PadLayout, KEY_ACTIONS, KbId, KeyAction, bindKey, captureKey, keyOf, resetKeys } from './input';
 import { isRoyalName } from './fighter';
 import { Match, MatchConfig, Mode, RosterEntry, TEAM_COLORS, TEAM_NAMES, esc } from './game';
 import { Renderer, Quality } from './render';
@@ -11,7 +11,9 @@ import { sfx, setSfx, sfxOn } from './sfx';
 import { NetHost, NetClient, Msg, packInput, findPublicGames } from './net';
 import { NetView, buildSnapshot } from './netview';
 import { Accounts, prettyCode, Friend, Invite, Stats } from './account';
-import { Admin, verifyProof, AdminPrefs, creatorProof, verifyCreator } from './admin';
+import { Admin, verifyProof, AdminPrefs, tagProof, verifyTags } from './admin';
+import { ACHIEVEMENTS, ACHIEVEMENT_IDS, AchievementId, LOCKED, cleanAchievements, hasAll, isAchievement } from './achievements';
+import { GRANT_IDS, TAGS, TAG_IDS, TagId, badges, cleanTags, isTag } from './tags';
 
 const COLOR_NAMES: Record<number, string> = {
   0xff5d73: 'Pink', 0xff9f43: 'Orange', 0xffd23f: 'Yellow', 0x7bd389: 'Mint', 0x2ec4b6: 'Teal', 0x4dabf7: 'Blue',
@@ -20,15 +22,16 @@ const COLOR_NAMES: Record<number, string> = {
 const PALETTE = [0xff5d73, 0xff9f43, 0xffd23f, 0x7bd389, 0x2ec4b6, 0x4dabf7, 0x7c6cff, 0xc77dff, 0xff7eb6, 0xf8f9fa, 0x8d6e63, 0x37d67a];
 const BOT_NAMES = ['Bonkers', 'Wobbles', 'Noodle', 'Biscuit', 'Pudding', 'Turbo', 'Mochi', 'Gizmo'];
 const MAX = 8;
-const YT_BADGE = '<span class="yt-badge">▶ YouTube Creator</span>';
 const SUGGEST_EMAIL = 'ephraim.wahlstedt@icloud.com'; // where Recommendations go (visible in the page)
 
 interface LobbyPlayer { deviceId: string; remote?: string; name: string; custom: boolean; color: number; team: number; hat: Hat; face: Face; outfit: Outfit; bottom: Bottom; gloves: Gloves; suit: Suit; facial: Facial; slot: number; row: number; owner?: boolean; }
 
+// Some pieces have to be earned first.
+const canWear = (slot: string, item: string, have: AchievementId[]) => { const need = LOCKED[`${slot}:${item}`]; return !need || have.includes(need); };
 // A saved look (from an account or an online player): keep only items that exist in this version of the game.
-function checkLook(look: any): Partial<LobbyPlayer> {
+function checkLook(look: any, have: AchievementId[]): Partial<LobbyPlayer> {
   const out: any = {};
-  for (const s of SLOTS) if (s.items.includes(look?.[s.key])) out[s.key] = look[s.key];
+  for (const s of SLOTS) if (s.items.includes(look?.[s.key]) && canWear(s.key, look[s.key], have)) out[s.key] = look[s.key];
   if (PALETTE.includes(look?.color)) out.color = look.color;
   return out;
 }
@@ -50,7 +53,7 @@ const BOT_LOOKS: { hat: Hat; face: Face; outfit: Outfit; bottom: Bottom; gloves:
 ];
 const cycle = <T,>(list: T[], v: T, dir = 1) => list[(list.indexOf(v) + dir + list.length) % list.length];
 
-type Screen = 'title' | 'lobby' | 'controls' | 'settings' | 'online' | 'game' | 'results' | 'netlobby' | 'suggest' | 'friends' | 'stats';
+type Screen = 'title' | 'lobby' | 'controls' | 'settings' | 'online' | 'game' | 'results' | 'netlobby' | 'suggest' | 'friends' | 'stats' | 'achievements';
 
 // A simple focus list for a menu panel.
 class FocusList {
@@ -111,7 +114,10 @@ export class UI {
   // Developer master account (see admin.ts)
   admin = new Admin();
   private adminPeers = new Set<string>();                 // hosting: joined players who proved they hold the master key
-  private creatorPeers = new Set<string>();               // ...who proved they have the YouTube Creator tag
+  private peerTags = new Map<string, TagId[]>();          // ...and the tags joined players have proven
+  private peerAch = new Map<string, AchievementId[]>();   // ...and the achievements they say they have (for unlocked faces)
+  private mutedPeers = new Set<string>();                 // ...players a moderator or developer muted in chat
+  private tagsFor: string | null = null;                  // Friends screen: whose tags the developer is editing
   private adminPeerPrefs = new Map<string, AdminPrefs>(); // ...and the powers they've switched on
   private challenges = new Map<string, string>();         // hosting: the random challenge we sent each peer
   private bannedPeers = new Set<string>();
@@ -121,7 +127,7 @@ export class UI {
   private viewingStats: { name: string; code: string; stats: Stats | null } | null = null; // a friend's stats on the Stats screen
 
   constructor(public r: Renderer) {
-    for (const id of ['title', 'lobby', 'controls', 'settings', 'online', 'results', 'pause', 'netlobby', 'netpause', 'suggest', 'friends', 'stats']) {
+    for (const id of ['title', 'lobby', 'controls', 'settings', 'online', 'results', 'pause', 'netlobby', 'netpause', 'suggest', 'friends', 'stats', 'achievements']) {
       this.panels[id] = this.el('scr-' + id);
       this.focus[id] = new FocusList(this.panels[id]);
     }
@@ -147,7 +153,9 @@ export class UI {
     this.accounts.onChange = () => { if (this.screen === 'friends') this.renderFriends(); };
     this.accounts.onRequest = (f) => this.notify(`<b>${esc(f.name)}</b> wants to be friends`, [['Accept', `fr-accept" data-code="${f.code}`], ['Later', 'notify-close']]);
     this.accounts.onInvite = (inv) => this.notify(`<b>${esc(inv.from.name)}</b> invited you to their game`, [['Join', `fr-join" data-room="${esc(inv.room)}`], ['No thanks', 'notify-close']]);
-    this.accounts.onCreator = (got) => this.notify(got ? `You got the ${YT_BADGE} tag!` : 'Your YouTube Creator tag was removed.', [['OK', 'notify-close']]);
+    this.accounts.onProgress = () => this.checkAchievements();
+    this.checkAchievements();
+    this.accounts.onTag = (tag, got) => this.notify(got ? `You got the ${badges([tag])} tag! ${TAGS[tag].perm}.` : `Your ${TAGS[tag].label} tag was removed.`, [['OK', 'notify-close']]);
     this.accounts.goOnline();
     this.admin.init().then(() => { if (this.screen === 'friends') this.renderFriends(); });
     let tick = 0;
@@ -188,6 +196,7 @@ export class UI {
 
   // Host: check, show and pass a chat message on to everyone.
   private relayChat(peer: string, from: string, text: string, color?: number) {
+    if (this.mutedPeers.has(peer)) { this.net?.send(peer, { t: 'chat', from: 'Game', text: "You're muted, so nobody else can see your messages.", color: 0xff5d73 }); return; }
     const now = performance.now();
     if (now - (this.chatLast.get(peer) ?? 0) < 800) return; // one message every 0.8 s per player
     this.chatLast.set(peer, now);
@@ -195,21 +204,22 @@ export class UI {
     let name = cleanChat(from).slice(0, 16) || 'Player';
     const dev = peer === 'host' ? this.admin.valid : this.adminPeers.has(peer); // a verified developer
     if (dev) name = '🛡️ ' + name;
-    const yt = peer === 'host' ? this.accounts.isCreator : this.creatorPeers.has(peer); // a verified YouTube creator
+    const tags = peer === 'host' ? this.accounts.allTags() : this.tagsOfPeer(peer); // verified tags
     if (!clean) return;
     const c = color ?? this.players.find((p) => p.deviceId.startsWith(`net:${peer}:`))?.color ?? 0xffd23f;
-    this.showChat(name, clean, c, dev, yt);
-    this.net?.broadcast({ t: 'chat', from: name, text: clean, color: c, admin: dev, creator: yt });
+    this.showChat(name, clean, c, dev, tags);
+    this.net?.broadcast({ t: 'chat', from: name, text: clean, color: c, admin: dev, tags, creator: tags.includes('youtube') });
   }
 
-  // A developer's message is gold, and plays a trumpet fanfare for everyone. A YouTube creator's is red, with a chime.
-  private showChat(from: string, text: string, color = 0xffd23f, dev = false, yt = false) {
+  // A developer's message is gold, and plays a trumpet fanfare for everyone. A YouTube creator's is red, with a chime; other tags have their own colors.
+  private showChat(from: string, text: string, color = 0xffd23f, dev = false, tags: TagId[] = []) {
     const log = this.el('chat-log');
     const line = document.createElement('div');
-    line.className = dev ? 'chat-line dev' : yt ? 'chat-line yt' : 'chat-line';
-    if (dev) sfx.trumpet(); else if (yt) sfx.creator();
+    const first = TAG_IDS.find((t) => tags.includes(t)); // the top tag picks the color
+    line.className = dev ? 'chat-line dev' : first === 'youtube' ? 'chat-line yt' : first ? `chat-line tagged t-${first}` : 'chat-line';
+    if (dev) sfx.trumpet(); else if (tags.includes('youtube')) sfx.creator();
     line.style.setProperty('--c', hex(color));
-    line.innerHTML = `${yt ? YT_BADGE + ' ' : ''}<b>${esc(from)}:</b> ${esc(text)}`;
+    line.innerHTML = `${badges(tags)} <b>${esc(from)}:</b> ${esc(text)}`;
     log.appendChild(line);
     while (log.children.length > 7) log.firstChild!.remove();
     setTimeout(() => line.classList.add('old'), 12000);
@@ -220,6 +230,7 @@ export class UI {
 
   show(s: Screen) {
     this.screen = s;
+    captureKey(null); this.binding = null;
     for (const [id, p] of Object.entries(this.panels)) if (id !== 'pause' && id !== 'netpause') p.classList.toggle('hidden', id !== s);
     this.panels.pause.classList.add('hidden');
     this.panels.netpause.classList.add('hidden');
@@ -232,6 +243,7 @@ export class UI {
     if (s === 'controls') this.renderControls();
     if (s === 'friends') { this.renderFriends(); this.accounts.refresh(); }
     if (s === 'stats') this.renderStats();
+    if (s === 'achievements') this.renderAchievements();
     this.focus[s]?.draw();
   }
 
@@ -266,6 +278,7 @@ export class UI {
           this.pauseFocus.handle(d, (a, el) => this.action(a, el, d));
         }
       }
+      if (this.match && this.match.arenaDef.id !== this.lastMap) { this.lastMap = this.match.arenaDef.id; this.accounts.visit(this.lastMap); }
       this.simButton(dt, devs);
       this.match?.update(dt);
       return;
@@ -285,6 +298,7 @@ export class UI {
 
   // Everyone's out and only bots are fighting: show the Sim button (click, or the top button / R / P).
   private simT = 0;
+  private lastMap = '';
   private simButton(dt: number, devs: Device[]) {
     const on = !!this.match?.canSim(), btn = this.el('sim-btn');
     if (on && this.simT === 0) {
@@ -319,6 +333,7 @@ export class UI {
       }
       case 'controls': this.show('controls'); break;
       case 'friends': this.friendMsg = ''; this.show('friends'); break;
+      case 'achievements': this.show('achievements'); break;
       case 'stats': this.viewingStats = null; this.show('stats'); break;
       case 'stats-back': this.viewingStats = null; this.show('friends'); break;
       case 'stats-share': this.accounts.setShareStats(this.accounts.acct?.shareStats === false); this.renderStats(); break;
@@ -340,7 +355,7 @@ export class UI {
         const v = (this.el('acct-restore-code') as HTMLInputElement).value;
         if (this.accounts.restore(v)) {
           this.friendMsg = 'Account loaded!';
-          const p = this.players.find((x) => x.owner), look = checkLook(this.accounts.acct?.look);
+          const p = this.players.find((x) => x.owner), look = checkLook(this.accounts.acct?.look, this.accounts.achievements());
           if (p) { if (this.players.some((o) => o !== p && o.color === look.color)) delete look.color; Object.assign(p, look); }
         } else this.friendMsg = "That backup code didn't work.";
         this.renderFriends(); break;
@@ -383,17 +398,21 @@ export class UI {
         this.client?.send({ t: 'admin-prefs', ...this.admin.prefs }); // tell the host we're playing with (if we've joined a game)
         this.renderFriends(); break;
       }
-      case 'admin-creator': {
-        // Give or take the YouTube Creator tag (no code = our own account).
-        const code = el.dataset.code, on = el.dataset.on === '1';
-        const who = code ? this.accounts.acct?.friends.find((f) => f.code === code)?.name ?? 'Your friend' : 'You';
+      case 'tags-open': this.tagsFor = this.tagsFor === el.dataset.code ? null : el.dataset.code!; sfx.click(); this.renderFriends(); break;
+      case 'admin-tag': {
+        // Give or take a tag (no code = our own account).
+        const code = el.dataset.code || undefined, on = el.dataset.on === '1', tag = el.dataset.tag;
+        if (!isTag(tag)) break;
+        const who = code ? this.accounts.acct?.friends.find((x) => x.code === code)?.name ?? 'Your friend' : 'You';
         sfx.click(); this.friendMsg = 'Working…'; this.renderFriends();
-        this.accounts.setCreator(this.admin, on, code).then((ok) => {
-          this.friendMsg = !ok ? "That didn't work. They need to be online with the newest version of the game open." : on ? `${who} now ${code ? 'has' : 'have'} the YouTube Creator tag!` : `YouTube Creator tag removed.`;
+        this.accounts.setTag(this.admin, tag, on, code).then((ok) => {
+          this.friendMsg = !ok ? "That didn't work. They need to be online with the newest version of the game open." : `${who} ${on ? (code ? 'now has' : 'now have') : (code ? 'lost' : 'took off')} the ${TAGS[tag].label} tag.`;
           if (this.screen === 'friends') this.renderFriends();
         });
         break;
       }
+      case 'skip-round': this.closePause(); if (this.canSkipRounds()) this.match?.skipRound(); break;
+      case 'admin-mute': this.client?.send({ t: 'admin-cmd', c: 'mute', key: el.dataset.key }); sfx.click(); break;
       case 'admin-kick': this.client?.send({ t: 'admin-cmd', c: 'kick', key: el.dataset.key }); sfx.click(); break;
       case 'suggest': this.show('suggest'); this.el('sg-status').textContent = ''; break;
       case 'sg-send': this.sendSuggestion(); break;
@@ -437,6 +456,19 @@ export class UI {
       }
       case 'ctl-layout': this.controlsLayout = el.dataset.l as PadLayout; this.renderControls(); break;
       // pause
+      case 'keys-open': this.keysOpen = !this.keysOpen; captureKey(null); this.binding = null; sfx.click(); this.renderSettings(); break;
+      case 'keys-reset': resetKeys(); captureKey(null); this.binding = null; sfx.click(); this.renderSettings(); break;
+      case 'key-bind': {
+        const id = el.dataset.kb as KbId, a = el.dataset.k as KeyAction;
+        this.binding = `${id}:${a}`;
+        captureKey((code) => {
+          this.binding = null;
+          if (code !== 'Escape' || a === 'pause') { bindKey(id, a, code); sfx.join(); }
+          this.renderSettings();
+        });
+        sfx.click(); this.renderSettings();
+        break;
+      }
       case 'sim': el.blur(); this.match?.sim(); break;
       case 'resume': this.closePause(); break;
       case 'restart': this.closePause(); this.startMatch(this.lastRoster); break;
@@ -509,7 +541,7 @@ export class UI {
     // The first player on this computer is the account owner: they get the account's name and saved look.
     const owner = !remote && !this.players.some((p) => p.owner);
     const acct = owner ? this.accounts.acct : null;
-    const look = checkLook(remote ? remoteLook : acct?.look);
+    const look = checkLook(remote ? remoteLook : acct?.look, this.achievementsOf(deviceId));
     const color = look.color !== undefined && !used.has(look.color) ? look.color : PALETTE.find((c) => !used.has(c)) ?? PALETTE[0];
     const teamCounts = [0, 1, 2, 3].map((t) => this.players.filter((p) => p.team === t).length);
     const team = teamCounts.indexOf(Math.min(...teamCounts.slice(0, Math.max(2, this.crewTeams))));
@@ -538,9 +570,39 @@ export class UI {
     this.renderLobby();
   }
 
+  private achievementsOf(deviceId: string): AchievementId[] { return deviceId.startsWith('net:') ? this.peerAch.get(deviceId.split(':')[1]) ?? [] : this.accounts.achievements(); }
+  // Someone on this computer earned an achievement.
+  private earn(id: AchievementId) {
+    if (!this.accounts.earn(id)) return;
+    const a = ACHIEVEMENTS[id];
+    this.notify(`${a.icon} Achievement: <b>${a.name}</b>!<br>You unlocked: ${a.reward}`, [['OK', 'notify-close']]);
+    sfx.win();
+    if (hasAll(this.accounts.achievements())) this.notify(`🌟 You earned EVERY achievement! You got the ${badges(['completionist'])} tag: ${TAGS.completionist.perm}.`, [['OK', 'notify-close']]);
+    if (this.screen === 'achievements') this.renderAchievements();
+  }
+  // Achievements that count things on the account.
+  private checkAchievements() {
+    const a = this.accounts.acct; if (!a) return;
+    const have = this.accounts.achievements();
+    for (const id of ACHIEVEMENT_IDS) {
+      const p = ACHIEVEMENTS[id].progress?.(a, ARENAS.length);
+      if (p && p[0] >= p[1] && !have.includes(id)) this.earn(id);
+    }
+  }
+  private renderAchievements() {
+    const a = this.accounts.acct, have = this.accounts.achievements();
+    const box = (icon: string, name: string, how: string, reward: string, got: boolean, p?: [number, number]) => `<div class="stat-box ach${got ? ' got' : ''}"><div class="stat-title">${got ? '✅' : '🔒'} ${icon} ${name}</div><div>${how}</div><div><b>Unlocks: ${reward}</b></div>${p && !got ? `<div class="bar"><i style="width:${Math.min(100, (100 * p[0]) / p[1])}%"></i></div><small>${Math.min(p[0], p[1])} / ${p[1]}</small>` : ''}</div>`;
+    this.panels.achievements.innerHTML = `<h2>Achievements</h2><div>${have.length} of ${ACHIEVEMENT_IDS.length} earned</div>
+      ${a ? '' : '<p>Make an account on the Friends screen: achievements that count things need one.</p>'}
+      <div class="stat-grid">${ACHIEVEMENT_IDS.map((id) => { const x = ACHIEVEMENTS[id]; return box(x.icon, x.name, x.how, x.reward, have.includes(id), a ? x.progress?.(a, ARENAS.length) : undefined); }).join('')}
+      ${box('🌟', 'Completionist', 'Earn every achievement', badges(['completionist']) + ' tag: rainbow chat and a rainbow trail', hasAll(have), [have.length, ACHIEVEMENT_IDS.length])}</div>
+      <button class="ui-clickable back-btn" data-act="back">◀ Back</button>`;
+    this.focus.achievements.draw();
+  }
+
   private cycleLook(p: LobbyPlayer, what: string, dir: number, render = true) {
     const slot = SLOTS.find((x) => x.key === what);
-    if (slot) (p as any)[slot.key] = cycle(slot.items as string[], (p as any)[slot.key], dir);
+    if (slot) (p as any)[slot.key] = cycle((slot.items as string[]).filter((x) => canWear(slot.key, x, this.achievementsOf(p.deviceId))), (p as any)[slot.key], dir);
     if (p.owner) this.accounts.saveLook(costumeOf(p));
     if (render) this.renderLobby();
   }
@@ -594,7 +656,7 @@ export class UI {
   }
 
   private buildRoster(): RosterEntry[] {
-    const roster: RosterEntry[] = this.players.map((p) => { const pw = this.powersOf(p); return { name: this.nameOf(p), color: p.color, team: p.team, isBot: false, deviceId: p.deviceId, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial, royal: !!pw?.royal, strongGrip: !!pw?.grip }; });
+    const roster: RosterEntry[] = this.players.map((p) => { const pw = this.powersOf(p); return { name: this.nameOf(p), color: p.color, team: p.team, isBot: false, deviceId: p.deviceId, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial, royal: !!pw?.royal, strongGrip: !!pw?.grip, tags: this.tagsOf(p) }; });
     const used = new Set(roster.map((e) => e.color));
     const bt = this.botTeams();
     for (let i = 0; i < this.bots; i++) {
@@ -634,11 +696,19 @@ export class UI {
     this.stopDemo();
     const net = this.net;
     net?.broadcast({ t: 'start' });
-    this.match = new Match(this.r, { ...this.cfg }, roster, (res) => { net?.broadcast({ t: 'end', title: res.title, lines: res.lines, winners: res.winners, wave: res.wave }); this.recordStats(res.winners, roster.find((e) => !e.isBot && !e.deviceId?.startsWith('net:'))?.name, this.cfg.mode, res.wave); this.showResults(res.title, res.lines); },
+    let outs = 0; // times the account owner went out this match (for Untouchable)
+    const mode = this.cfg.mode, toWin = this.cfg.roundsToWin;
+    this.match = new Match(this.r, { ...this.cfg }, roster, (res) => { const me = roster.find((e) => !e.isBot && !e.deviceId?.startsWith('net:')); if (me && outs === 0 && toWin >= 3 && (mode === 'brawl' || mode === 'crews') && res.winners?.includes(me.name)) this.earn('untouchable'); net?.broadcast({ t: 'end', title: res.title, lines: res.lines, winners: res.winners, wave: res.wave }); this.recordStats(res.winners, roster.find((e) => !e.isBot && !e.deviceId?.startsWith('net:'))?.name, this.cfg.mode, res.wave); this.showResults(res.title, res.lines); },
       net ? { emit: (ev) => net.broadcast(ev), netInput: (id) => net.inputs.get(id) } : undefined);
     // Knockouts / times out / rounds won count for the account owner (the first player on this computer).
     const owner = roster.find((e) => !e.isBot && !e.deviceId?.startsWith('net:'))?.deviceId;
-    this.match.onStat = (what, dev) => { if (owner && dev === owner) this.accounts.count(what); };
+    this.match.onAchieve = (id, dev) => {
+      if (!dev.startsWith('net:')) { this.earn(id); return; }
+      const peer = dev.split(':')[1];
+      this.peerAch.set(peer, [...new Set([...(this.peerAch.get(peer) ?? []), id])]);
+      net?.send(peer, { t: 'achieve', id });
+    };
+    this.match.onStat = (what, dev) => { if (owner && dev === owner) { this.accounts.count(what); if (what === 'outs') outs++; } };
     this.show('game');
   }
 
@@ -711,7 +781,7 @@ export class UI {
       html += `<div class="card" style="--c:${hex(color)}">
         <img class="avatar ui-clickable" data-act="me" data-dev="${p.deviceId}" src="${img}" alt="" />
         <input class="name ui-clickable" data-dev="${p.deviceId}" value="${esc(this.nameOf(p))}" data-auto="${esc(p.custom ? '' : this.nameOf(p))}" maxlength="16" />
-        ${this.isAdminPlayer(p) ? '<div class="royal dev-badge">🛡️ Developer</div>' : ''}${this.isCreatorPlayer(p) ? YT_BADGE : ''}${isRoyalName(this.nameOf(p)) ? '<div class="royal">👑 Royal headbutt unlocked</div>' : ''}${teamLine}${this.deviceLine(p.deviceId, i)}
+        ${this.isAdminPlayer(p) ? '<div class="royal dev-badge">🛡️ Developer</div>' : ''}${badges(this.tagsOf(p))}${p.remote && this.mutedPeers.has(p.deviceId.split(':')[1]) ? '<div class="dev">🔇 Muted</div>' : ''}${isRoyalName(this.nameOf(p)) ? '<div class="royal">👑 Royal headbutt unlocked</div>' : ''}${teamLine}${this.deviceLine(p.deviceId, i)}
         <div class="looks">
           ${this.costumeRows(p, (k) => `data-act="look" data-dev="${p.deviceId}" data-slot="${k}"`, !p.remote)}
         </div>
@@ -794,21 +864,22 @@ export class UI {
   private renderControls() {
     const L = this.controlsLayout, n = BUTTON_NAMES[L];
     const tabs = PAD_LAYOUTS.map((l) => `<button class="tab ui-clickable${l === L ? ' on' : ''}" data-act="ctl-layout" data-l="${l}">${LAYOUT_NAMES[l]}</button>`).join('');
+    const k1 = (a: KeyAction) => keyOf('kb1', a), k2 = (a: KeyAction) => keyOf('kb2', a);
     const rows: [string, string, string, string][] = [
-      ['Move', 'Left stick', 'W A S D', 'Arrow keys'],
-      ['Jump', `${n.jump} (tap)`, 'Space', '/'],
-      ['Sprint', `Hold ${n.jump} while moving`, 'Hold Space (or Left Shift)', 'Hold / (or Right Shift)'],
-      ['Climb / pull yourself up', `Hold on to something and hold ${n.jump} (swap ${n.armL} / ${n.armR} to climb faster)`, 'Hold on, hold Space (swap Q / E)', 'Hold on, hold / (swap , / .)'],
+      ['Move', 'Left stick', `${k1('up')} ${k1('left')} ${k1('down')} ${k1('right')}`, `${k2('up')} ${k2('left')} ${k2('down')} ${k2('right')}`],
+      ['Jump', `${n.jump} (tap)`, k1('jump'), k2('jump')],
+      ['Sprint', `Hold ${n.jump} while moving`, `Hold ${k1('jump')} (or ${k1('sprint')})`, `Hold ${k2('jump')} (or ${k2('sprint')})`],
+      ['Climb / pull yourself up', `Hold on to something and hold ${n.jump} (swap ${n.armL} / ${n.armR} to climb faster)`, `Hold on, hold ${k1('jump')} (swap ${k1('armL')} / ${k1('armR')})`, `Hold on, hold ${k2('jump')} (swap ${k2('armL')} / ${k2('armR')})`],
       ['Grip', "Runs out if you hold on too long (hands flash red)", '', ''],
-      ['Left arm: punch / grab', `${n.armL} (tap / hold)`, 'Q or left mouse', ','],
-      ['Right arm: punch / grab', `${n.armR} (tap / hold)`, 'E or right mouse', '.'],
-      ["Lift (what you're holding)", `Hold ${n.lift}`, 'R', 'P'],
-      ['Throw', `Hold ${n.lift}, then let go of the arms`, 'Hold R, let go', 'Hold P, let go'],
-      ['Headbutt', n.headbutt, 'F', 'L'],
-      ['Kick', n.kick, 'C', 'K'],
-      ['Lie down', `Hold ${n.lie}`, 'Left Ctrl', 'Right Ctrl'],
-      ['Show names', `Hold ${n.names}`, 'Tab', "'"],
-      ['Pause', n.pause, 'Esc', 'Backspace'],
+      ['Left arm: punch / grab', `${n.armL} (tap / hold)`, `${k1('armL')} or left mouse`, k2('armL')],
+      ['Right arm: punch / grab', `${n.armR} (tap / hold)`, `${k1('armR')} or right mouse`, k2('armR')],
+      ["Lift (what you're holding)", `Hold ${n.lift}`, k1('lift'), k2('lift')],
+      ['Throw', `Hold ${n.lift}, then let go of the arms`, `Hold ${k1('lift')}, let go`, `Hold ${k2('lift')}, let go`],
+      ['Headbutt', n.headbutt, k1('headbutt'), k2('headbutt')],
+      ['Kick', n.kick, k1('kick'), k2('kick')],
+      ['Lie down', `Hold ${n.lie}`, k1('duck'), k2('duck')],
+      ['Show names', `Hold ${n.names}`, k1('names'), k2('names')],
+      ['Pause', n.pause, k1('pause'), k2('pause')],
     ];
     this.el('controls-tabs').innerHTML = tabs;
     this.el('controls-table').innerHTML = `<tr><th></th><th>${LAYOUT_NAMES[L]} controller</th><th>Keyboard (WASD)</th><th>Keyboard (arrows)</th></tr>` +
@@ -905,11 +976,26 @@ export class UI {
     if (p.remote) return this.adminPeers.has(p.deviceId.split(':')[1]);
     return this.admin.valid && p === this.players.find((x) => !x.remote);
   }
-  // The account owner of a computer that has the YouTube Creator tag.
-  private isCreatorPlayer(p: LobbyPlayer) {
-    if (p.remote) return p.deviceId.endsWith(':0') && this.creatorPeers.has(p.deviceId.split(':')[1]);
-    return this.accounts.isCreator && !!p.owner;
+  // The tags of a computer's account owner (its first player).
+  private tagsOf(p: LobbyPlayer): TagId[] {
+    if (p.remote) return p.deviceId.endsWith(':0') ? this.tagsOfPeer(p.deviceId.split(':')[1]) : [];
+    return p.owner ? this.accounts.allTags() : [];
   }
+  private tagsOfPeer(peer: string): TagId[] { return [...(this.peerTags.get(peer) ?? []), ...(hasAll(this.peerAch.get(peer) ?? []) ? ['completionist' as const] : [])]; }
+  // A moderator (or developer) may act on that player: not on developers, moderators or the host's own players.
+  private modMay(peer: string, key: string) {
+    if (!key.startsWith('net:')) return false;
+    const target = key.split(':')[1];
+    return !!this.peerTags.get(peer)?.includes('moderator') && !this.adminPeers.has(target) && !this.peerTags.get(target)?.includes('moderator');
+  }
+  private mute(key: string) {
+    if (!key.startsWith('net:')) return;
+    const peer = key.split(':')[1];
+    if (this.adminPeers.has(peer)) return;
+    if (!this.mutedPeers.delete(peer)) this.mutedPeers.add(peer);
+    this.renderLobby();
+  }
+  private canSkipRounds() { return this.admin.valid || this.accounts.tags.has('tester'); }
   // Developer powers that player has switched on (only the developer's first player gets them).
   private powersOf(p: LobbyPlayer): AdminPrefs | null {
     if (!this.isAdminPlayer(p)) return null;
@@ -940,7 +1026,7 @@ export class UI {
   private hostMessage(peer: string, m: Msg) {
     const key = (i: number) => `net:${peer}:${i}`;
     if (m.t === 'acct') {
-      if (/^[A-Z]{8}$/.test(String(m.code ?? ''))) this.accountPeers.add(peer);
+      if (/^[A-Z]{8}$/.test(String(m.code ?? ''))) { this.accountPeers.add(peer); this.peerAch.set(peer, cleanAchievements(m.ach)); }
       return;
     } else if (m.t === 'join') {
       if (!this.accountPeers.has(peer)) { this.net?.send(peer, { t: 'need-account' }); return; }
@@ -962,13 +1048,14 @@ export class UI {
       return;
     } else if (m.t === 'creator-proof') {
       const ch = this.challenges.get(peer);
-      if (ch) verifyCreator(m, `creator:${ch}:${peer}`).then((ok) => { if (ok) { this.creatorPeers.add(peer); this.renderLobby(); } });
+      if (ch) verifyTags(m, `creator:${ch}:${peer}`).then((tags) => { if (tags.length) { this.peerTags.set(peer, tags); this.renderLobby(); } });
       return;
     } else if (m.t === 'admin-prefs') {
       this.adminPeerPrefs.set(peer, { royal: !!m.royal, grip: !!m.grip });
       return;
     } else if (m.t === 'admin-cmd') {
-      if (this.adminPeers.has(peer) && m.c === 'kick') this.kick(String(m.key ?? ''));
+      const k = String(m.key ?? '');
+      if (this.adminPeers.has(peer) || this.modMay(peer, k)) { if (m.c === 'kick') this.kick(k); else if (m.c === 'mute') this.mute(k); }
       return;
     } else if (m.t === 'chat') {
       this.relayChat(peer, String(m.from ?? 'Player'), String(m.text ?? ''));
@@ -989,7 +1076,7 @@ export class UI {
       code: this.net?.code, mode: this.cfg.mode, rounds: this.cfg.roundsToWin, hillPoints: this.cfg.hillPoints, difficulty: this.cfg.difficulty,
       arena: this.cfg.arena === 'random' ? 'Random' : ARENAS.find((a) => a.id === this.cfg.arena)?.name,
       problem: this.startProblem(),
-      players: this.players.map((p) => ({ key: p.deviceId, name: this.nameOf(p), color: shown(p), team: p.team, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial, slot: p.slot, pick: p.color, admin: this.isAdminPlayer(p), creator: this.isCreatorPlayer(p),
+      players: this.players.map((p) => ({ key: p.deviceId, name: this.nameOf(p), color: shown(p), team: p.team, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial, slot: p.slot, pick: p.color, admin: this.isAdminPlayer(p), tags: this.tagsOf(p), muted: !!p.remote && this.mutedPeers.has(p.deviceId.split(':')[1]),
         label: p.remote ? p.remote.replace(/^Online · /, '') : (allDevices().find((d) => d.id === p.deviceId)?.label ?? 'Host') + ' (host)' })),
       bots: Array.from({ length: this.bots }, (_, i) => ({ name: BOT_NAMES[i], color: this.cfg.mode === 'crews' ? TEAM_COLORS[bt[i]] : this.cfg.mode === 'horde' ? 0x3d8bff : free[i] ?? PALETTE[i], team: bt[i] ?? 0, ...BOT_LOOKS[i] })),
     };
@@ -1009,7 +1096,7 @@ export class UI {
     c.onMessage = (m) => this.clientMessage(m);
     c.onSnapshot = (buf) => this.view?.onSnapshot(buf);
     c.onClose = (why) => this.leaveOnline(why);
-    c.send({ t: 'acct', code: this.accounts.acct?.code ?? '', name: this.accounts.acct?.name ?? '' }); // hosts only let players with an account in
+    c.send({ t: 'acct', code: this.accounts.acct?.code ?? '', name: this.accounts.acct?.name ?? '', ach: this.accounts.achievements() }); // hosts only let players with an account in
     this.status('');
     this.show('netlobby');
   }
@@ -1042,7 +1129,7 @@ export class UI {
   private saveClientLook() {
     const me = this.client && this.clientLobby?.players?.find((p: any) => p.key === `net:${this.client!.peer.id}:0`);
     if (!me || me.pick === undefined) return;
-    const look = checkLook(me);
+    const look = checkLook(me, this.accounts.achievements());
     delete look.color;
     this.accounts.saveLook({ ...(look as Record<string, string>), ...(this.clientColor && PALETTE.includes(me.pick) ? { color: me.pick } : {}) });
   }
@@ -1050,12 +1137,12 @@ export class UI {
   private clientMessage(m: Msg) {
     switch (m.t) {
       case 'lobby': this.clientLobby = m.s; this.saveClientLook(); if (this.screen === 'netlobby') this.renderNetLobby(); break;
-      case 'chat': this.showChat(m.from, m.text, m.color, !!m.admin, !!m.creator); break;
+      case 'chat': this.showChat(m.from, m.text, m.color, !!m.admin, m.tags ? cleanTags(m.tags) : m.creator ? ['youtube'] : []); break;
       case 'challenge':
-        // Same for the YouTube Creator tag, with our own key.
-        if (this.accounts.isCreator && this.client) {
+        // Prove our tags too, with our own key.
+        if (this.accounts.tags.size && this.client) {
           const c = this.client;
-          creatorProof(this.accounts.acct!.creator!, `creator:${m.n}:${c.peer.id}`).then((p) => c.send({ t: 'creator-proof', ...p })).catch(() => {});
+          tagProof(this.accounts.acct!.creator!, `creator:${m.n}:${c.peer.id}`).then((p) => c.send({ t: 'creator-proof', ...p })).catch(() => {});
         }
         // The host wants proof we're the developer: sign their challenge with the master key (if we have it).
         if (this.admin.valid && this.client) {
@@ -1063,7 +1150,8 @@ export class UI {
           this.admin.sign(`${m.n}:${c.peer.id}`).then((sig) => { if (sig) { c.send({ t: 'admin-proof', sig }); c.send({ t: 'admin-prefs', ...this.admin.prefs }); } });
         }
         break;
-      case 'kicked': this.leaveOnline('A developer removed you from this game.'); break;
+      case 'achieve': if (isAchievement(m.id)) this.earn(m.id); break;
+      case 'kicked': this.leaveOnline('A developer or moderator removed you from this game.'); break;
       case 'need-account': this.leaveOnline('You need an account to play online. Make one on the Friends screen.'); break;
       case 'start':
         this.view?.dispose();
@@ -1086,7 +1174,9 @@ export class UI {
         this.startDemo();
         this.show('netlobby');
         break;
-      default: this.view?.onMessage(m);
+      default:
+        if (m.t === 'round' && ARENAS.some((x) => x.id === m.arena)) this.accounts.visit(m.arena);
+        this.view?.onMessage(m);
     }
   }
 
@@ -1153,8 +1243,8 @@ export class UI {
       html += `<div class="card${isMine ? ' mine' : ''}" style="--c:#${p.color.toString(16).padStart(6, '0')}">
         <img class="avatar" src="${previewImage({ color: p.color, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial })}" alt="" />
         ${isMine ? `<input class="name ui-clickable" data-netname="${idx}" value="${esc(p.name)}" maxlength="16" />` : `<div class="name">${esc(p.name)}</div>`}
-        ${p.admin ? '<div class="royal dev-badge">🛡️ Developer</div>' : ''}${p.creator ? YT_BADGE : ''}<div class="dev">P${i + 1} · ${esc(p.label)}${isMine ? ' · you' : ''}</div>
-        ${!isMine && !p.admin && this.admin.valid ? `<button class="ui-clickable tiny" data-act="admin-kick" data-key="${esc(p.key)}">🛡️ Kick</button>` : ''}
+        ${p.admin ? '<div class="royal dev-badge">🛡️ Developer</div>' : ''}${badges(cleanTags(p.tags))}${p.muted ? '<div class="dev">🔇 Muted</div>' : ''}<div class="dev">P${i + 1} · ${esc(p.label)}${isMine ? ' · you' : ''}</div>
+        ${!isMine && !p.admin && (this.admin.valid || (this.accounts.tags.has('moderator') && p.key.startsWith('net:') && !cleanTags(p.tags).includes('moderator'))) ? `<button class="ui-clickable tiny" data-act="admin-kick" data-key="${esc(p.key)}">🔨 Kick</button>${p.key.startsWith('net:') ? `<button class="ui-clickable tiny" data-act="admin-mute" data-key="${esc(p.key)}">${p.muted ? '🔊 Unmute' : '🔇 Mute'}</button>` : ''}` : ''}
         ${isMine ? `<div class="looks">
           ${st.mode === 'horde' ? '' : `<div class="mine-row"><button class="arrow ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="mine" data-dir="-1">◀</button><span>${st.mode === 'crews' ? 'Team' : 'Color'}</span><button class="arrow ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="mine" data-dir="1">▶</button></div>`}
           ${this.costumeRows(p, (k) => `data-act="net-cmd" data-i="${idx}" data-c="${k}"`, true)}
@@ -1184,6 +1274,8 @@ export class UI {
     const el = this.panels.friends, A = this.accounts, a = A.acct;
     const keepFocus = this.focus.friends.i;
     let html = `<h2>Friends</h2>`;
+    // Developer: a button per tag (yellow = they have it).
+    const tagButtons = (has: TagId[], code = '') => `<div class="fr-row tag-row">${GRANT_IDS.map((t) => `<button class="ui-clickable tiny${has.includes(t) ? ' on' : ''}" data-act="admin-tag" data-tag="${t}" data-code="${code}" data-on="${has.includes(t) ? 0 : 1}" title="${TAGS[t].perm}">${has.includes(t) ? '✓ ' : ''}${TAGS[t].icon} ${TAGS[t].label}</button>`).join('')}</div>`;
     if (!a) {
       html += `<p>Make an account to add friends, see when they're online, join their games and send them invites. Your account is saved in this browser: no email or password needed.</p>
         <div class="join-row name-row"><input id="acct-new-name" class="ui-clickable" maxlength="16" placeholder="Your name" autocomplete="off" /><button class="ui-clickable" data-act="acct-create">Make account</button></div>
@@ -1191,7 +1283,7 @@ export class UI {
     } else {
       const st = a.stats;
       html += `<div class="acct-card">
-        <div><input id="acct-name" class="ui-clickable" maxlength="16" value="${esc(a.name)}" />${A.isCreator ? YT_BADGE : ''}<div class="acct-stats">${st.matches} match${st.matches === 1 ? '' : 'es'} · ${st.wins} win${st.wins === 1 ? '' : 's'} <button class="ui-clickable tiny" data-act="stats">📊 Stats</button> · ${A.online ? '<span class="dot on"></span>online' : '<span class="dot"></span>offline (open in another tab?)'}</div></div>
+        <div><input id="acct-name" class="ui-clickable" maxlength="16" value="${esc(a.name)}" />${badges(A.allTags())}<div class="acct-stats">${st.matches} match${st.matches === 1 ? '' : 'es'} · ${st.wins} win${st.wins === 1 ? '' : 's'} <button class="ui-clickable tiny" data-act="stats">📊 Stats</button> · ${A.online ? '<span class="dot on"></span>online' : '<span class="dot"></span>offline (open in another tab?)'}</div></div>
         <div class="acct-code"><span>Your friend code</span><b>${prettyCode(a.code)}</b><button class="ui-clickable tiny" data-act="acct-copy">Copy</button></div>
       </div>
       <div class="join-row"><input id="fr-code" class="ui-clickable" maxlength="9" placeholder="FRIEND CODE" autocomplete="off" spellcheck="false" /><button class="ui-clickable" data-act="fr-add">Add friend</button></div>`;
@@ -1205,8 +1297,10 @@ export class UI {
           ${s?.hosting && !this.net && !this.client ? `<button class="ui-clickable tiny" data-act="fr-join" data-room="${esc(s.hosting)}">Join</button>` : ''}
           ${s?.online && this.net ? `<button class="ui-clickable tiny" data-act="fr-invite" data-code="${f.code}">Invite</button>` : ''}
           ${s?.online ? `<button class="ui-clickable tiny" data-act="fr-stats" data-code="${f.code}" title="See their stats">📊</button>` : ''}
-          ${s?.online && this.admin.valid ? `<button class="ui-clickable tiny" data-act="admin-creator" data-code="${f.code}" data-on="${s.creator ? 0 : 1}">${s.creator ? '▶ Take tag' : '▶ Give tag'}</button>` : ''}
+          ${badges(s?.tags ?? [])}
+          ${s?.online && this.admin.valid ? `<button class="ui-clickable tiny" data-act="tags-open" data-code="${f.code}">🏷️ Tags</button>` : ''}
           <button class="ui-clickable tiny" data-act="fr-remove" data-code="${f.code}">Remove</button></div>`;
+        if (s?.online && this.admin.valid && this.tagsFor === f.code) html += tagButtons(s.tags ?? [], f.code);
       }
       for (const f of a.outgoing) html += `<div class="fr-row"><span class="dot"></span><b>${esc(f.name)}</b><span class="code">${prettyCode(f.code)}</span><span class="grow">request sent, waiting…</span><button class="ui-clickable tiny" data-act="fr-remove" data-code="${f.code}">Cancel</button></div>`;
       if (!a.friends.length && !a.incoming.length && !a.outgoing.length) html += `<p class="hint">No friends yet. Share your friend code, or type a friend's code above.</p>`;
@@ -1224,7 +1318,7 @@ export class UI {
       html += `<div class="admin-box"><b>🛡️ Master account</b>
         <div class="admin-row"><span>Royal headbutt (every headbutt is a knockout)</span><button class="ui-clickable tiny" data-act="admin-pref" data-k="royal">${onOff(pr.royal)}</button></div>
         <div class="admin-row"><span>Unlimited grip</span><button class="ui-clickable tiny" data-act="admin-pref" data-k="grip">${onOff(pr.grip)}</button></div>
-        ${a ? `<div class="admin-row"><span>My ${YT_BADGE} tag (give it to friends who are online with ▶ Give tag)</span><button class="ui-clickable tiny" data-act="admin-creator" data-on="${A.isCreator ? 0 : 1}">${onOff(A.isCreator)}</button></div>` : ''}
+        ${a ? `<div><b>My tags</b> (for friends who are online, press 🏷️ Tags next to their name)</div>${tagButtons([...A.tags])}<div class="hint">${GRANT_IDS.map((t) => `${TAGS[t].icon} ${TAGS[t].label}: ${TAGS[t].perm}`).join('<br>')}</div>` : ''}
         <div class="hint">Works in your games and in other people's (their game checks your key). You also get a 🛡️ Developer badge, and a Kick button on other players' cards in online games.</div>
         <button class="ui-clickable tiny" data-act="admin-forget">Forget the master key on this computer</button></div>`;
     } else {
@@ -1294,6 +1388,8 @@ export class UI {
     this.panels.pause.classList.add('hidden');
   }
   private renderPause() {
+    const skip = this.canSkipRounds() && !!this.match?.canSkip(), sk = this.el('pause-skip');
+    sk.classList.toggle('hidden', !skip); sk.classList.toggle('disabled', !skip);
     const q = this.el('pause-quality'); if (q) q.textContent = `Graphics: ${cap(this.r.quality)}`;
     const s = this.el('pause-sound'); if (s) s.textContent = `Sound effects: ${sfxOn() ? 'On' : 'Off'}`;
   }
@@ -1307,8 +1403,17 @@ export class UI {
     this.el('set-pads').innerHTML = `<div class="stat-title">🎮 Controllers</div>` + (pads.length
       ? pads.map((d, i) => `<div class="pad-row"><span title="${esc(d.padName ?? '')}">Controller ${i + 1} <small>${esc((d.padName ?? '').replace(/\s*\(.*$/, '').slice(0, 32))}</small></span>${this.layoutButtons(d.id)}</div>`).join('')
       : `<p class="hint">No controller connected. Plug one in (or pair it by Bluetooth) and press a button on it.</p>`);
+    // Keyboard keys: click one, then press the new key.
+    const keyBtn = (id: KbId, a: KeyAction) => { const on = this.binding === `${id}:${a}`; return `<button class="ui-clickable tiny key-btn${on ? ' on' : ''}" data-act="key-bind" data-kb="${id}" data-k="${a}">${on ? 'Press a key…' : esc(keyOf(id, a))}</button>`; };
+    this.el('set-keys').innerHTML = `<div class="stat-title">⌨️ Keyboard keys <button class="ui-clickable tiny" data-act="keys-open">${this.keysOpen ? 'Hide' : 'Change'}</button></div>` + (!this.keysOpen ? '' :
+      `<div class="pad-row key-row"><b></b><b>Player on WASD</b><b>Player on arrows</b></div>` +
+      KEY_ACTIONS.map(([a, label]) => `<div class="pad-row key-row"><span>${label}</span>${keyBtn('kb1', a)}${keyBtn('kb2', a)}</div>`).join('') +
+      `<p class="hint">Click a key, then press the new one (Esc cancels). If that key is already used, the two swap. Menus and the lobby keep their normal keys, and the mouse buttons always work as the WASD player's arms.</p>
+      <button class="ui-clickable tiny" data-act="keys-reset">Reset all keys</button>`);
     this.focus.settings.draw();
   }
+  private keysOpen = false;
+  private binding: string | null = null; // the key being changed ("kb1:jump")
   private padCount = -1;
 
   // Xbox / PlayStation / Switch buttons for one controller (the current type is highlighted).

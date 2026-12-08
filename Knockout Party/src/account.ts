@@ -5,9 +5,11 @@
 // accepts and invites travel peer to peer, like online play. A backup code moves an account to another
 // browser or computer.
 import Peer, { DataConnection } from 'peerjs';
-import { Admin, CreatorKey, isGranted, makeCreatorKey, revokeText, signForCreator, verifyProof } from './admin';
+import { Admin, TagKey, grantedTags, grantText, makeTagKey, revokeText, signTag, verifyProof } from './admin';
+import { TagId, cleanTags, isTag } from './tags';
+import { AchievementId, cleanAchievements, hasAll } from './achievements';
 
-const KEY = 'kp-account';
+const KEY = 'kp-account', ACH_KEY = 'kp-achievements';
 const PREFIX = 'knockout-party-user-';
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O
 
@@ -34,10 +36,12 @@ export interface Account {
   outgoing: Friend[];  // requests you sent that haven't been accepted yet
   stats: Stats;
   shareStats?: boolean; // friends can see your stats (default yes)
-  creator?: CreatorKey; // the YouTube Creator tag (only counts with a grant signed by the developer)
+  creator?: TagKey;     // our tags' key and grants (a tag only counts with a grant signed by the developer)
+  achievements?: AchievementId[];
+  maps?: string[]; // arenas played on (for World Tour)
   look?: Record<string, string | number>; // your fighter's costume (one item per slot) and color
 }
-export interface FriendStatus { online: boolean; name?: string; hosting?: string | null; creator?: boolean; }
+export interface FriendStatus { online: boolean; name?: string; hosting?: string | null; tags?: TagId[]; }
 export interface Invite { from: Friend; room: string; }
 
 export const prettyCode = (c: string) => `${c.slice(0, 4)}-${c.slice(4)}`;
@@ -68,50 +72,56 @@ export class Accounts {
   onChange: () => void = () => {};
   onInvite: (inv: Invite) => void = () => {};
   onRequest: (from: Friend) => void = () => {};
-  onCreator: (got: boolean) => void = () => {};
-  isCreator = false;     // we hold a genuine YouTube Creator tag
+  onTag: (tag: TagId, got: boolean) => void = () => {};
+  tags = new Set<TagId>(); // the genuine tags this account holds
 
-  constructor() { this.checkCreator(); }
-  private async checkCreator() {
-    const k = this.acct?.creator, ok = await isGranted(k);
+  constructor() { this.checkTags(); }
+  private async checkTags() {
+    const k = this.acct?.creator, tags = await grantedTags(k);
     if (this.acct?.creator !== k) return; // changed meanwhile
-    if (this.isCreator !== ok) { this.isCreator = ok; this.onChange(); }
+    this.tags = new Set(tags);
+    if (tags.length) this.onChange();
   }
-  // Our own key pair for the tag (made the first time it's needed).
-  private async creatorKey(): Promise<CreatorKey | null> {
+  // Our own key pair for tags (made the first time it's needed).
+  private async tagKey(): Promise<TagKey | null> {
     const a = this.acct; if (!a) return null;
-    if (!a.creator) { const k = await makeCreatorKey(); a.creator ??= k; if (this.acct === a) this.save(); }
+    if (!a.creator) { const k = await makeTagKey(); a.creator ??= k; if (this.acct === a) this.save(); }
     return a.creator!;
   }
-  private async takeGrant(grant: string): Promise<boolean> {
+  private async takeGrant(tag: TagId, sig: string): Promise<boolean> {
     const k = this.acct?.creator;
-    if (!k || !(await isGranted({ ...k, grant })) || this.acct?.creator !== k) return false;
-    const isNew = !this.isCreator;
-    k.grant = grant; this.isCreator = true; this.save();
-    if (isNew) this.onCreator(true);
+    if (!k || !(await verifyProof(grantText(tag, k.x, k.y), sig)) || this.acct?.creator !== k) return false;
+    const isNew = !this.tags.has(tag);
+    if (tag === 'youtube') k.grant = sig; else k.grants = { ...k.grants, [tag]: sig };
+    this.tags.add(tag); this.save();
+    if (isNew) this.onTag(tag, true);
     return true;
   }
-  private async takeRevoke(sig: string): Promise<boolean> {
+  private async takeRevoke(tag: TagId, sig: string): Promise<boolean> {
     const k = this.acct?.creator;
-    if (!k || !(await verifyProof(revokeText(k.x, k.y), sig)) || this.acct?.creator !== k) return false;
-    this.dropCreator(); this.onCreator(false);
+    if (!k || !(await verifyProof(revokeText(tag, k.x, k.y), sig)) || this.acct?.creator !== k) return false;
+    this.dropTag(tag); this.onTag(tag, false);
     return true;
   }
-  private dropCreator() { if (!this.acct) return; delete this.acct.creator; this.isCreator = false; this.save(); }
-  // Developer: give a friend (or with no code, ourselves) the tag, or take it away. Returns whether it worked.
-  async setCreator(admin: Admin, on: boolean, code?: string): Promise<boolean> {
+  private dropTag(tag: TagId) {
+    const k = this.acct?.creator; if (!k) return;
+    if (tag === 'youtube') delete k.grant; else if (k.grants) delete k.grants[tag];
+    this.tags.delete(tag); this.save();
+  }
+  // Developer: give a friend (or with no code, ourselves) a tag, or take it away. Returns whether it worked.
+  async setTag(admin: Admin, tag: TagId, on: boolean, code?: string): Promise<boolean> {
     if (!code) {
-      if (!on) { this.dropCreator(); return true; }
-      const k = await this.creatorKey(), grant = k && await signForCreator(admin, k.x, k.y);
-      return !!grant && this.takeGrant(grant);
+      if (!on) { this.dropTag(tag); return true; }
+      const k = await this.tagKey(), sig = k && await signTag(admin, tag, k.x, k.y);
+      return !!sig && this.takeGrant(tag, sig);
     }
     const k = await this.ask(code, { t: 'creator-key?' });
     if (k?.t !== 'creator-key') return false;
-    const sig = await signForCreator(admin, k.x, k.y, !on);
+    const sig = await signTag(admin, tag, k.x, k.y, !on);
     if (!sig) return false;
-    const r = await this.ask(code, { t: on ? 'creator-grant' : 'creator-revoke', sig });
+    const r = await this.ask(code, { t: on ? 'creator-grant' : 'creator-revoke', sig, tag });
     if (r?.t !== 'creator-ok') return false;
-    const s = this.status.get(code); if (s) s.creator = on;
+    const s = this.status.get(code); if (s) s.tags = on ? [...new Set([...(s.tags ?? []), tag])] : (s.tags ?? []).filter((x) => x !== tag);
     this.onChange();
     return true;
   }
@@ -125,6 +135,27 @@ export class Accounts {
   }
   save() { if (this.acct) localStorage.setItem(KEY, JSON.stringify(this.acct)); this.onChange(); }
   rename(name: string) { if (!this.acct) return; this.acct.name = name.trim().slice(0, 16) || this.acct.name; this.save(); }
+  // Achievements earned on this account (and any earned in this browser before making one).
+  achievements(): AchievementId[] {
+    let local: unknown = [];
+    try { local = JSON.parse(localStorage.getItem(ACH_KEY) || '[]'); } catch { /* ignore */ }
+    return [...new Set([...cleanAchievements(this.acct?.achievements), ...cleanAchievements(local)])];
+  }
+  onProgress: () => void = () => {}; // something achievements count has changed
+  // Every tag: the developer's, plus Completionist for earning every achievement.
+  allTags(): TagId[] { return [...this.tags, ...(hasAll(this.achievements()) ? ['completionist' as const] : [])]; }
+  visit(arena: string) {
+    if (!this.acct || this.acct.maps?.includes(arena)) return;
+    this.acct.maps = [...(this.acct.maps ?? []), arena];
+    this.save(); this.onProgress();
+  }
+  // Returns true if it's new.
+  earn(id: AchievementId): boolean {
+    const have = this.achievements();
+    if (have.includes(id)) return false;
+    if (this.acct) { this.acct.achievements = [...have, id]; this.save(); } else localStorage.setItem(ACH_KEY, JSON.stringify([...have, id]));
+    return true;
+  }
   saveLook(look: Record<string, string | number>) {
     if (!this.acct) return;
     const next = { ...this.acct.look, ...look };
@@ -139,7 +170,7 @@ export class Accounts {
       if (!a?.code || typeof a.code !== 'string') return false;
       this.peer?.destroy(); this.peer = null; this.online = false;
       this.acct = { friends: [], incoming: [], outgoing: [], ...a, stats: fixStats(a.stats) };
-      this.isCreator = false; this.checkCreator();
+      this.tags.clear(); this.checkTags();
       this.save();
       this.goOnline();
       return true;
@@ -152,7 +183,7 @@ export class Accounts {
     this.peer?.destroy(); this.peer = null; this.online = false;
     this.status.clear();
     localStorage.removeItem(KEY);
-    this.acct = null; this.isCreator = false;
+    this.acct = null; this.tags.clear();
     this.onChange();
   }
   recordMatch(mode: string, won: boolean, wave = 0) {
@@ -162,10 +193,10 @@ export class Accounts {
     if (won) s.wins++;
     if (mode === 'horde') { s.horde.matches++; s.horde.bestWave = Math.max(s.horde.bestWave, wave); }
     else if (mode === 'brawl' || mode === 'crews' || mode === 'hill') { s[mode].matches++; if (won) s[mode].wins++; }
-    this.save();
+    this.save(); this.onProgress();
   }
   // Little things counted during a match (only for the account owner's fighter).
-  count(what: 'kos' | 'outs' | 'rounds') { if (!this.acct) return; this.acct.stats[what]++; this.save(); }
+  count(what: 'kos' | 'outs' | 'rounds') { if (!this.acct) return; this.acct.stats[what]++; this.save(); this.onProgress(); }
 
   // ---------------- being online ----------------
 
@@ -195,7 +226,7 @@ export class Accounts {
       if (m.friend && a.outgoing.some((f) => f.code === from.code)) this.makeFriend(from);
       if (isFriend) this.renameFriend(from);
       const friendNow = a.friends.some((f) => f.code === from.code);
-      c.send({ t: 'hello', name: a.name, friend: friendNow, hosting: friendNow ? this.hosting() : null, creator: this.isCreator });
+      c.send({ t: 'hello', name: a.name, friend: friendNow, hosting: friendNow ? this.hosting() : null, tags: this.allTags() });
       setTimeout(() => c.close(), 800);
     } else if (m.t === 'friend-req') {
       if (isFriend) c.send({ t: 'friend-ok', from: a.code, name: a.name });
@@ -211,11 +242,11 @@ export class Accounts {
       c.send({ t: 'stats', name: a.name, share: isFriend && share, stats: isFriend && share ? a.stats : null });
       setTimeout(() => c.close(), 800);
     } else if (isFriend && m.t === 'creator-key?') {
-      this.creatorKey().then((k) => { if (k) c.send({ t: 'creator-key', x: k.x, y: k.y }); setTimeout(() => c.close(), 800); });
+      this.tagKey().then((k) => { if (k) c.send({ t: 'creator-key', x: k.x, y: k.y }); setTimeout(() => c.close(), 800); });
     } else if (isFriend && (m.t === 'creator-grant' || m.t === 'creator-revoke')) {
       // Only counts if it's signed with the developer's master key.
-      const sig = String(m.sig ?? '');
-      (m.t === 'creator-grant' ? this.takeGrant(sig) : this.takeRevoke(sig)).then((ok) => { c.send({ t: ok ? 'creator-ok' : 'creator-no' }); setTimeout(() => c.close(), 800); });
+      const sig = String(m.sig ?? ''), tag = isTag(m.tag) ? m.tag : 'youtube';
+      (m.t === 'creator-grant' ? this.takeGrant(tag, sig) : this.takeRevoke(tag, sig)).then((ok) => { c.send({ t: ok ? 'creator-ok' : 'creator-no' }); setTimeout(() => c.close(), 800); });
     } else if (m.t === 'bye') {
       // They deleted their account: take them off our lists.
       a.friends = a.friends.filter((f) => f.code !== from.code);
@@ -234,7 +265,7 @@ export class Accounts {
     a.outgoing = a.outgoing.filter((x) => x.code !== f.code);
     a.incoming = a.incoming.filter((x) => x.code !== f.code);
     if (!a.friends.some((x) => x.code === f.code)) a.friends.push(f);
-    this.save();
+    this.save(); this.onProgress();
   }
   private renameFriend(f: Friend) {
     const a = this.acct!, cur = a.friends.find((x) => x.code === f.code);
@@ -299,7 +330,7 @@ export class Accounts {
     await Promise.all([
       ...a.friends.map(async (f) => {
         const r = await this.ask(f.code, { t: 'hello?', friend: true });
-        if (r?.t === 'hello') { this.status.set(f.code, { online: true, name: r.name, hosting: r.hosting ?? null, creator: !!r.creator }); this.renameFriend({ code: f.code, name: String(r.name ?? f.name).slice(0, 16) }); }
+        if (r?.t === 'hello') { this.status.set(f.code, { online: true, name: r.name, hosting: r.hosting ?? null, tags: cleanTags(r.tags) }); this.renameFriend({ code: f.code, name: String(r.name ?? f.name).slice(0, 16) }); }
         else this.status.set(f.code, { online: false });
       }),
       ...a.outgoing.map(async (f) => {

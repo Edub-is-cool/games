@@ -36,7 +36,7 @@
     <div class="menu">
       <button class="ui-clickable" data-act="local">Local Play</button>
       <button class="ui-clickable" data-act="online">Online Play</button>
-      <button class="ui-clickable" data-act="friends">Friends</button>
+      <div class="title-pair"><button class="ui-clickable" data-act="friends">Friends</button><button class="ui-clickable" data-act="achievements">Achievements</button></div>
       <button class="ui-clickable" data-act="controls">Controls</button>
       <button class="ui-clickable" data-act="suggest">Recommendations</button>
       <button class="ui-clickable" data-act="settings">Settings</button>
@@ -48,6 +48,7 @@
 
   <div id="scr-friends" class="screen panel hidden"></div>
   <div id="scr-stats" class="screen panel hidden"></div>
+  <div id="scr-achievements" class="screen panel hidden"></div>
   <div id="notify"></div>
 
   <div id="scr-online" class="screen panel hidden">
@@ -120,6 +121,7 @@
       <button class="ui-clickable" data-act="back">◀ Back</button>
     </div>
     <div id="set-pads" class="set-pads"></div>
+    <div id="set-keys" class="set-pads"></div>
     <p class="hint">Music: use the 🎵 button in the corner.</p>
   </div>
 
@@ -139,6 +141,7 @@
     <div class="menu">
       <button class="ui-clickable" data-act="resume">Resume</button>
       <button class="ui-clickable" data-act="restart">Restart match</button>
+      <button class="ui-clickable hidden disabled" id="pause-skip" data-act="skip-round">🧪 Skip round</button>
       <button class="ui-clickable" id="pause-quality" data-act="quality">Graphics</button>
       <button class="ui-clickable" id="pause-sound" data-act="sound">Sound</button>
       <button class="ui-clickable" data-act="to-lobby">Quit to lobby</button>

@@ -12,7 +12,7 @@ export const P = {
   leg: { r: 0.11, half: 0.13, mass: 0.7, hx: 0.14, hy: -0.42, top: 0.24 },
 };
 
-export type Hat = 'none' | 'party' | 'cap' | 'beanie' | 'bow' | 'tophat' | 'cowboy' | 'headphones' | 'viking' | 'chef' | 'flower' | 'propeller' | 'crown' | 'brow' | 'hardhat' | 'wizard' | 'pirate' | 'helmet' | 'bunny' | 'halo' | 'bucket' | 'laurel' | 'pilot' | 'sharkfin' | 'cheese' | 'safari';
+export type Hat = 'none' | 'party' | 'cap' | 'beanie' | 'bow' | 'tophat' | 'cowboy' | 'headphones' | 'viking' | 'chef' | 'flower' | 'propeller' | 'crown' | 'brow' | 'hardhat' | 'wizard' | 'pirate' | 'helmet' | 'bunny' | 'halo' | 'bucket' | 'laurel' | 'pilot' | 'sharkfin' | 'cheese' | 'safari' | 'robodome' | 'flytrap' | 'mystery' | 'plunger' | 'mushroom' | 'cactus' | 'owl' | 'dragon';
 export type Face = 'happy' | 'grin' | 'cool' | 'angry' | 'sleepy' | 'surprised' | 'pacifier' | 'starry' | 'goon';
 // "Outfit" is the top (upper body) slot.
 export type Outfit = 'none' | 'tshirt' | 'hoodie' | 'jersey' | 'tank' | 'sweater' | 'hawaiian' | 'vest' | 'apron' | 'labcoat' | 'tux' | 'raincoat' | 'overalls' | 'stripes' | 'bowtie' | 'cape' | 'scarf' | 'belt' | 'safety' | 'armor' | 'royalcape';
@@ -23,14 +23,14 @@ export type Suit = 'none' | 'bear' | 'shark' | 'chicken' | 'frog' | 'cat' | 'din
 export type Facial = 'none' | 'mustache' | 'handlebar' | 'beard' | 'goatee' | 'sideburns';
 export type Kind = 'normal' | 'goon' | 'boss';
 
-export const HATS: Hat[] = ['party', 'cap', 'beanie', 'bow', 'tophat', 'cowboy', 'headphones', 'viking', 'chef', 'flower', 'propeller', 'hardhat', 'wizard', 'pirate', 'helmet', 'bunny', 'halo', 'bucket', 'crown', 'laurel', 'pilot', 'sharkfin', 'cheese', 'safari', 'none'];
+export const HATS: Hat[] = ['party', 'cap', 'beanie', 'bow', 'tophat', 'cowboy', 'headphones', 'viking', 'chef', 'flower', 'propeller', 'hardhat', 'wizard', 'pirate', 'helmet', 'bunny', 'halo', 'bucket', 'crown', 'laurel', 'pilot', 'sharkfin', 'cheese', 'safari', 'robodome', 'flytrap', 'mystery', 'plunger', 'mushroom', 'cactus', 'owl', 'dragon', 'none'];
 export const FACES: Face[] = ['happy', 'grin', 'cool', 'angry', 'sleepy', 'surprised', 'pacifier', 'starry'];
 export const OUTFITS: Outfit[] = ['none', 'tshirt', 'hoodie', 'jersey', 'tank', 'sweater', 'hawaiian', 'vest', 'apron', 'labcoat', 'tux', 'raincoat', 'overalls', 'stripes', 'bowtie', 'cape', 'scarf', 'belt', 'safety', 'armor', 'royalcape'];
 export const BOTTOMS: Bottom[] = ['none', 'jeans', 'shorts', 'sweats', 'cargo', 'trunks', 'skirt', 'tutu', 'plaid', 'disco'];
 export const GLOVES: Gloves[] = ['none', 'boxing', 'mittens', 'rubber', 'cartoon', 'driving', 'oven', 'garden', 'golden'];
 export const SUITS: Suit[] = ['none', 'bear', 'shark', 'chicken', 'frog', 'cat', 'dino', 'penguin', 'bunny', 'lion', 'robot', 'builder'];
 export const FACIALS: Facial[] = ['none', 'mustache', 'handlebar', 'beard', 'goatee', 'sideburns'];
-export const HAT_NAMES: Record<Hat, string> = { none: 'No hat', party: 'Party hat', cap: 'Cap', beanie: 'Beanie', bow: 'Bow', tophat: 'Top hat', cowboy: 'Cowboy hat', headphones: 'Headphones', viking: 'Viking helmet', chef: 'Chef hat', flower: 'Flower', propeller: 'Propeller cap', crown: 'Crown', brow: 'Brow', hardhat: 'Hard hat', wizard: 'Wizard hat', pirate: 'Pirate hat', helmet: 'Bike helmet', bunny: 'Bunny ears', halo: 'Halo', bucket: 'Bucket hat', laurel: 'Laurel wreath', pilot: 'Aviator cap', sharkfin: 'Shark fin hat', cheese: 'Cheese hat', safari: 'Explorer hat' };
+export const HAT_NAMES: Record<Hat, string> = { none: 'No hat', party: 'Party hat', cap: 'Cap', beanie: 'Beanie', bow: 'Bow', tophat: 'Top hat', cowboy: 'Cowboy hat', headphones: 'Headphones', viking: 'Viking helmet', chef: 'Chef hat', flower: 'Flower', propeller: 'Propeller cap', crown: 'Crown', brow: 'Brow', hardhat: 'Hard hat', wizard: 'Wizard hat', pirate: 'Pirate hat', helmet: 'Bike helmet', bunny: 'Bunny ears', halo: 'Halo', bucket: 'Bucket hat', laurel: 'Laurel wreath', pilot: 'Aviator cap', sharkfin: 'Shark fin hat', cheese: 'Cheese hat', safari: 'Explorer hat', robodome: 'Copper robot hat', flytrap: 'Flytrap hat', mystery: 'Mystery box hat', plunger: 'Plunger hat', mushroom: 'Glow mushroom hat', cactus: 'Cactus hat', owl: 'Night owl hat', dragon: 'Baby dragon hat' };
 export const FACE_NAMES: Record<Face, string> = { happy: 'Happy', grin: 'Big grin', cool: 'Shades', angry: 'Angry', sleepy: 'Sleepy', surprised: 'Surprised', pacifier: 'Pacifier', starry: 'Star eyes', goon: 'Goon' };
 export const OUTFIT_NAMES: Record<Outfit, string> = { none: 'No top', tshirt: 'T-shirt', hoodie: 'Hoodie', jersey: 'Jersey', tank: 'Tank top', sweater: 'Sweater', hawaiian: 'Hawaiian shirt', vest: 'Puffer vest', apron: 'Apron', labcoat: 'Lab coat', tux: 'Tuxedo', raincoat: 'Raincoat', overalls: 'Overalls', stripes: 'Striped shirt', bowtie: 'Bow tie', cape: 'Cape', scarf: 'Scarf', belt: 'Belt', safety: 'Safety vest', armor: 'Knight armor', royalcape: 'Royal cape' };
 export const BOTTOM_NAMES: Record<Bottom, string> = { none: 'No bottoms', jeans: 'Jeans', shorts: 'Shorts', sweats: 'Sweatpants', cargo: 'Cargo pants', trunks: 'Swim trunks', skirt: 'Skirt', tutu: 'Tutu', plaid: 'Plaid shorts', disco: 'Disco pants' };
@@ -498,6 +498,92 @@ function addHat(v: Visual, hat: Hat, r: number, s: number, color: number) {
         spike.position.set(Math.cos(a) * 0.145 * s, top + 0.08 * s, Math.sin(a) * 0.145 * s); add(spike);
         const gem = mesh(new THREE.SphereGeometry(0.018 * s, 10, 8), softMat(0xe03a5a, { clearcoat: 1 }));
         gem.position.set(Math.cos(a) * 0.15 * s, top, Math.sin(a) * 0.15 * s); add(gem);
+      }
+      break;
+    }
+    case 'robodome': {
+      // A copper pressure-cooker robot: rivets, one big square eye and a wind-up key.
+      const copper = softMat(0xc9743a, { metalness: 0.75, roughness: 0.3, sheen: 0 }), brass = softMat(0xe0b050, { metalness: 0.7, roughness: 0.3, sheen: 0 });
+      add(mesh(new THREE.SphereGeometry(r * 1.07, 32, 16, 0, Math.PI * 2, 0, RIM), copper, ol));
+      for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2, rv = mesh(new THREE.SphereGeometry(0.018 * s, 8, 6), brass); rv.position.set(Math.cos(a) * rimR * 1.08, rimY + 0.03 * s, Math.sin(a) * rimR * 1.08); add(rv); }
+      const { pos, dir } = onHead(r * 1.07, 0, 0.85, 0.01 * s);
+      const eye = mesh(new RoundedBoxGeometry(0.11 * s, 0.08 * s, 0.03 * s, 2, 0.015 * s), softMat(0x7cff9e, { emissive: 0x2fbf5a, emissiveIntensity: 0.8 }), ol * 0.6); faceOut(eye, pos, dir); add(eye);
+      const stem = mesh(new THREE.CylinderGeometry(0.018 * s, 0.018 * s, 0.1 * s, 8), brass); stem.position.y = top + 0.06 * s; add(stem);
+      for (const sx of [-1, 1]) { const key = mesh(new THREE.TorusGeometry(0.04 * s, 0.015 * s, 8, 16), brass); key.position.set(sx * 0.045 * s, top + 0.13 * s, 0); add(key); }
+      break;
+    }
+    case 'flytrap': {
+      // A real-life flytrap: two green lobes with eyelash spikes, pink inside, growing from a clay pot.
+      const pot = mesh(new THREE.CylinderGeometry(0.12 * s, 0.09 * s, 0.12 * s, 24), softMat(0xb5653a), ol); pot.position.y = top + 0.04 * s; add(pot);
+      const stem = mesh(new THREE.CylinderGeometry(0.018 * s, 0.022 * s, 0.12 * s, 8), softMat(0x5c9a3a)); stem.position.y = top + 0.15 * s; add(stem);
+      for (const sx of [-1, 1]) {
+        const lobe = new THREE.Group(); lobe.position.y = top + 0.2 * s; lobe.rotation.z = -sx * 0.5; add(lobe);
+        const out = mesh(new THREE.SphereGeometry(0.1 * s, 20, 14), softMat(0x7cbf4a), ol); out.scale.set(0.25, 1, 1); out.position.set(sx * 0.02 * s, 0.09 * s, 0); lobe.add(out);
+        const inn = mesh(new THREE.SphereGeometry(0.085 * s, 20, 14), softMat(0xe0708a)); inn.scale.set(0.2, 1, 1); inn.position.set(-sx * 0.003 * s, 0.09 * s, 0); lobe.add(inn);
+        for (let i = 0; i < 7; i++) { const a = -1.2 + i * 0.4, sp = mesh(new THREE.ConeGeometry(0.008 * s, 0.06 * s, 6), softMat(0x9fd66a)); sp.position.set(0, 0.09 * s + Math.cos(a) * 0.12 * s, Math.sin(a) * 0.12 * s); sp.rotation.x = a; lobe.add(sp); }
+      }
+      break;
+    }
+    case 'mystery': {
+      // A wrapped present with a lid popping open and a pair of eyes peeking out.
+      const box = mesh(new RoundedBoxGeometry(0.26 * s, 0.2 * s, 0.26 * s, 3, 0.02 * s), softMat(0x6a3fd0), ol); box.position.y = top + 0.08 * s; add(box);
+      const rib = softMat(0x3fe0c0);
+      for (const [w, d] of [[0.05, 0.27], [0.27, 0.05]]) { const b = mesh(new THREE.BoxGeometry(w * s, 0.205 * s, d * s), rib); b.position.y = top + 0.08 * s; add(b); }
+      const dark = mesh(new THREE.BoxGeometry(0.22 * s, 0.05 * s, 0.22 * s), softMat(0x120a20)); dark.position.y = top + 0.2 * s; add(dark);
+      for (const sx of [-1, 1]) { const e = mesh(new THREE.SphereGeometry(0.022 * s, 12, 8), softMat(0xfff27a, { emissive: 0xbfa020, emissiveIntensity: 0.8 })); e.position.set(sx * 0.05 * s, top + 0.2 * s, 0.11 * s); add(e); }
+      const lid = mesh(new RoundedBoxGeometry(0.29 * s, 0.05 * s, 0.29 * s, 3, 0.015 * s), softMat(0x7d55e0), ol); lid.position.set(0, top + 0.26 * s, -0.02 * s); lid.rotation.x = -0.25; add(lid);
+      break;
+    }
+    case 'plunger': {
+      const cup = mesh(new THREE.SphereGeometry(0.17 * s, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2), softMat(0xc0453a), ol); cup.position.y = top - 0.06 * s; add(cup);
+      const stick = mesh(new THREE.CylinderGeometry(0.022 * s, 0.022 * s, 0.36 * s, 12), softMat(0xd9a566), ol * 0.7); stick.position.set(0.02 * s, top + 0.26 * s, 0); stick.rotation.z = -0.12; add(stick);
+      break;
+    }
+    case 'mushroom': {
+      // A tall, pointy forest mushroom that glows blue, with drips round the edge.
+      const blue = softMat(0x3a6fd8, { emissive: 0x123a90, emissiveIntensity: 0.6 }), glow = softMat(0x9ff0ff, { emissive: 0x50c8e8, emissiveIntensity: 0.9 });
+      const cone = mesh(new THREE.ConeGeometry(0.28 * s, 0.34 * s, 32), blue, ol); cone.position.y = rimY + 0.2 * s; add(cone);
+      for (let i = 0; i < 9; i++) { const a = (i / 9) * Math.PI * 2, d = mesh(new THREE.SphereGeometry(0.026 * s, 10, 8), glow); d.scale.y = 1.5; d.position.set(Math.cos(a) * 0.265 * s, rimY + 0.02 * s, Math.sin(a) * 0.265 * s); add(d); }
+      const tip = mesh(new THREE.SphereGeometry(0.035 * s, 12, 8), glow); tip.position.y = rimY + 0.38 * s; add(tip);
+      break;
+    }
+    case 'cactus': {
+      const green = softMat(0x4f9a58), spike = softMat(0xfff3c4);
+      const trunk = mesh(new THREE.CapsuleGeometry(0.085 * s, 0.2 * s, 8, 18), green, ol); trunk.position.y = top + 0.14 * s; add(trunk);
+      for (const sx of [-1, 1]) {
+        const arm = mesh(new THREE.CapsuleGeometry(0.035 * s, 0.07 * s, 6, 12), green, ol * 0.8); arm.position.set(sx * 0.13 * s, top + (sx > 0 ? 0.2 : 0.15) * s, 0); add(arm);
+        const elbow = mesh(new THREE.CapsuleGeometry(0.032 * s, 0.06 * s, 6, 12), green); elbow.rotation.z = Math.PI / 2; elbow.position.set(sx * 0.1 * s, top + (sx > 0 ? 0.16 : 0.11) * s, 0); add(elbow);
+      }
+      for (let i = 0; i < 14; i++) { const a = i * 2.4, sp = mesh(new THREE.SphereGeometry(0.01 * s, 6, 5), spike); sp.position.set(Math.cos(a) * 0.088 * s, top + (0.05 + (i / 14) * 0.2) * s, Math.sin(a) * 0.088 * s); add(sp); }
+      for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2, pt = mesh(new THREE.SphereGeometry(0.03 * s, 10, 8), softMat(0xff7ab8)); pt.position.set(Math.cos(a) * 0.04 * s, top + 0.34 * s, Math.sin(a) * 0.04 * s); add(pt); }
+      break;
+    }
+    case 'owl': {
+      // A sleepy purple night owl sitting on your head, with a moon on its belly.
+      const fur = softMat(0x5a4a8a), pale = softMat(0xd8c8f0);
+      const o = new THREE.Group(); o.position.y = top + 0.11 * s; add(o);
+      const bd = mesh(new THREE.SphereGeometry(0.14 * s, 24, 16), fur, ol); bd.scale.y = 1.1; o.add(bd);
+      for (const sx of [-1, 1]) {
+        const disc = mesh(new THREE.SphereGeometry(0.055 * s, 16, 10), pale); disc.scale.z = 0.4; disc.position.set(sx * 0.052 * s, 0.05 * s, 0.11 * s); o.add(disc);
+        const lid = mesh(new THREE.TorusGeometry(0.026 * s, 0.007 * s, 6, 14, Math.PI), softMat(0x1d1630)); lid.rotation.z = Math.PI; lid.position.set(sx * 0.052 * s, 0.055 * s, 0.135 * s); o.add(lid);
+        const tuft = mesh(new THREE.ConeGeometry(0.035 * s, 0.1 * s, 8), fur, ol * 0.7); tuft.position.set(sx * 0.09 * s, 0.15 * s, 0); tuft.rotation.z = -sx * 0.5; o.add(tuft);
+        const wing = mesh(new THREE.SphereGeometry(0.08 * s, 14, 10), softMat(0x43366e), ol * 0.7); wing.scale.set(0.35, 1.2, 0.8); wing.position.set(sx * 0.135 * s, -0.02 * s, 0); o.add(wing);
+      }
+      const beak = mesh(new THREE.ConeGeometry(0.018 * s, 0.045 * s, 8), softMat(0xe8a33d)); beak.rotation.x = Math.PI * 0.85; beak.position.set(0, 0.02 * s, 0.14 * s); o.add(beak);
+      const moon = mesh(new THREE.TorusGeometry(0.03 * s, 0.012 * s, 8, 18, Math.PI * 1.2), softMat(0xfff0a8)); moon.position.set(0, -0.05 * s, 0.135 * s); moon.rotation.z = Math.PI * 0.9; o.add(moon);
+      break;
+    }
+    case 'dragon': {
+      // A baby dragon hatching out of a striped egg.
+      const shell = mesh(new THREE.SphereGeometry(0.15 * s, 28, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), softMat(0xffffff, { map: stripeTexture('#ffe9c9', '#f0a080', 6), side: THREE.DoubleSide }), ol); shell.position.y = top + 0.1 * s; add(shell);
+      for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2, z = mesh(new THREE.ConeGeometry(0.04 * s, 0.06 * s, 3), softMat(0xffe9c9)); z.position.set(Math.cos(a) * 0.142 * s, top + 0.12 * s, Math.sin(a) * 0.142 * s); add(z); }
+      const teal = softMat(0x2aa89a), horn = softMat(0xfff0c8);
+      const hd = mesh(new THREE.SphereGeometry(0.1 * s, 20, 14), teal, ol); hd.position.y = top + 0.2 * s; add(hd);
+      const sn = mesh(new THREE.SphereGeometry(0.06 * s, 16, 12), softMat(0x8fe0d0)); sn.scale.set(1.1, 0.75, 1); sn.position.set(0, top + 0.17 * s, 0.08 * s); add(sn);
+      for (const sx of [-1, 1]) {
+        const e = mesh(new THREE.SphereGeometry(0.02 * s, 12, 8), softMat(0x14101c, { clearcoat: 1 })); e.position.set(sx * 0.05 * s, top + 0.23 * s, 0.085 * s); add(e);
+        const h2 = mesh(new THREE.ConeGeometry(0.02 * s, 0.08 * s, 8), horn); h2.position.set(sx * 0.05 * s, top + 0.31 * s, -0.02 * s); h2.rotation.z = -sx * 0.3; add(h2);
+        const w = mesh(new THREE.ConeGeometry(0.06 * s, 0.14 * s, 3), softMat(0xf0a040), ol * 0.6); w.scale.z = 0.25; w.position.set(sx * 0.16 * s, top + 0.2 * s, -0.04 * s); w.rotation.z = -sx * 0.9; add(w);
       }
       break;
     }

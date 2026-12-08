@@ -279,4 +279,8 @@ export function pollInput() {
 
 export function allDevices(): Device[] { return [...devices.values()]; }
 export function device(id: string): Device | undefined { return devices.get(id); }
-export function namesHeld() { return tabHeld; }
+// Names over heads: while the names button is held, or all the time (a setting).
+let namesAlways = localStorage.getItem('kp-names') === 'always';
+export function namesOn() { return namesAlways; }
+export function toggleNames() { namesAlways = !namesAlways; localStorage.setItem('kp-names', namesAlways ? 'always' : 'hold'); }
+export function namesHeld() { return tabHeld || namesAlways; }

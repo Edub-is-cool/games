@@ -1,6 +1,6 @@
 // Menus: title, lobby (join, match settings, bots), pause, results, controls, settings.
 // Everything works with a controller alone, a keyboard, or the mouse.
-import { allDevices, Device, setLayout, PAD_LAYOUTS, LAYOUT_NAMES, BUTTON_NAMES, PadLayout, KEY_ACTIONS, KbId, KeyAction, bindKey, captureKey, keyOf, resetKeys } from './input';
+import { allDevices, Device, setLayout, PAD_LAYOUTS, LAYOUT_NAMES, BUTTON_NAMES, PadLayout, KEY_ACTIONS, KbId, KeyAction, bindKey, captureKey, keyOf, resetKeys, namesOn, toggleNames } from './input';
 import { isRoyalName } from './fighter';
 import { Match, MatchConfig, Mode, RosterEntry, TEAM_COLORS, TEAM_NAMES, esc } from './game';
 import { Renderer, Quality } from './render';
@@ -469,6 +469,7 @@ export class UI {
         sfx.click(); this.renderSettings();
         break;
       }
+      case 'names': toggleNames(); sfx.click(); this.renderSettings(); this.renderPause(); break;
       case 'sim': el.blur(); this.match?.sim(); break;
       case 'resume': this.closePause(); break;
       case 'restart': this.closePause(); this.startMatch(this.lastRoster); break;
@@ -591,11 +592,11 @@ export class UI {
   }
   private renderAchievements() {
     const a = this.accounts.acct, have = this.accounts.achievements();
-    const box = (icon: string, name: string, how: string, reward: string, got: boolean, p?: [number, number]) => `<div class="stat-box ach${got ? ' got' : ''}"><div class="stat-title">${got ? '✅' : '🔒'} ${icon} ${name}</div><div>${how}</div><div><b>Unlocks: ${reward}</b></div>${p && !got ? `<div class="bar"><i style="width:${Math.min(100, (100 * p[0]) / p[1])}%"></i></div><small>${Math.min(p[0], p[1])} / ${p[1]}</small>` : ''}</div>`;
+    const box = (icon: string, name: string, how: string, reward: string, got: boolean) => `<div class="stat-box ach${got ? ' got' : ''}"><div class="stat-title">${got ? '✅' : '🔒'} ${icon} ${name}</div><div>${got ? how : 'How to get it: ???'}</div><div><b>Unlocks: ${reward}</b></div></div>`;
     this.panels.achievements.innerHTML = `<h2>Achievements</h2><div>${have.length} of ${ACHIEVEMENT_IDS.length} earned</div>
       ${a ? '' : '<p>Make an account on the Friends screen: achievements that count things need one.</p>'}
-      <div class="stat-grid">${ACHIEVEMENT_IDS.map((id) => { const x = ACHIEVEMENTS[id]; return box(x.icon, x.name, x.how, x.reward, have.includes(id), a ? x.progress?.(a, ARENAS.length) : undefined); }).join('')}
-      ${box('🌟', 'Completionist', 'Earn every achievement', badges(['completionist']) + ' tag: rainbow chat and a rainbow trail', hasAll(have), [have.length, ACHIEVEMENT_IDS.length])}</div>
+      <div class="stat-grid">${ACHIEVEMENT_IDS.map((id) => { const x = ACHIEVEMENTS[id]; return box(x.icon, x.name, x.how, x.reward, have.includes(id)); }).join('')}
+      ${box('🌟', 'Completionist', 'Earn every achievement', badges(['completionist']) + ' tag: rainbow chat and a rainbow trail', hasAll(have))}</div>
       <button class="ui-clickable back-btn" data-act="back">◀ Back</button>`;
     this.focus.achievements.draw();
   }
@@ -1390,11 +1391,13 @@ export class UI {
   private renderPause() {
     const skip = this.canSkipRounds() && !!this.match?.canSkip(), sk = this.el('pause-skip');
     sk.classList.toggle('hidden', !skip); sk.classList.toggle('disabled', !skip);
+    this.el('pause-names').textContent = `Show names: ${namesOn() ? 'Always' : 'Hold button'}`;
     const q = this.el('pause-quality'); if (q) q.textContent = `Graphics: ${cap(this.r.quality)}`;
     const s = this.el('pause-sound'); if (s) s.textContent = `Sound effects: ${sfxOn() ? 'On' : 'Off'}`;
   }
 
   private renderSettings() {
+    this.el('set-names').textContent = `Show names: ${namesOn() ? 'Always' : 'Hold button'}`;
     this.el('set-quality').textContent = `Graphics: ${cap(this.r.quality)}`;
     this.el('set-sound').textContent = `Sound effects: ${sfxOn() ? 'On' : 'Off'}`;
     // Controllers: set each one's type by hand (Xbox / PlayStation / Switch); remembered per controller.

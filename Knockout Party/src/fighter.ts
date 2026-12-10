@@ -47,6 +47,8 @@ const q4 = (q: { x: number; y: number; z: number; w: number }) => new THREE.Quat
 const UP = new THREE.Vector3(0, 1, 0);
 // Headbutt timing (seconds): wind-up, strike (hits count), and the whole move including recovery.
 const HB_WIND = 0.35, HB_STRIKE = 0.3, HB_END = 1.25;
+// Body slam (D-pad down): hop up, flop forward belly-first, then lie there a moment to get up.
+const SLAM_HOP = 0.22, SLAM_DIVE = 1.2, SLAM_REST = 0.6, SLAM_CD = 2.2;
 
 interface Part { rb: RAPIER.RigidBody; mesh: THREE.Object3D; mass: number; radius: number; half: number; name: string; }
 
@@ -114,6 +116,7 @@ export class Fighter {
   hbT = -1; headbuttCd = 0; // hbT: seconds into the current headbutt (-1 = not headbutting)
   headbuttHits = new Set<number>(); headbuttMomentum = 0;
   kickT = 0; kickCd = 0; kickHits = new Set<number>();
+  slamPhase = 0; slamT = 0; slamCd = 0; slamHits = new Set<number>(); slamMomentum = 0; // phase: 0 none, 1 hop, 2 dive, 3 getting up
   grounded = false;
   phase = 0;
   grabbedBy = 0;
@@ -284,6 +287,7 @@ export class Fighter {
     for (const a of this.arms) if (a.punchT > 0) pts.push(this.handPos(a));
     if (this.kickT > 0) pts.push(this.footPos(this.legs[1]));
     if (this.hbT >= HB_WIND && this.hbT < HB_WIND + HB_STRIKE) pts.push(this.headPos());
+    if (this.slamPhase === 2) pts.push(v3(this.body.rb.translation()));
     return pts;
   }
   footPos(l: Part) { return this.worldPoint(l, 0, -P.leg.top * this.s); }
@@ -314,7 +318,7 @@ export class Fighter {
     const rb = this.body.rb;
 
     this.sinceHit += dt;
-    this.jumpCd -= dt; this.headbuttCd -= dt; this.kickCd -= dt; this.climbT -= dt; this.sincePunch += dt; this.fallSafeT -= dt; this.caughtT -= dt;
+    this.jumpCd -= dt; this.headbuttCd -= dt; this.kickCd -= dt; this.slamCd -= dt; this.climbT -= dt; this.sincePunch += dt; this.fallSafeT -= dt; this.caughtT -= dt;
     this.staggerT -= dt; this.liftedT -= dt;
     if (this.koT > 0) {
       this.koT -= dt;
@@ -335,7 +339,9 @@ export class Fighter {
 
     // --- ground check: ray down from the body center, ignoring ourselves ---
     const standH = P.body.y * s;
-    const lying = inp.duck && !ko; // lie down flat (and crawl slowly)
+    if (ko) this.slamPhase = 0;
+    const slamming = this.slamPhase === 2; // diving belly-first: no standing spring, no steering
+    const lying = (inp.duck || this.slamPhase >= 2) && !ko; // lie down flat (and crawl slowly)
     const ray = new RAPIER.Ray({ x: p.x, y: p.y, z: p.z }, { x: 0, y: -1, z: 0 });
     // Things we're holding (and fighters holding us) don't count as ground: pushing off something that's
     // attached to us would lift both of us into the air.
@@ -387,7 +393,7 @@ export class Fighter {
     if (moving) this.facing.copy(move).normalize();
     const carrying = this.isHolding() ? 0.8 : 1;
     const speed = (lying ? 1.0 : inp.sprint ? 4.3 : 3.0) * Math.sqrt(s) * carrying * (this.hbT >= HB_WIND + HB_STRIKE ? 0.45 : 1);
-    if (strength > 0) {
+    if (strength > 0 && !slamming) {
       const want = moving ? move.clone().multiplyScalar(speed) : new THREE.Vector3();
       // Standing on something that moves by itself (a truck, a raft): move along with it.
       const under = hit && toi < standH + 0.45 * s ? hit.collider.parent() : null;
@@ -480,9 +486,45 @@ export class Fighter {
       if (side === 1 && this.kickT > 0) this.checkHits(ctx, foot, 0.16 * s, fv, this.kickHits, 18, 'kick');
     });
 
+    // --- body slam: hop up, then dive forward belly-first. Hits whoever the body lands on or flies into;
+    // running into it hits harder. Then you lie there a moment before getting up. ---
+    if (inp.slam && !prev.slam && this.slamCd <= 0 && this.slamPhase === 0 && this.hbT < 0 && strength > 0.5 && !inp.duck) {
+      this.slamCd = SLAM_CD; this.slamHits.clear(); this.slamT = 0;
+      this.slamMomentum = Math.max(0, v.x * this.facing.x + v.z * this.facing.z);
+      if (this.grounded) {
+        this.slamPhase = 1;
+        rb.applyImpulse({ x: this.facing.x * M * 1.6, y: M * 4.6 * Math.sqrt(s), z: this.facing.z * M * 1.6 }, true);
+        this.jumpCd = 0.45;
+      } else {
+        this.slamPhase = 1; this.slamT = SLAM_HOP; // already in the air: straight into the dive
+      }
+    }
+    if (this.slamPhase > 0) {
+      const before = this.slamT;
+      this.slamT += dt;
+      if (this.slamPhase === 1 && this.slamT >= SLAM_HOP) {
+        this.slamPhase = 2; this.slamT = 0;
+        // Throw the body forward and down; the head leads.
+        rb.applyImpulse({ x: this.facing.x * M * 2.2, y: -M * 3.2, z: this.facing.z * M * 2.2 }, true);
+        this.head.rb.applyImpulse(this.facing.clone().multiplyScalar(2.5 * this.head.mass * Math.sqrt(s)), true);
+        ctx.onSwing(this);
+      } else if (this.slamPhase === 2) {
+        const bv = v3(rb.linvel());
+        if (strength > 0) {
+          const at = p.clone().addScaledVector(UP, -0.1 * s);
+          this.checkHits(ctx, at, this.body.radius + 0.12 * s, bv.lengthSq() > 1 ? bv : this.facing.clone().multiplyScalar(4), this.slamHits, 45, 'slam', 1.2);
+        }
+        // Landed (on the floor or on someone), or dove too long (off the edge): lie there, then get up.
+        const landed = before > 0.12 && (toi < 0.7 * s || (bv.y > -0.4 && toi < standH + 0.3 * s));
+        if (landed || this.slamT > SLAM_DIVE) { this.slamPhase = 3; this.slamT = 0; }
+      } else if (this.slamPhase === 3 && this.slamT >= SLAM_REST) {
+        this.slamPhase = 0;
+      }
+    }
+
     // --- headbutt: wind up (lean back), lunge head-first, then recover. No punching or another
     // headbutt until it's over, so it can't be spammed. ---
-    if (inp.headbutt && !prev.headbutt && this.headbuttCd <= 0 && this.hbT < 0 && strength > 0.5) {
+    if (inp.headbutt && !prev.headbutt && this.headbuttCd <= 0 && this.hbT < 0 && this.slamPhase === 0 && strength > 0.5) {
       this.hbT = 0; this.headbuttCd = HB_END + 0.25; this.headbuttHits.clear();
       this.headbuttMomentum = Math.max(0, v.x * this.facing.x + v.z * this.facing.z); // run into it for a harder hit
       this.head.rb.applyImpulse(this.facing.clone().multiplyScalar(-1.6 * this.head.mass * Math.sqrt(s)), true); // pull the head back
@@ -658,7 +700,7 @@ export class Fighter {
     return best;
   }
 
-  private checkHits(ctx: FighterContext, at: THREE.Vector3, r: number, vel: THREE.Vector3, already: Set<number>, base: number, kind: 'punch' | 'head' | 'kick', minSpeed = 3) {
+  private checkHits(ctx: FighterContext, at: THREE.Vector3, r: number, vel: THREE.Vector3, already: Set<number>, base: number, kind: 'punch' | 'head' | 'kick' | 'slam', minSpeed = 3) {
     const speed = vel.length();
     if (speed < minSpeed) return;
     for (const o of ctx.fighters) {
@@ -670,11 +712,12 @@ export class Fighter {
           const friendly = o.team === this.team && !ctx.friendlyFire;
           // A headbutt's power comes from how fast you were moving into it: standing ≈ 2/3 of a KO, sprinting
           // into someone's head (or holding them with both hands) = one-hit KO. Other hits scale with fist/foot speed.
-          const power = kind === 'head' ? THREE.MathUtils.clamp(0.9 + (this.headbuttMomentum / 4.3) * 0.6, 0.9, 1.5) : Math.min(1.5, Math.max(0.5, speed / 9));
+          const power = kind === 'head' ? THREE.MathUtils.clamp(0.9 + (this.headbuttMomentum / 4.3) * 0.6, 0.9, 1.5) :
+            kind === 'slam' ? THREE.MathUtils.clamp(0.8 + (this.slamMomentum / 4.3) * 0.6, 0.8, 1.4) : Math.min(1.5, Math.max(0.5, speed / 9));
           const dir = vel.clone().normalize();
           dir.y = Math.max(dir.y, 0.15);
           // Knockback: enough to stagger and wobble, not enough to launch people across the map.
-          const kb = (kind === 'kick' ? 4 : kind === 'head' ? (this.superHeadbutt ? 9 : 3) : 2.3) * power * this.power * (friendly ? 0.4 : 1);
+          const kb = (kind === 'kick' || kind === 'slam' ? 4 : kind === 'head' ? (this.superHeadbutt ? 9 : 3) : 2.3) * power * this.power * (friendly ? 0.4 : 1);
           o.applyImpulseAll(dir.clone().normalize().multiplyScalar(kb * 0.28));
           part.rb.applyImpulse(dir.multiplyScalar(kb * part.mass * 0.45), true);
           let ko = false;
@@ -709,6 +752,7 @@ export class Fighter {
     this.koCount++;
     this.showWear(); // one more mark on the clay
     this.hbT = -1;
+    this.slamPhase = 0;
     this.daze = 0;
     for (const a of this.arms) this.release(a, false);
   }

@@ -50,7 +50,7 @@ export class Bot {
 
   update(dt: number, fighters: Fighter[], arena: ArenaInstance) {
     const f = this.f, inp = f.input, T = TUNING[this.diff];
-    inp.jump = false; inp.headbutt = false; inp.kick = false; inp.duck = false;
+    inp.jump = false; inp.headbutt = false; inp.kick = false; inp.duck = false; inp.slam = false;
     if (!f.alive) return;
     // Forget a target that's out of the round (its physics bodies may already be gone).
     if (this.target && (!this.target.alive || this.target.removed)) this.target = null;
@@ -75,6 +75,16 @@ export class Bot {
       }
     }
     if (f.isKO()) { inp.armL = inp.armR = false; inp.moveX = inp.moveY = 0; return; }
+    // Standing on something that's about to fall (Lost & Found): run for the nearest safe thing and jump over to it.
+    const esc = arena.escape?.(f.pos());
+    if (esc) {
+      const me0 = f.pos(), d = esc.to.clone().sub(me0).setY(0);
+      if (d.lengthSq() > 0.01) d.normalize();
+      inp.moveX = d.x; inp.moveY = -d.z; inp.sprint = true;
+      inp.armL = inp.armR = false; inp.lift = false;
+      if (f.grounded && (esc.edge < 0.9 || esc.falling)) inp.jump = true;
+      return;
+    }
 
     // Something low is about to sweep over (Rush Hour's road signs): lie flat. Dumber bots sometimes forget.
     const duckId = arena.duckNow?.(me) ?? 0;
@@ -209,7 +219,8 @@ export class Bot {
           this.punchT -= dt;
           if (this.punchT <= 0) {
             this.punchT = (T.punchGap * 0.8 / this.boost) * (0.7 + Math.random() * 0.6);
-            if (Math.random() < 0.35) inp.kick = true;
+            if (T.headbutt > 0 && Math.random() < 0.12) inp.slam = true; // flop onto them (not easy bots)
+            else if (Math.random() < 0.35) inp.kick = true;
             else if (Math.random() < 0.5) inp.armL = !inp.armL; else inp.armR = !inp.armR;
           } else if (this.punchT < T.punchGap * 0.4) { inp.armL = false; inp.armR = false; }
         } else {
@@ -217,6 +228,7 @@ export class Bot {
           if (this.punchT <= 0) {
             this.punchT = (T.punchGap / this.boost) * (0.7 + Math.random() * 0.6);
             if (Math.random() < T.headbutt) inp.headbutt = true;
+            else if (Math.random() < T.headbutt * 0.4) inp.slam = true;
             else if (Math.random() < (arena.diggable ? 0.55 : 0.15)) inp.kick = true; // on Snow Spleef, kicking breaks the floor under them
             else if (Math.random() < 0.5) inp.armL = !inp.armL; else inp.armR = !inp.armR;
             if (Math.random() < T.grabChance * 0.2) { this.plan = 'grab'; this.planT = 0; }

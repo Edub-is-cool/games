@@ -19,6 +19,7 @@ export interface ArenaInstance {
   state?: unknown;           // arena internals, for debugging from the console
   movers?: THREE.Object3D[]; // things the host moves that online players need to see in the same place (sharks)
   indoor?: boolean;
+  escape?(p: THREE.Vector3): { to: THREE.Vector3; edge: number; falling: boolean } | null; // the ground under p is about to fall: where to jump (Lost & Found)
   climbOut?: boolean; // bots that end up below the floor (subway tracks, outside the boxing ring) climb back up
   floorY?: number;    // height of the main floor (the boxing ring is raised)
   cameraDir?: THREE.Vector3; // which way the camera looks from (default: from the front, above)
@@ -35,6 +36,7 @@ export interface ArenaFx {
   shake(n: number): void;
   hazardHit(f: Fighter, at: THREE.Vector3): void;
   announce(text: string): void;
+  feed(text: string): void; // a small kill-feed line (knockouts by the map), not a big alert
   splash(at: THREE.Vector3, big: boolean): void;
   burst(at: THREE.Vector3, color: number, n: number): void;
   eliminate(f: Fighter, how: string): void;
@@ -1555,7 +1557,7 @@ const subway: ArenaDef = {
                 if (!f.isKO()) f.knockOut(3); // already knocked out? the train just throws you (your knockout timer keeps going)
                 const towardPlatform = -Math.sign(tr.z);
                 f.applyImpulseAll(new THREE.Vector3(tr.dir * tr.speed * 0.3, 8, towardPlatform * 7));
-                fx.announce(`🚇 ${f.name} got hit by a train!`);
+                fx.feed(`🚇 ${f.name} got hit by a train!`);
               }
             }
             if (Math.abs(tr.x) > L / 2 + TRAIN / 2 + 30) { tr.state = 'idle'; tr.hit.clear(); tr.passes++; tr.timer = Math.max(2.5, 8 - tr.passes * 0.5); tr.x = -200; }
@@ -2313,7 +2315,7 @@ const highway: ArenaDef = {
               fx.burst(hp.clone(), 0xffffff, 14); fx.shake(0.5); fx.sound('crush');
               f.knockOut(2.5);
               f.applyImpulseAll(tmp.set(-11, 4, (Math.random() - 0.5) * 3));
-              fx.announce(`🪧 ${f.name} got smacked by a sign!`);
+              fx.feed(`🪧 ${f.name} got smacked by a sign!`);
             }
           }
           for (const pr of b.props) {
@@ -2622,6 +2624,37 @@ const junk: ArenaDef = {
       movers: [anchorG, ...pool.map((o) => o.mesh)],
       id: 'junk', name: 'Lost & Found', killY: -14, center: new THREE.Vector3(0, 0, 0), props: b.props,
       spawns, edgeDist, state: { pool },
+      escape: (p) => {
+        // What are we standing on, and is it about to go (shaking, falling, or the middle rock about to sink)?
+        let edge = 0, doomed = false, falling = false, cur: Obj | null = null;
+        const onA = 3.2 - Math.hypot(p.x, p.z);
+        if (onA > -0.3 && p.y > anchorY - 0.2 && p.y < anchorY + 3.5) { edge = onA; doomed = lastRt > 34; falling = lastRt > 40; }
+        else {
+          for (const o of pool) if (o.active) {
+            const top = o.pos.y + o.sh.top;
+            if (p.y > top - 0.6 && p.y < top + 3 && inside(o, p) > -0.3) { cur = o; break; }
+          }
+          if (!cur) return null; // in the air: nothing to do
+          edge = inside(cur, p); falling = cur.fallV > 0; doomed = falling || cur.life < 4;
+        }
+        if (!doomed) return null;
+        // The nearest thing that will stay up a while, not much higher than us.
+        let best: THREE.Vector3 | null = null, bestD = 1e9;
+        for (const o of pool) {
+          if (!o.active || o === cur || o.fallV > 0 || o.life < 6 || o.grow < 1) continue;
+          const top = o.pos.y + o.sh.top;
+          if (top > p.y + 1.6) continue;
+          const d = Math.hypot(o.pos.x - p.x, o.pos.z - p.z) - pickSize(o);
+          if (d < bestD) { bestD = d; best = new THREE.Vector3(o.pos.x, top, o.pos.z); }
+        }
+        if (!best) return null;
+        // How far we still have to run toward it before our own ground ends (jump there).
+        const dir = best.clone().sub(p).setY(0).normalize();
+        const on = (q: THREE.Vector3) => (cur ? inside(cur, q) : 3.2 - Math.hypot(q.x, q.z));
+        edge = 0;
+        while (edge < 6 && on(p.clone().addScaledVector(dir, edge + 0.2)) > 0) edge += 0.2;
+        return { to: best, edge, falling };
+      },
       outMsg: (v, by) => (by ? `${by} sent ${v} into the void!` : `${v} fell into the void!`),
       update(dt, t, fighters, fx) {
         if (!fighters.length) { for (const o of pool) o.inner.scale.setScalar(1); return; } // online players just mirror the host

@@ -7,6 +7,7 @@
 //   B (hold)    lie down
 //   LB / RB     left / right arm: tap = punch, hold = grab   (Switch L / R)
 //   X           headbutt      RT        kick         left-stick click  duck
+//   D-pad down  body slam
 //   LT (hold)   show names over heads (Switch ZL)
 //   Start       pause menu (Switch +)
 
@@ -21,6 +22,7 @@ export interface FighterInput {
   headbutt: boolean;
   kick: boolean;
   duck: boolean;
+  slam: boolean; // body slam (D-pad down)
 }
 
 export interface MenuInput {
@@ -30,7 +32,7 @@ export interface MenuInput {
 }
 
 export function emptyInput(): FighterInput {
-  return { moveX: 0, moveY: 0, jump: false, sprint: false, lift: false, armL: false, armR: false, headbutt: false, kick: false, duck: false };
+  return { moveX: 0, moveY: 0, jump: false, sprint: false, lift: false, armL: false, armR: false, headbutt: false, kick: false, duck: false, slam: false };
 }
 
 export interface Device {
@@ -53,17 +55,65 @@ export interface Device {
 export type PadLayout = 'xbox' | 'playstation' | 'switch';
 export const PAD_LAYOUTS: PadLayout[] = ['xbox', 'playstation', 'switch'];
 export const LAYOUT_NAMES: Record<PadLayout, string> = { xbox: 'Xbox', playstation: 'PlayStation', switch: 'Switch' };
-// Standard Gamepad API button numbers: 0 bottom, 1 right, 2 left, 3 top.
-const FACE: Record<PadLayout, { jump: number; lie: number; headbutt: number; lift: number }> = {
-  xbox: { jump: 0, lie: 1, headbutt: 2, lift: 3 },
-  playstation: { jump: 0, lie: 1, headbutt: 2, lift: 3 },
-  switch: { jump: 0, lie: 1, headbutt: 2, lift: 3 }, // Switch: B jumps/sprints, A lies down, Y headbutts, X lifts
-};
 export const BUTTON_NAMES: Record<PadLayout, Record<string, string>> = {
   xbox: { jump: 'A', lie: 'B', headbutt: 'X', lift: 'Y', armL: 'LB', armR: 'RB', kick: 'RT', names: 'LT', duck: 'L-stick click', pause: 'Start', select: 'View', confirm: 'A', back: 'B' },
   playstation: { jump: '✕', lie: '○', headbutt: '□', lift: '△', armL: 'L1', armR: 'R1', kick: 'R2', names: 'L2', duck: 'L3', pause: 'Options', select: 'Create', confirm: '✕', back: '○' },
   switch: { jump: 'B', lie: 'A', headbutt: 'Y', lift: 'X', armL: 'L', armR: 'R', kick: 'ZR', names: 'ZL', duck: 'L-stick click', pause: '+', select: '−', confirm: 'A', back: 'B' },
 };
+
+// Which button number does what. Most controllers use the browser's "standard" numbering (by position:
+// 0 bottom, 1 right, 2 left, 3 top). Some (8BitDo in D-input / Mac mode, and other non-standard pads) number
+// their buttons differently, so they get their own map; players can also set every button by hand
+// (Settings → Controllers → Set buttons, saved per controller name in localStorage `kp-pad-maps`).
+export type PadAction = 'jump' | 'lie' | 'headbutt' | 'lift' | 'armL' | 'armR' | 'kick' | 'names' | 'duck' | 'slam' | 'select' | 'pause';
+export type PadMap = Record<PadAction, number>; // a button number; slam -1 = D-pad down
+export const PAD_ACTIONS: [PadAction, string][] = [['jump', 'Jump / climb / sprint'], ['lie', 'Lie down'], ['headbutt', 'Headbutt'], ['lift', 'Lift'],
+  ['armL', 'Left arm'], ['armR', 'Right arm'], ['kick', 'Kick'], ['names', 'Show names'], ['duck', 'Lie down (stick click)'], ['slam', 'Body slam'], ['select', 'Select / change controller type'], ['pause', 'Pause']];
+const STANDARD_MAP: PadMap = { jump: 0, lie: 1, headbutt: 2, lift: 3, armL: 4, armR: 5, names: 6, kick: 7, select: 8, pause: 9, duck: 10, slam: -1 };
+// 8BitDo controllers in D-input mode (and many generic pads the browser can't map): B1 bottom, B0 right, B4 left, B3 top,
+// L/R on 6/7, ZL/ZR on 8/9, select/start on 10/11, stick click on 13, D-pad on a hat axis.
+const RAW_8BITDO_MAP: PadMap = { jump: 1, lie: 0, headbutt: 4, lift: 3, armL: 6, armR: 7, names: 8, kick: 9, select: 10, pause: 11, duck: 13, slam: -1 };
+const savedMaps: Record<string, PadMap> = (() => { try { return JSON.parse(localStorage.getItem('kp-pad-maps') || '{}'); } catch { return {}; } })();
+const is8BitDo = (n: string) => /8bitdo|2dc8/i.test(n);
+// Controllers with a D-pad instead of a left stick (the first 8BitDo Lite, Zero, SNES-style pads): the D-pad moves you.
+const stickless = (n: string) => /8bitdo (lite|zero)(?! ?(2|se))|snes|n30|sn30(?! ?pro)/i.test(n);
+function padMapFor(p: Gamepad): PadMap {
+  const saved = savedMaps[p.id];
+  if (saved) return { ...STANDARD_MAP, ...saved };
+  if (p.mapping !== 'standard' && is8BitDo(p.id)) return RAW_8BITDO_MAP;
+  return STANDARD_MAP;
+}
+export function padMapOf(devId: string): PadMap {
+  const p = (navigator.getGamepads ? [...navigator.getGamepads()] : []).find((g) => g && 'pad:' + g.index === devId);
+  return p ? { ...padMapFor(p) } : { ...STANDARD_MAP };
+}
+export function hasCustomMap(name: string) { return !!savedMaps[name]; }
+export function setPadMap(name: string, map: PadMap | null) {
+  if (map) savedMaps[name] = map; else delete savedMaps[name];
+  localStorage.setItem('kp-pad-maps', JSON.stringify(savedMaps));
+}
+// Settings asks for "the next button pressed on this controller" while setting buttons.
+let padCapture: { id: string; cb: (button: number) => void } | null = null;
+export function capturePadButton(devId: string | null, cb?: (button: number) => void) { padCapture = devId && cb ? { id: devId, cb } : null; }
+export const padCapturing = () => !!padCapture;
+
+// D-pad as booleans: standard pads use buttons 12-15; others usually report a hat switch on an axis
+// (-1 up, going clockwise in steps of 2/7; above 1 = not pressed).
+function readDpad(p: Gamepad) {
+  const b = (n: number) => !!p.buttons[n]?.pressed;
+  const d = { up: false, down: false, left: false, right: false };
+  if (p.mapping === 'standard') { d.up = b(12); d.down = b(13); d.left = b(14); d.right = b(15); return d; }
+  const v = p.axes[9]; // Chrome puts the hat switch on axis 9
+  if (v !== undefined && Math.abs(v) <= 1.05) {
+    const step = Math.round((v + 1) / (2 / 7));
+    if (step >= 0 && step <= 7) {
+      d.up = step === 0 || step === 1 || step === 7; d.right = step >= 1 && step <= 3; d.down = step >= 3 && step <= 5; d.left = step >= 5 && step <= 7;
+      return d;
+    }
+  }
+  if (p.buttons.length > 15 && is8BitDo(p.id) === false) { d.up = b(12); d.down = b(13); d.left = b(14); d.right = b(15); }
+  return d;
+}
 
 const savedLayouts: Record<string, PadLayout> = JSON.parse(localStorage.getItem('kp-pad-layouts') || '{}');
 
@@ -77,7 +127,7 @@ const isSwitchName = (n: string) => ['pro controller', 'switch', 'joy-con', 'joy
 
 function detectLayout(name: string): PadLayout {
   const n = name.toLowerCase();
-  if (isSwitchName(n)) return 'switch';
+  if (isSwitchName(n) || /8bitdo (lite|zero|sn30|n30)/.test(n)) return 'switch'; // Nintendo-style labels
   if (n.includes('dualsense') || n.includes('dualshock') || n.includes('playstation') || n.includes('054c')) return 'playstation';
   return 'xbox';
 }
@@ -114,6 +164,7 @@ window.addEventListener('contextmenu', (e) => e.preventDefault());
 
 const devices = new Map<string, Device>();
 const prevButtons = new Map<string, boolean[]>();
+const prevPad = new Map<string, { up: boolean; down: boolean; left: boolean; right: boolean }>();
 
 function makeDevice(id: string, label: string): Device {
   return {
@@ -144,14 +195,14 @@ function padLabel(name: string) {
 // Keyboard layouts. kb1 = WASD side (mouse buttons also work as arms), kb2 = arrows side.
 // These are the defaults; players can change them in Settings (saved in localStorage `kp-keys`).
 export type KbId = 'kb1' | 'kb2';
-export type KeyAction = 'up' | 'down' | 'left' | 'right' | 'jump' | 'sprint' | 'lift' | 'armL' | 'armR' | 'headbutt' | 'kick' | 'duck' | 'names' | 'pause';
+export type KeyAction = 'up' | 'down' | 'left' | 'right' | 'jump' | 'sprint' | 'lift' | 'armL' | 'armR' | 'headbutt' | 'kick' | 'slam' | 'duck' | 'names' | 'pause';
 export const KEY_ACTIONS: [KeyAction, string][] = [['up', 'Move up'], ['down', 'Move down'], ['left', 'Move left'], ['right', 'Move right'], ['jump', 'Jump / climb'], ['sprint', 'Sprint'],
-  ['armL', 'Left arm'], ['armR', 'Right arm'], ['lift', 'Lift'], ['headbutt', 'Headbutt'], ['kick', 'Kick'], ['duck', 'Lie down'], ['names', 'Show names'], ['pause', 'Pause']];
+  ['armL', 'Left arm'], ['armR', 'Right arm'], ['lift', 'Lift'], ['headbutt', 'Headbutt'], ['kick', 'Kick'], ['slam', 'Body slam'], ['duck', 'Lie down'], ['names', 'Show names'], ['pause', 'Pause']];
 const KB: Record<KbId, Record<KeyAction, string>> = {
   kb1: { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', jump: 'Space', sprint: 'ShiftLeft', lift: 'KeyR',
-    armL: 'KeyQ', armR: 'KeyE', headbutt: 'KeyF', kick: 'KeyC', duck: 'ControlLeft', names: 'Tab', pause: 'Escape' },
+    armL: 'KeyQ', armR: 'KeyE', headbutt: 'KeyF', kick: 'KeyC', slam: 'KeyV', duck: 'ControlLeft', names: 'Tab', pause: 'Escape' },
   kb2: { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', jump: 'Slash', sprint: 'ShiftRight', lift: 'KeyP',
-    armL: 'Comma', armR: 'Period', headbutt: 'KeyL', kick: 'KeyK', duck: 'ControlRight', names: 'Quote', pause: 'Backspace' },
+    armL: 'Comma', armR: 'Period', headbutt: 'KeyL', kick: 'KeyK', slam: 'Semicolon', duck: 'ControlRight', names: 'Quote', pause: 'Backspace' },
 };
 // Menus always use the default keys, so changing your keys can never lock you out of them.
 const MENU_KB = {
@@ -199,7 +250,7 @@ function pollKeyboard(id: KbId) {
   i.jump = k(m.jump); i.sprint = k(m.sprint) || k(m.jump); i.lift = k(m.lift); // hold jump to sprint too
   i.armL = k(m.armL) || (id === 'kb1' && (mouse.left || mouse.tapL));
   i.armR = k(m.armR) || (id === 'kb1' && (mouse.right || mouse.tapR));
-  i.headbutt = k(m.headbutt); i.kick = k(m.kick); i.duck = k(m.duck);
+  i.headbutt = k(m.headbutt); i.kick = k(m.kick); i.duck = k(m.duck); i.slam = k(m.slam);
   d.names = k(m.names);
   const now: Record<string, boolean> = {
     up: k(def.up), down: k(def.down), left: k(def.left), right: k(def.right),
@@ -229,38 +280,55 @@ function pollPads() {
     const d = getDevice(id, padLabel(p.id));
     if (d.padName !== p.id || !d.layout) { d.padName = p.id; d.layout = savedLayouts[p.id] ?? detectLayout(p.id); }
     d.label = LAYOUT_NAMES[d.layout] + ' controller';
-    const F = FACE[d.layout];
-    const b = (n: number) => !!p.buttons[n]?.pressed;
-    const bv = (n: number) => p.buttons[n]?.value ?? 0;
-    const ax = dz(p.axes[0] ?? 0), ay = dz(p.axes[1] ?? 0);
+    const M = padMapFor(p);
+    const b = (n: number) => n >= 0 && !!p.buttons[n]?.pressed;
+    const bv = (n: number) => (n >= 0 ? p.buttons[n]?.value ?? 0 : 0);
+    const pad = readDpad(p);
+    const now = p.buttons.map((x) => x.pressed);
+    // First time we see this controller: don't treat buttons it's already holding as new presses.
+    if (!prevButtons.has(id)) prevButtons.set(id, now);
+    const prev = prevButtons.get(id)!;
+    const edge = (n: number) => n >= 0 && !!now[n] && !prev[n];
+    // Setting buttons in Settings: the next new press is the answer, and nothing else happens.
+    if (padCapture && padCapture.id === id) {
+      const hit = now.findIndex((x, n) => x && !prev[n]);
+      prevButtons.set(id, now);
+      d.input = emptyInput(); d.menu = { up: false, down: false, left: false, right: false, confirm: false, back: false, start: false, x: false, y: false };
+      d.pause = d.select = d.anyPressed = false; d.dpad = { up: false, down: false, left: false, right: false };
+      if (hit >= 0) { const cb = padCapture.cb; padCapture = null; cb(hit); }
+      continue;
+    }
+    let ax = dz(p.axes[0] ?? 0), ay = dz(p.axes[1] ?? 0);
+    const noStick = stickless(p.id);
+    if (noStick && !ax && !ay) { ax = (pad.right ? 1 : 0) - (pad.left ? 1 : 0); ay = (pad.down ? 1 : 0) - (pad.up ? 1 : 0); } // D-pad moves
     const len = Math.hypot(ax, ay);
     const i = d.input;
     i.moveX = len > 1 ? ax / len : ax;
     i.moveY = len > 1 ? -ay / len : -ay;
     // Bottom button: tap = jump, hold while moving = sprint, hold while holding on = climb. Right button: hold = lie down.
-    i.jump = b(F.jump); i.sprint = b(F.jump); i.headbutt = b(F.headbutt); i.lift = b(F.lift);
-    i.armL = b(4); i.armR = b(5); i.kick = b(7) || bv(7) > 0.4; i.duck = b(F.lie) || b(10);
-    d.names = b(6) || bv(6) > 0.4;
-    const now = p.buttons.map((x) => x.pressed);
-    // First time we see this controller: don't treat buttons it's already holding as new presses.
-    if (!prevButtons.has(id)) prevButtons.set(id, now);
-    const prev = prevButtons.get(id)!;
-    const edge = (n: number) => !!now[n] && !prev[n];
+    i.jump = b(M.jump); i.sprint = b(M.jump); i.headbutt = b(M.headbutt); i.lift = b(M.lift);
+    i.armL = b(M.armL); i.armR = b(M.armR); i.kick = b(M.kick) || bv(M.kick) > 0.4; i.duck = b(M.lie) || b(M.duck);
+    // Body slam: D-pad down, unless it's set to a button (or the D-pad moves you: then it's the select button).
+    i.slam = M.slam >= 0 ? b(M.slam) : noStick ? b(M.select) : pad.down;
+    d.names = b(M.names) || bv(M.names) > 0.4;
+    const pp = prevPad.get(id) ?? { up: false, down: false, left: false, right: false };
+    const pe = { up: pad.up && !pp.up, down: pad.down && !pp.down, left: pad.left && !pp.left, right: pad.right && !pp.right };
+    prevPad.set(id, pad);
     const latch = stickLatch.get(id) || { x: 0, y: 0 };
     const sx = Math.abs(ax) > 0.6 ? Math.sign(ax) : 0;
     const sy = Math.abs(ay) > 0.6 ? Math.sign(ay) : 0;
-    d.menu.up = edge(12) || (sy === -1 && latch.y !== -1);
-    d.menu.down = edge(13) || (sy === 1 && latch.y !== 1);
-    d.menu.left = edge(14) || (sx === -1 && latch.x !== -1);
-    d.menu.right = edge(15) || (sx === 1 && latch.x !== 1);
+    d.menu.up = pe.up || (sy === -1 && latch.y !== -1);
+    d.menu.down = pe.down || (sy === 1 && latch.y !== 1);
+    d.menu.left = pe.left || (sx === -1 && latch.x !== -1);
+    d.menu.right = pe.right || (sx === 1 && latch.x !== 1);
     stickLatch.set(id, { x: sx, y: sy });
     const sw = d.layout === 'switch';
-    d.menu.confirm = edge(sw ? 1 : 0); d.menu.back = edge(sw ? 0 : 1); d.menu.start = edge(9);
-    d.menu.x = edge(F.headbutt); d.menu.y = edge(F.lift);
-    d.pause = edge(9);
-    d.select = edge(8);
-    d.dpad = { up: edge(12), down: edge(13), left: edge(14), right: edge(15) };
-    d.anyPressed = [0, 1, 2, 3, 4, 5, 7, 9].some(edge);
+    d.menu.confirm = edge(sw ? M.lie : M.jump); d.menu.back = edge(sw ? M.jump : M.lie); d.menu.start = edge(M.pause);
+    d.menu.x = edge(M.headbutt); d.menu.y = edge(M.lift);
+    d.pause = edge(M.pause);
+    d.select = edge(M.select);
+    d.dpad = noStick ? { up: false, down: false, left: false, right: false } : pe; // stickless: the D-pad is for moving, not quick chat
+    d.anyPressed = [M.jump, M.lie, M.headbutt, M.lift, M.armL, M.armR, M.kick, M.pause].some(edge);
     prevButtons.set(id, now);
   }
   for (const id of [...devices.keys()]) {

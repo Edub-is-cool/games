@@ -1,6 +1,6 @@
 // Menus: title, lobby (join, match settings, bots), pause, results, controls, settings.
 // Everything works with a controller alone, a keyboard, or the mouse.
-import { allDevices, Device, setLayout, PAD_LAYOUTS, LAYOUT_NAMES, BUTTON_NAMES, PadLayout, KEY_ACTIONS, KbId, KeyAction, bindKey, captureKey, keyOf, resetKeys, namesOn, toggleNames } from './input';
+import { allDevices, Device, setLayout, PAD_LAYOUTS, LAYOUT_NAMES, BUTTON_NAMES, PadLayout, KEY_ACTIONS, KbId, KeyAction, bindKey, captureKey, keyOf, resetKeys, namesOn, toggleNames, PAD_ACTIONS, PadMap, padMapOf, setPadMap, hasCustomMap, capturePadButton } from './input';
 import { isRoyalName } from './fighter';
 import { Match, MatchConfig, Mode, RosterEntry, TEAM_COLORS, TEAM_NAMES, esc } from './game';
 import { Renderer, Quality } from './render';
@@ -239,6 +239,7 @@ export class UI {
     document.body.classList.toggle('in-game', s === 'game');
     if (s === 'lobby') this.renderLobby();
     if (s === 'netlobby') this.renderNetLobby();
+    if (s !== 'settings' && this.padSetup) { this.padSetup = null; capturePadButton(null); }
     if (s === 'settings') this.renderSettings();
     if (s === 'controls') this.renderControls();
     if (s === 'friends') { this.renderFriends(); this.accounts.refresh(); }
@@ -260,7 +261,7 @@ export class UI {
     if ((this.net || this.client) && !this.el('chat').classList.contains('hidden')) {
       for (const d of devs) {
         if (!d.layout) continue;
-        const q = d.dpad.up ? 'GG!' : d.dpad.right ? 'Nice one!' : d.dpad.down ? 'Oops!' : d.dpad.left ? 'Ha ha!' : '';
+        const q = d.dpad.up ? 'GG!' : d.dpad.right ? 'Nice one!' : d.dpad.left ? 'Ha ha!' : '';
         if (q && (this.screen === 'game' || this.screen === 'results')) this.sendChat(q);
       }
     }
@@ -355,7 +356,7 @@ export class UI {
         const v = (this.el('acct-restore-code') as HTMLInputElement).value;
         if (this.accounts.restore(v)) {
           this.friendMsg = 'Account loaded!';
-          const p = this.players.find((x) => x.owner), look = checkLook(this.accounts.acct?.look, this.accounts.achievements());
+          const p = this.players.find((x) => x.owner), look = checkLook(this.accounts.acct?.look, this.admin.valid ? [...ACHIEVEMENT_IDS] : this.accounts.achievements());
           if (p) { if (this.players.some((o) => o !== p && o.color === look.color)) delete look.color; Object.assign(p, look); }
         } else this.friendMsg = "That backup code didn't work.";
         this.renderFriends(); break;
@@ -469,6 +470,14 @@ export class UI {
         sfx.click(); this.renderSettings();
         break;
       }
+      case 'pad-setup': {
+        this.padSetup = { dev: el.dataset.dev!, step: 0, map: padMapOf(el.dataset.dev!) };
+        capturePadButton(this.padSetup.dev, (b) => this.padNext(b));
+        sfx.click(); this.renderSettings(); break;
+      }
+      case 'pad-skip': this.padNext(null); break;
+      case 'pad-cancel': this.padSetup = null; capturePadButton(null); sfx.click(); this.renderSettings(); break;
+      case 'pad-reset': { const dev = allDevices().find((x) => x.id === el.dataset.dev); if (dev?.padName) setPadMap(dev.padName, null); sfx.click(); this.renderSettings(); break; }
       case 'names': toggleNames(); sfx.click(); this.renderSettings(); this.renderPause(); break;
       case 'sim': el.blur(); this.match?.sim(); break;
       case 'resume': this.closePause(); break;
@@ -542,7 +551,7 @@ export class UI {
     // The first player on this computer is the account owner: they get the account's name and saved look.
     const owner = !remote && !this.players.some((p) => p.owner);
     const acct = owner ? this.accounts.acct : null;
-    const look = checkLook(remote ? remoteLook : acct?.look, this.achievementsOf(deviceId));
+    const look = checkLook(remote ? remoteLook : acct?.look, this.wardrobeOf(deviceId));
     const color = look.color !== undefined && !used.has(look.color) ? look.color : PALETTE.find((c) => !used.has(c)) ?? PALETTE[0];
     const teamCounts = [0, 1, 2, 3].map((t) => this.players.filter((p) => p.team === t).length);
     const team = teamCounts.indexOf(Math.min(...teamCounts.slice(0, Math.max(2, this.crewTeams))));
@@ -571,6 +580,12 @@ export class UI {
     this.renderLobby();
   }
 
+  // What a computer can wear: its achievements' rewards, or all of them for the developer (only the clothes:
+  // the achievements themselves and the Completionist tag still have to be earned).
+  private wardrobeOf(deviceId: string): AchievementId[] {
+    const dev = deviceId.startsWith('net:') ? this.adminPeers.has(deviceId.split(':')[1]) : this.admin.valid;
+    return dev ? [...ACHIEVEMENT_IDS] : this.achievementsOf(deviceId);
+  }
   private achievementsOf(deviceId: string): AchievementId[] { return deviceId.startsWith('net:') ? this.peerAch.get(deviceId.split(':')[1]) ?? [] : this.accounts.achievements(); }
   // Someone on this computer earned an achievement.
   private earn(id: AchievementId) {
@@ -603,7 +618,7 @@ export class UI {
 
   private cycleLook(p: LobbyPlayer, what: string, dir: number, render = true) {
     const slot = SLOTS.find((x) => x.key === what);
-    if (slot) (p as any)[slot.key] = cycle((slot.items as string[]).filter((x) => canWear(slot.key, x, this.achievementsOf(p.deviceId))), (p as any)[slot.key], dir);
+    if (slot) (p as any)[slot.key] = cycle((slot.items as string[]).filter((x) => canWear(slot.key, x, this.wardrobeOf(p.deviceId))), (p as any)[slot.key], dir);
     if (p.owner) this.accounts.saveLook(costumeOf(p));
     if (render) this.renderLobby();
   }
@@ -840,7 +855,7 @@ export class UI {
   private costumeRows(p: { [k: string]: any; slot?: number }, attrs: (k: SlotKey) => string, showSel: boolean) {
     const suit = p.suit && p.suit !== 'none';
     return SLOTS.map((sl, i) => {
-      const covered = suit && (sl.key === 'hat' || sl.key === 'outfit' || sl.key === 'bottom'); // the suit covers these
+      const covered = suit && (sl.key === 'hat' || sl.key === 'outfit' || sl.key === 'bottom' || (p.suit === 'knight' && sl.key === 'gloves')); // the suit covers these
       return `<button class="look ui-clickable${showSel && p.slot === i ? ' sel' : ''}${covered ? ' covered' : ''}" ${attrs(sl.key)}><span class="look-ic">${sl.icon}</span>${sl.names[p[sl.key] ?? 'none'] ?? '?'}</button>`;
     }).join('');
   }
@@ -878,6 +893,7 @@ export class UI {
       ['Throw', `Hold ${n.lift}, then let go of the arms`, `Hold ${k1('lift')}, let go`, `Hold ${k2('lift')}, let go`],
       ['Headbutt', n.headbutt, k1('headbutt'), k2('headbutt')],
       ['Kick', n.kick, k1('kick'), k2('kick')],
+      ['Body slam (run into it to hit harder)', 'D-pad down', k1('slam'), k2('slam')],
       ['Lie down', `Hold ${n.lie}`, k1('duck'), k2('duck')],
       ['Show names', `Hold ${n.names}`, k1('names'), k2('names')],
       ['Pause', n.pause, k1('pause'), k2('pause')],
@@ -1130,7 +1146,7 @@ export class UI {
   private saveClientLook() {
     const me = this.client && this.clientLobby?.players?.find((p: any) => p.key === `net:${this.client!.peer.id}:0`);
     if (!me || me.pick === undefined) return;
-    const look = checkLook(me, this.accounts.achievements());
+    const look = checkLook(me, this.admin.valid ? [...ACHIEVEMENT_IDS] : this.accounts.achievements());
     delete look.color;
     this.accounts.saveLook({ ...(look as Record<string, string>), ...(this.clientColor && PALETTE.includes(me.pick) ? { color: me.pick } : {}) });
   }
@@ -1188,7 +1204,7 @@ export class UI {
       const d: number[][] = [];
       for (const [id, i] of this.clientLocal) {
         const dev = devs.find((x) => x.id === id);
-        if (dev) d.push(packInput(i, this.netPaused ? { moveX: 0, moveY: 0, jump: false, sprint: false, lift: false, armL: false, armR: false, headbutt: false, kick: false, duck: false } : dev.input));
+        if (dev) d.push(packInput(i, this.netPaused ? { moveX: 0, moveY: 0, jump: false, sprint: false, lift: false, armL: false, armR: false, headbutt: false, kick: false, duck: false, slam: false } : dev.input));
       }
       if (d.length) c.send({ t: 'in', d });
       for (const dev of devs) {
@@ -1404,7 +1420,8 @@ export class UI {
     const pads = allDevices().filter((d) => d.layout);
     this.padCount = pads.length;
     this.el('set-pads').innerHTML = `<div class="stat-title">🎮 Controllers</div>` + (pads.length
-      ? pads.map((d, i) => `<div class="pad-row"><span title="${esc(d.padName ?? '')}">Controller ${i + 1} <small>${esc((d.padName ?? '').replace(/\s*\(.*$/, '').slice(0, 32))}</small></span>${this.layoutButtons(d.id)}</div>`).join('')
+      ? pads.map((d, i) => `<div class="pad-row"><span title="${esc(d.padName ?? '')}">Controller ${i + 1} <small>${esc((d.padName ?? '').replace(/\s*\(.*$/, '').slice(0, 32))}</small></span>${this.layoutButtons(d.id)}</div>` + this.padSetupRow(d)).join('') +
+        `<p class="hint">Buttons doing the wrong thing? Press Set buttons and press each button when it's asked for.</p>`
       : `<p class="hint">No controller connected. Plug one in (or pair it by Bluetooth) and press a button on it.</p>`);
     // Keyboard keys: click one, then press the new key.
     const keyBtn = (id: KbId, a: KeyAction) => { const on = this.binding === `${id}:${a}`; return `<button class="ui-clickable tiny key-btn${on ? ' on' : ''}" data-act="key-bind" data-kb="${id}" data-k="${a}">${on ? 'Press a key…' : esc(keyOf(id, a))}</button>`; };
@@ -1414,6 +1431,28 @@ export class UI {
       `<p class="hint">Click a key, then press the new one (Esc cancels). If that key is already used, the two swap. Menus and the lobby keep their normal keys, and the mouse buttons always work as the WASD player's arms.</p>
       <button class="ui-clickable tiny" data-act="keys-reset">Reset all keys</button>`);
     this.focus.settings.draw();
+  }
+  // Setting a controller's buttons by hand, one action at a time.
+  private padSetup: { dev: string; step: number; map: PadMap } | null = null;
+  private padSetupRow(d: Device) {
+    const custom = d.padName && hasCustomMap(d.padName);
+    const st = this.padSetup?.dev === d.id ? this.padSetup : null;
+    if (!st) return `<div class="pad-row"><span></span><span><button class="ui-clickable tiny" data-act="pad-setup" data-dev="${d.id}">Set buttons</button>${custom ? ` <button class="ui-clickable tiny" data-act="pad-reset" data-dev="${d.id}">Reset buttons</button>` : ''}</span></div>`;
+    const [a, label] = PAD_ACTIONS[st.step];
+    const skip = a === 'slam' ? 'Use D-pad down' : 'Skip (keep it)';
+    return `<div class="pad-row"><span><b>Press the button for: ${esc(label)}</b> <small>(${st.step + 1} of ${PAD_ACTIONS.length})</small></span><span><button class="ui-clickable tiny" data-act="pad-skip">${skip}</button> <button class="ui-clickable tiny" data-act="pad-cancel">Cancel</button></span></div>`;
+  }
+  private padNext(button: number | null) {
+    const st = this.padSetup; if (!st) return;
+    const [a] = PAD_ACTIONS[st.step];
+    if (button !== null) st.map[a] = button; else if (a === 'slam') st.map.slam = -1;
+    st.step++;
+    if (st.step >= PAD_ACTIONS.length) {
+      const dev = allDevices().find((x) => x.id === st.dev);
+      if (dev?.padName) setPadMap(dev.padName, st.map);
+      this.padSetup = null; capturePadButton(null); sfx.join();
+    } else { capturePadButton(st.dev, (b) => this.padNext(b)); sfx.click(); }
+    this.renderSettings();
   }
   private keysOpen = false;
   private binding: string | null = null; // the key being changed ("kb1:jump")

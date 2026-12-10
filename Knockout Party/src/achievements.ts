@@ -28,5 +28,5 @@ export const hasAll = (have: AchievementId[]) => ACHIEVEMENT_IDS.every((id) => h
 // Costume pieces you have to earn ("slot:item").
 export const LOCKED: Record<string, AchievementId> = {
   'face:pacifier': 'mommysboy', 'face:starry': 'untouchable', 'gloves:golden': 'heavyweight', 'hat:laurel': 'winner', 'hat:pilot': 'flyer', 'hat:sharkfin': 'fishfood',
-  'hat:cheese': 'bigcheese', 'hat:safari': 'tourist', 'outfit:armor': 'survivor', 'outfit:royalcape': 'hilltop', 'bottom:disco': 'friendly',
+  'hat:cheese': 'bigcheese', 'hat:safari': 'tourist', 'suit:knight': 'survivor', 'outfit:royalcape': 'hilltop', 'bottom:disco': 'friendly',
 };

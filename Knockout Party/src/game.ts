@@ -349,7 +349,7 @@ export class Match {
           }
         }
       }
-      if (frozen) { f.input.moveX = 0; f.input.moveY = 0; f.input.armL = f.input.armR = false; f.input.jump = false; f.input.headbutt = f.input.kick = false; }
+      if (frozen) { f.input.moveX = 0; f.input.moveY = 0; f.input.armL = f.input.armR = false; f.input.jump = false; f.input.headbutt = f.input.kick = f.input.slam = false; }
     }
 
     // Fixed-step physics.
@@ -363,6 +363,7 @@ export class Match {
       this.arena.update(STEP, this.simT, this.fighters, {
         shake: (n) => this.shake(n),
         hazardHit: (f, at) => { this.particles.burst(at, 0xffffff, 14, 5); this.snd('crush'); this.shake(0.6); this.log(`${f.name} got squashed!`); },
+        feed: (t) => { if (!this.cfg.demo) this.log(t); }, // knockouts by the map go in the kill feed
         announce: (t) => { if (!this.cfg.demo) this.alert(t); }, // map alerts: big, on the right, with an alarm
         roundTime: () => this.roundT,
         horde: () => this.cfg.mode === 'horde',

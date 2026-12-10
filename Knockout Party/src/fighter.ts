@@ -553,7 +553,9 @@ export class Fighter {
     // --- arms: tap = punch, hold = reach and grab ---
     const chest = p.clone().addScaledVector(up, 0.18 * s);
     for (const a of this.arms) {
-      const pressed = (a.side < 0 ? inp.armL : inp.armR) && !ko && this.hbT < 0; // no punching mid-headbutt
+      // The fighter faces +z, so the arm on the -x side (side -1) is its RIGHT hand: R moves it, L the other one
+      // (they were the wrong way round).
+      const pressed = (a.side < 0 ? inp.armR : inp.armL) && !ko && this.hbT < 0; // no punching mid-headbutt
       const was = a.held;
       a.held = pressed;
       a.grabCd -= dt;

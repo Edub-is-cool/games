@@ -10,6 +10,34 @@ import { TagId, cleanTags, isTag } from './tags';
 import { AchievementId, cleanAchievements, hasAll } from './achievements';
 
 const KEY = 'kp-account', ACH_KEY = 'kp-achievements';
+// Every account used in this browser, by friend code, so swapping accounts never loses one's friends
+// (a backup code is only a snapshot: loading an old one used to bring back an old friends list).
+const VAULT = 'kp-accounts';
+function readVault(): Record<string, Account> { try { return JSON.parse(localStorage.getItem(VAULT) || '{}') ?? {}; } catch { return {}; } }
+function writeVault(v: Record<string, Account>) { localStorage.setItem(VAULT, JSON.stringify(v)); }
+// Bigger number wins, all the way down (stats only go up).
+function maxStats(a: any, b: any): any {
+  if (typeof a === 'number' || typeof b === 'number') return Math.max(Number(a) || 0, Number(b) || 0);
+  const out: any = { ...(b ?? {}) };
+  for (const k of Object.keys(a ?? {})) out[k] = maxStats(a[k], b?.[k]);
+  return out;
+}
+const byCode = (...lists: Friend[][]) => { const m = new Map<string, Friend>(); for (const l of lists) for (const f of l ?? []) if (f?.code) m.set(f.code, { ...m.get(f.code), ...f }); return [...m.values()]; };
+// Put two copies of the same account together: everyone either copy has as a friend, the best stats, every achievement.
+function mergeAccounts(keep: Account, other: Account): Account {
+  const friends = byCode(other.friends, keep.friends);
+  const isF = (f: Friend) => friends.some((x) => x.code === f.code);
+  return {
+    ...other, ...keep,
+    friends,
+    incoming: byCode(other.incoming, keep.incoming).filter((f) => !isF(f)),
+    outgoing: byCode(other.outgoing, keep.outgoing).filter((f) => !isF(f)),
+    stats: fixStats(maxStats(keep.stats, other.stats)),
+    achievements: [...new Set([...(keep.achievements ?? []), ...(other.achievements ?? [])])],
+    maps: [...new Set([...(keep.maps ?? []), ...(other.maps ?? [])])],
+    creator: keep.creator ?? other.creator,
+  };
+}
 const PREFIX = 'knockout-party-user-';
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O
 
@@ -75,7 +103,7 @@ export class Accounts {
   onTag: (tag: TagId, got: boolean) => void = () => {};
   tags = new Set<TagId>(); // the genuine tags this account holds
 
-  constructor() { this.checkTags(); }
+  constructor() { this.checkTags(); if (this.acct) { const v = readVault(); v[this.acct.code] = this.acct.code in v ? mergeAccounts(this.acct, v[this.acct.code]) : this.acct; writeVault(v); } }
   private async checkTags() {
     const k = this.acct?.creator, tags = await grantedTags(k);
     if (this.acct?.creator !== k) return; // changed meanwhile
@@ -133,7 +161,21 @@ export class Accounts {
     this.save();
     this.goOnline();
   }
-  save() { if (this.acct) localStorage.setItem(KEY, JSON.stringify(this.acct)); this.onChange(); }
+  save() {
+    if (this.acct) {
+      localStorage.setItem(KEY, JSON.stringify(this.acct));
+      const v = readVault(); v[this.acct.code] = this.acct; writeVault(v);
+    }
+    this.onChange();
+  }
+  // The other accounts saved in this browser (for switching back to them).
+  otherAccounts(): { code: string; name: string }[] {
+    return Object.values(readVault()).filter((a) => a?.code && a.code !== this.acct?.code).map((a) => ({ code: a.code, name: a.name }));
+  }
+  switchTo(code: string): boolean {
+    const a = readVault()[code];
+    return a ? this.use(a) : false;
+  }
   rename(name: string) { if (!this.acct) return; this.acct.name = name.trim().slice(0, 16) || this.acct.name; this.save(); }
   // Achievements earned on this account (and any earned in this browser before making one).
   achievements(): AchievementId[] {
@@ -168,13 +210,21 @@ export class Accounts {
     try {
       const a = JSON.parse(decodeURIComponent(escape(atob(code.trim()))));
       if (!a?.code || typeof a.code !== 'string') return false;
-      this.peer?.destroy(); this.peer = null; this.online = false;
-      this.acct = { friends: [], incoming: [], outgoing: [], ...a, stats: fixStats(a.stats) };
-      this.tags.clear(); this.checkTags();
-      this.save();
-      this.goOnline();
-      return true;
+      return this.use(a);
     } catch { return false; }
+  }
+  // Switch to an account. If this browser already knows it, the two copies are merged, so an old backup
+  // code never makes it forget friends (or stats, or achievements) it has gained since.
+  private use(a: any): boolean {
+    const clean = (x: any): Account => ({ friends: [], incoming: [], outgoing: [], ...x, stats: fixStats(x.stats) });
+    const known = readVault()[a.code] ?? (this.acct?.code === a.code ? this.acct : null);
+    this.peer?.destroy(); this.peer = null; this.online = false;
+    this.status.clear();
+    this.acct = known ? mergeAccounts(clean(known), clean(a)) : clean(a);
+    this.tags.clear(); this.checkTags();
+    this.save();
+    this.goOnline();
+    return true;
   }
   // Delete the account for good: tell online friends to drop us, go offline and forget everything.
   async deleteAccount() {
@@ -183,6 +233,7 @@ export class Accounts {
     this.peer?.destroy(); this.peer = null; this.online = false;
     this.status.clear();
     localStorage.removeItem(KEY);
+    const v = readVault(); delete v[a.code]; writeVault(v);
     this.acct = null; this.tags.clear();
     this.onChange();
   }
@@ -224,6 +275,9 @@ export class Accounts {
     if (m.t === 'hello?') {
       // They count us as a friend and we asked them: that's an accept.
       if (m.friend && a.outgoing.some((f) => f.code === from.code)) this.makeFriend(from);
+      // They still count us as a friend but we lost them (an older copy of this account): show it as a
+      // friend request, so one tap puts them back.
+      else if (m.friend && !isFriend && !a.incoming.some((f) => f.code === from.code)) { a.incoming.push(from); this.save(); this.onRequest(from); }
       if (isFriend) this.renameFriend(from);
       const friendNow = a.friends.some((f) => f.code === from.code);
       c.send({ t: 'hello', name: a.name, friend: friendNow, hosting: friendNow ? this.hosting() : null, tags: this.allTags() });

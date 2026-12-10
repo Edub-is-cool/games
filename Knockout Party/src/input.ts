@@ -51,14 +51,14 @@ export interface Device {
 
 // Controller layouts. Gameplay goes by button POSITION on every controller, like Gang Beasts:
 // bottom = jump/climb/sprint, right = lie down, left = headbutt, top = lift. On a Switch controller that's
-// B jump, A lie down, Y headbutt, X lift. Menus on Switch use Nintendo's A = OK, B = back.
+// B jump, A lie down, X headbutt, Y lift (padMapFor swaps them for Switch). Menus on Switch use Nintendo's A = OK, B = back.
 export type PadLayout = 'xbox' | 'playstation' | 'switch';
 export const PAD_LAYOUTS: PadLayout[] = ['xbox', 'playstation', 'switch'];
 export const LAYOUT_NAMES: Record<PadLayout, string> = { xbox: 'Xbox', playstation: 'PlayStation', switch: 'Switch' };
 export const BUTTON_NAMES: Record<PadLayout, Record<string, string>> = {
   xbox: { jump: 'A', lie: 'B', headbutt: 'X', lift: 'Y', armL: 'LB', armR: 'RB', kick: 'RT', names: 'LT', duck: 'L-stick click', pause: 'Start', select: 'View', confirm: 'A', back: 'B' },
   playstation: { jump: '✕', lie: '○', headbutt: '□', lift: '△', armL: 'L1', armR: 'R1', kick: 'R2', names: 'L2', duck: 'L3', pause: 'Options', select: 'Create', confirm: '✕', back: '○' },
-  switch: { jump: 'B', lie: 'A', headbutt: 'Y', lift: 'X', armL: 'L', armR: 'R', kick: 'ZR', names: 'ZL', duck: 'L-stick click', pause: '+', select: '−', confirm: 'A', back: 'B' },
+  switch: { jump: 'B', lie: 'A', headbutt: 'X', lift: 'Y', armL: 'L', armR: 'R', kick: 'ZR', names: 'ZL', duck: 'L-stick click', pause: '+', select: '−', confirm: 'A', back: 'B' },
 };
 
 // Which button number does what. Most controllers use the browser's "standard" numbering (by position:
@@ -80,8 +80,10 @@ const stickless = (n: string) => /8bitdo (lite|zero)(?! ?(2|se))|snes|n30|sn30(?
 function padMapFor(p: Gamepad): PadMap {
   const saved = savedMaps[p.id];
   if (saved) return { ...STANDARD_MAP, ...saved };
-  if (p.mapping !== 'standard' && is8BitDo(p.id)) return RAW_8BITDO_MAP;
-  return STANDARD_MAP;
+  const base = p.mapping !== 'standard' && is8BitDo(p.id) ? RAW_8BITDO_MAP : STANDARD_MAP;
+  // Switch controllers: X (top) headbutts and Y (left) lifts (user request), the other way round from Xbox's spots.
+  const layout = savedLayouts[p.id] ?? detectLayout(p.id);
+  return layout === 'switch' ? { ...base, headbutt: base.lift, lift: base.headbutt } : base;
 }
 export function padMapOf(devId: string): PadMap {
   const p = (navigator.getGamepads ? [...navigator.getGamepads()] : []).find((g) => g && 'pad:' + g.index === devId);
@@ -147,6 +149,8 @@ window.addEventListener('keydown', (e) => {
   }
   keys.add(e.code);
   tapped.add(e.code);
+  // In a match no key should reach the browser (on iPad a controller can send keys that jump to the address bar).
+  if (document.body.classList.contains('in-game') && !e.metaKey && !e.ctrlKey) e.preventDefault();
   if (e.code === 'Tab' || e.code === 'Space' || e.code.startsWith('Arrow') || (bound(e.code) && e.code !== 'Enter' && !e.metaKey)) e.preventDefault();
 });
 window.addEventListener('keyup', (e) => { keys.delete(e.code); });
@@ -336,12 +340,26 @@ function pollPads() {
   }
 }
 
+// Keep the keyboard focus on the game itself (not on nothing, a button or the browser's address bar), so a controller
+// press on iPad doesn't wander off to the search bar. Text boxes being typed in keep their focus.
+let lastFocusFix = 0;
+function keepFocus() {
+  const now = performance.now();
+  if (now - lastFocusFix < 250) return;
+  lastFocusFix = now;
+  const a = document.activeElement as HTMLElement | null;
+  if (a && ['INPUT', 'TEXTAREA', 'SELECT'].includes(a.tagName)) return;
+  const app = document.getElementById('app');
+  if (app && a !== app) app.focus({ preventScroll: true });
+}
+
 export function pollInput() {
   pollKeyboard('kb1');
   pollKeyboard('kb2');
   tapped.clear();
   mouse.tapL = mouse.tapR = false;
   pollPads();
+  if ([...devices.values()].some((d) => d.layout && (d.anyPressed || d.pause || d.select || d.input.moveX || d.input.moveY))) keepFocus();
   tabHeld = [...devices.values()].some((d) => d.names);
 }
 

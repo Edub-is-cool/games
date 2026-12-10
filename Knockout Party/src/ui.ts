@@ -386,6 +386,14 @@ export class UI {
         this.admin.load(v).then((ok) => { this.friendMsg = ok ? '🛡️ Master key loaded: developer powers on.' : "That isn't the master key."; if (ok) (this.el('admin-key') as HTMLInputElement | null)?.blur(); this.renderFriends(); });
         break;
       }
+      case 'acct-switch': {
+        if (this.accounts.switchTo(el.dataset.code!)) {
+          this.friendMsg = `Switched to ${this.accounts.acct?.name ?? 'that account'}.`;
+          const p = this.players.find((x) => x.owner), look = checkLook(this.accounts.acct?.look, this.admin.valid ? [...ACHIEVEMENT_IDS] : this.accounts.achievements());
+          if (p) { if (this.players.some((o) => o !== p && o.color === look.color)) delete look.color; Object.assign(p, look); }
+        }
+        this.renderFriends(); break;
+      }
       case 'acct-delete': this.confirmDelete = true; this.renderFriends(); break;
       case 'acct-delete-no': this.confirmDelete = false; this.renderFriends(); break;
       case 'acct-delete-yes':
@@ -607,11 +615,17 @@ export class UI {
   }
   private renderAchievements() {
     const a = this.accounts.acct, have = this.accounts.achievements();
-    const box = (icon: string, name: string, how: string, reward: string, got: boolean) => `<div class="stat-box ach${got ? ' got' : ''}"><div class="stat-title">${got ? '✅' : '🔒'} ${icon} ${name}</div><div>${got ? how : 'How to get it: ???'}</div><div><b>Unlocks: ${reward}</b></div></div>`;
+    // Completion: earned = 100%; counted ones show how far along you are; one-time ones are 0% until done.
+    const pct = (id: AchievementId) => {
+      if (have.includes(id)) return 100;
+      const p = a ? ACHIEVEMENTS[id].progress?.(a, ARENAS.length) : undefined;
+      return p ? Math.min(99, Math.floor((p[0] / Math.max(1, p[1])) * 100)) : 0;
+    };
+    const box = (icon: string, name: string, how: string, reward: string, got: boolean, done: number) => `<div class="stat-box ach${got ? ' got' : ''}"><div class="stat-title">${got ? '✅' : '🔒'} ${icon} ${name}</div><div>${got ? how : 'How to get it: ???'}</div><div><b>Unlocks: ${reward}</b></div><div class="ach-pct">${done}% complete</div></div>`;
     this.panels.achievements.innerHTML = `<h2>Achievements</h2><div>${have.length} of ${ACHIEVEMENT_IDS.length} earned</div>
       ${a ? '' : '<p>Make an account on the Friends screen: achievements that count things need one.</p>'}
-      <div class="stat-grid">${ACHIEVEMENT_IDS.map((id) => { const x = ACHIEVEMENTS[id]; return box(x.icon, x.name, x.how, x.reward, have.includes(id)); }).join('')}
-      ${box('🌟', 'Completionist', 'Earn every achievement', badges(['completionist']) + ' tag: rainbow chat and a rainbow trail', hasAll(have))}</div>
+      <div class="stat-grid">${ACHIEVEMENT_IDS.map((id) => { const x = ACHIEVEMENTS[id]; return box(x.icon, x.name, x.how, x.reward, have.includes(id), pct(id)); }).join('')}
+      ${box('🌟', 'Completionist', 'Earn every achievement', badges(['completionist']) + ' tag: rainbow chat and a rainbow trail', hasAll(have), Math.floor((ACHIEVEMENT_IDS.filter((id) => have.includes(id)).length / ACHIEVEMENT_IDS.length) * 100))}</div>
       <button class="ui-clickable back-btn" data-act="back">◀ Back</button>`;
     this.focus.achievements.draw();
   }
@@ -1296,7 +1310,7 @@ export class UI {
     if (!a) {
       html += `<p>Make an account to add friends, see when they're online, join their games and send them invites. Your account is saved in this browser: no email or password needed.</p>
         <div class="join-row name-row"><input id="acct-new-name" class="ui-clickable" maxlength="16" placeholder="Your name" autocomplete="off" /><button class="ui-clickable" data-act="acct-create">Make account</button></div>
-        <div class="acct-restore"><input id="acct-restore-code" class="ui-clickable" placeholder="…or paste a backup code" autocomplete="off" /><button class="ui-clickable tiny" data-act="acct-restore">Load backup</button></div>`;
+        <div class="acct-restore"><input id="acct-restore-code" class="ui-clickable" placeholder="…or paste a backup code" autocomplete="off" /><button class="ui-clickable tiny" data-act="acct-restore">Load backup</button></div>${this.otherAccountsHtml()}`;
     } else {
       const st = a.stats;
       html += `<div class="acct-card">
@@ -1323,7 +1337,7 @@ export class UI {
       if (!a.friends.length && !a.incoming.length && !a.outgoing.length) html += `<p class="hint">No friends yet. Share your friend code, or type a friend's code above.</p>`;
       html += `</div>
       <div class="menu row-menu"><button class="ui-clickable" data-act="fr-refresh">Refresh</button><button class="ui-clickable" data-act="acct-backup">Copy backup code</button></div>
-      <div class="acct-restore"><input id="acct-restore-code" class="ui-clickable" placeholder="Paste a backup code to load another account" autocomplete="off" /><button class="ui-clickable tiny" data-act="acct-restore">Load backup</button></div>
+      <div class="acct-restore"><input id="acct-restore-code" class="ui-clickable" placeholder="Paste a backup code to load another account" autocomplete="off" /><button class="ui-clickable tiny" data-act="acct-restore">Load backup</button></div>${this.otherAccountsHtml()}
       ${this.confirmDelete
         ? `<div class="delete-box">Delete <b>${esc(a.name)}</b> for good? Your friends list and stats are erased and your friends lose you from their lists. This can't be undone (unless you saved a backup code).<div class="notice-btns"><button class="ui-clickable tiny danger" data-act="acct-delete-yes">Yes, delete it</button><button class="ui-clickable tiny" data-act="acct-delete-no">Cancel</button></div></div>`
         : `<button class="ui-clickable tiny danger" data-act="acct-delete">Delete account</button>`}
@@ -1453,6 +1467,12 @@ export class UI {
       this.padSetup = null; capturePadButton(null); sfx.join();
     } else { capturePadButton(st.dev, (b) => this.padNext(b)); sfx.click(); }
     this.renderSettings();
+  }
+  // Other accounts used in this browser, each with a Switch button (their friends and stats are kept).
+  private otherAccountsHtml() {
+    const list = this.accounts.otherAccounts();
+    if (!list.length) return '';
+    return `<div class="acct-others"><div class="hint">Other accounts on this browser:</div>${list.map((a) => `<div class="pad-row"><span>${esc(a.name)} <small>${prettyCode(a.code)}</small></span><button class="ui-clickable tiny" data-act="acct-switch" data-code="${esc(a.code)}">Switch</button></div>`).join('')}</div>`;
   }
   private keysOpen = false;
   private binding: string | null = null; // the key being changed ("kb1:jump")

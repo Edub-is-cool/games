@@ -328,8 +328,17 @@ const conveyor: ArenaDef = {
     const lamp = new THREE.PointLight(0xffe2b0, 25, 22, 1.6); lamp.position.set(-3, 4, 1); b.add(lamp);
     // Props.
     b.crate(-6, 0.5, -5); b.crate(7, 0.5, 6.5); b.crate(1, 0.5, 5); b.barrel(-4, 0.6, 0, 0xe0533b); b.barrel(0, 0.6, -6.5);
-    const edgeDist = (p: THREE.Vector3) => rectDist(p, acid);
-    const spawns = [...ringSpawns(30, 6, 0.1, -3), ...ringSpawns(20, 8, 0.1, -3)].filter((p) => edgeDist(p) > 2 && Math.abs(p.x) < W / 2 - 1 && Math.abs(p.z) < D / 2 - 1 && Math.abs(p.z) > 2.3).slice(0, 15);
+    // Every 20 s the belt gets coated in acid for 3 s (after a 3 s warning): anyone on it is knocked out.
+    const ACID_EVERY = 20, ACID_WARN = 14, ACID_ON = 17;
+    const beltRect: Rect = { x: -W / 2 + beltLen / 2, z: 0, w: beltLen, d: 4 };
+    const coatMat = new THREE.MeshPhysicalMaterial({ color: 0x5cbf2a, emissive: 0x2a9a00, emissiveIntensity: 0.5, roughness: 0.2, clearcoat: 1, transparent: true, opacity: 0, depthWrite: false });
+    const coat = new THREE.Mesh(new THREE.PlaneGeometry(beltLen, 4), coatMat);
+    coat.rotation.x = -Math.PI / 2; coat.position.set(beltRect.x, 0.07, 0); coat.renderOrder = 2; b.add(coat);
+    let roundT = 0, acidWarned = -1;
+    const acidPhase = () => roundT % ACID_EVERY;
+    const beltDanger = () => roundT > 5 && acidPhase() >= ACID_WARN - 0.5; // bots get off a bit before the warning ends
+    const edgeDist = (p: THREE.Vector3) => (beltDanger() ? Math.min(rectDist(p, acid), rectDist(p, beltRect)) : rectDist(p, acid));
+    const spawns = [...ringSpawns(30, 6, 0.1, -3), ...ringSpawns(20, 8, 0.1, -3)].filter((p) => rectDist(p, acid) > 2 && Math.abs(p.x) < W / 2 - 1 && Math.abs(p.z) < D / 2 - 1 && Math.abs(p.z) > 2.3).slice(0, 15);
     let pressY = 4.4;
     let bubbleT = 0;
     return {
@@ -338,6 +347,24 @@ const conveyor: ArenaDef = {
       outMsg: (v, by) => (by ? `${by} dunked ${v} in the acid!` : `${v} rode the belt into the acid!`),
       update(dt, t, fighters, fx) {
         beltTex.offset.x -= dt * 0.5;
+        // Acid coating on the belt (the match clock, so online players see it at the same time).
+        roundT = t;
+        const ph = acidPhase(), cycle = Math.floor(roundT / ACID_EVERY);
+        const warning = roundT > 5 && ph >= ACID_WARN && ph < ACID_ON, coated = roundT > 5 && ph >= ACID_ON;
+        coatMat.opacity = coated ? 0.85 + Math.sin(t * 6) * 0.05 : warning ? 0.15 + 0.15 * Math.sin(t * 12) : 0;
+        if (warning && acidWarned !== cycle && fighters.length) { acidWarned = cycle; fx.announce('🧪 Acid coming down the belt: get off it!'); fx.sound('horn'); }
+        if (coated) {
+          if (Math.random() < dt * 10) fx.burst(new THREE.Vector3(beltRect.x + (Math.random() - 0.5) * beltLen, 0.1, (Math.random() - 0.5) * 3.6), 0x9dff5a, 2);
+          for (const f of fighters) {
+            if (!f.alive || f.removed || f.isKO()) continue;
+            const p = f.pos();
+            if (rectDist(p, beltRect) < 0 && p.y < 1.25 && p.y > -0.3) {
+              f.knockOut(3);
+              fx.burst(new THREE.Vector3(p.x, 0.2, p.z), 0x7dff3a, 18);
+              fx.feed(`🧪 ${f.name} stepped in the acid!`);
+            }
+          }
+        }
         // Belt: drag anything resting on it toward the acid.
         pushZone(fighters, b.props, (p) => (Math.abs(p.z) < 2 && p.x < beltEnd && p.y < 1.4 && p.y > -0.5 ? 1 : 0),
           (_p, v) => new THREE.Vector3((2.4 - v.x) * 6, 0, 0), dt);

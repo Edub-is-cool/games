@@ -271,3 +271,7 @@ body:not(.guest) .guest-only { display: none; }
 .look.sel { background: rgba(255, 210, 63, 0.35); box-shadow: 0 0 0 2px #ffd23f inset; }
 .look.covered { opacity: 0.45; text-decoration: line-through; }
 .look .look-ic { width: 16px; text-align: center; }
+
+#app:focus { outline: none; }
+.ach-pct { margin-top: 4px; font-weight: 800; color: #ffd23f; }
+.ach.got .ach-pct { color: #7dff9a; }

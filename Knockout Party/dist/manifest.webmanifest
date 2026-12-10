@@ -1,0 +1,10 @@
+{
+  "name": "Knockout Party",
+  "short_name": "Knockout Party",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#1b1530",
+  "theme_color": "#1b1530"
+}

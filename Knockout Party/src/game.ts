@@ -375,7 +375,7 @@ export class Match {
       this.arena.update(STEP, this.simT, this.fighters, {
         shake: (n) => this.shake(n),
         hazardHit: (f, at) => { this.particles.burst(at, 0xffffff, 14, 5); this.snd('crush'); this.shake(0.6); this.log(`${f.name} got squashed!`); },
-        feed: (t) => { if (!this.cfg.demo) this.log(t); }, // knockouts by the map go in the kill feed
+        feed: (t) => { if (!this.cfg.demo) this.log(t, true); }, // knockouts by the map: a small kill-feed line
         announce: (t) => { if (!this.cfg.demo) this.alert(t); }, // map alerts: big, on the right, with an alarm
         roundTime: () => this.roundT,
         horde: () => this.cfg.mode === 'horde',
@@ -678,9 +678,9 @@ export class Match {
     this.emit?.({ t: 'banner', text, cls });
   }
 
-  private log(text: string) {
-    feedLog(text);
-    this.emit?.({ t: 'feed', text });
+  private log(text: string, minor = false) {
+    feedLog(text, minor);
+    this.emit?.({ t: 'feed', text, minor });
   }
 
   // Sounds and camera shake also go to online players.
@@ -739,10 +739,10 @@ export function showAlert(text: string, sound = true) {
   setTimeout(() => el.remove(), 5300);
 }
 
-export function feedLog(text: string) {
+export function feedLog(text: string, minor = false) {
   const feed = document.getElementById('feed')!;
   const el = document.createElement('div');
-  el.className = 'feed-item';
+  el.className = minor ? 'feed-item minor' : 'feed-item';
   el.textContent = text;
   feed.prepend(el);
   while (feed.children.length > 5) feed.lastChild!.remove();

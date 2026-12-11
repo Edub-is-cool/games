@@ -143,7 +143,7 @@ export class NetView {
       case 'snd': (sfx as any)[m.name]?.(...(m.args ?? [])); break;
       case 'shake': this.r.addShake(m.n); break;
       case 'banner': showBanner(m.text, m.cls); break;
-      case 'feed': feedLog(m.text); break;
+      case 'feed': feedLog(m.text, !!m.minor); break;
       case 'alert': showAlert(m.text, !!m.snd); break;
       case 'hud': document.getElementById('hud')!.innerHTML = m.html; break;
       case 'zone': this.showZone(m); break;

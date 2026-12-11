@@ -4,6 +4,11 @@ import { Renderer, Quality } from './render';
 import { pollInput } from './input';
 import { UI } from './ui';
 
+// Installable app (PWA): the service worker lets the game open offline and be added to the Home Screen / installed.
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
+
 async function boot() {
   const loading = document.getElementById('loading')!;
   await initPhysics();

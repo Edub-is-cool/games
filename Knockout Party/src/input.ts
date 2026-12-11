@@ -51,14 +51,14 @@ export interface Device {
 
 // Controller layouts. Gameplay goes by button POSITION on every controller, like Gang Beasts:
 // bottom = jump/climb/sprint, right = lie down, left = headbutt, top = lift. On a Switch controller that's
-// B jump, A lie down, X headbutt, Y lift (padMapFor swaps them for Switch). Menus on Switch use Nintendo's A = OK, B = back.
+// B jump, A lie down, Y headbutt, X lift. Menus on Switch use Nintendo's A = OK, B = back.
 export type PadLayout = 'xbox' | 'playstation' | 'switch';
 export const PAD_LAYOUTS: PadLayout[] = ['xbox', 'playstation', 'switch'];
 export const LAYOUT_NAMES: Record<PadLayout, string> = { xbox: 'Xbox', playstation: 'PlayStation', switch: 'Switch' };
 export const BUTTON_NAMES: Record<PadLayout, Record<string, string>> = {
   xbox: { jump: 'A', lie: 'B', headbutt: 'X', lift: 'Y', armL: 'LB', armR: 'RB', kick: 'RT', names: 'LT', duck: 'L-stick click', pause: 'Start', select: 'View', confirm: 'A', back: 'B' },
   playstation: { jump: '✕', lie: '○', headbutt: '□', lift: '△', armL: 'L1', armR: 'R1', kick: 'R2', names: 'L2', duck: 'L3', pause: 'Options', select: 'Create', confirm: '✕', back: '○' },
-  switch: { jump: 'B', lie: 'A', headbutt: 'X', lift: 'Y', armL: 'L', armR: 'R', kick: 'ZR', names: 'ZL', duck: 'L-stick click', pause: '+', select: '−', confirm: 'A', back: 'B' },
+  switch: { jump: 'B', lie: 'A', headbutt: 'Y', lift: 'X', armL: 'L', armR: 'R', kick: 'ZR', names: 'ZL', duck: 'L-stick click', pause: '+', select: '−', confirm: 'A', back: 'B' },
 };
 
 // Which button number does what. Most controllers use the browser's "standard" numbering (by position:
@@ -80,10 +80,7 @@ const stickless = (n: string) => /8bitdo (lite|zero)(?! ?(2|se))|snes|n30|sn30(?
 function padMapFor(p: Gamepad): PadMap {
   const saved = savedMaps[p.id];
   if (saved) return { ...STANDARD_MAP, ...saved };
-  const base = p.mapping !== 'standard' && is8BitDo(p.id) ? RAW_8BITDO_MAP : STANDARD_MAP;
-  // Switch controllers: X (top) headbutts and Y (left) lifts (user request), the other way round from Xbox's spots.
-  const layout = savedLayouts[p.id] ?? detectLayout(p.id);
-  return layout === 'switch' ? { ...base, headbutt: base.lift, lift: base.headbutt } : base;
+  return p.mapping !== 'standard' && is8BitDo(p.id) ? RAW_8BITDO_MAP : STANDARD_MAP;
 }
 export function padMapOf(devId: string): PadMap {
   const p = (navigator.getGamepads ? [...navigator.getGamepads()] : []).find((g) => g && 'pad:' + g.index === devId);

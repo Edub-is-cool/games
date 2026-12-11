@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { Physics, STEP, MAX_FIGHTERS, GRAVITY } from './physics';
 import { Fighter, FighterContext, FighterSpec } from './fighter';
 import { TagId } from './tags';
-import { AchievementId } from './achievements';
+import { AchievementId, isAchievement } from './achievements';
 import type { Hat, Face, Outfit, Bottom, Gloves, Suit, Facial } from './cosmetics';
 import { ARENAS, ArenaDef, ArenaInstance } from './arenas';
 import { Bot, Difficulty } from './ai';
@@ -232,6 +232,7 @@ export class Match {
     this.arenaDef = this.pickArena();
     this.lastArena = this.arenaDef.id;
     this.arena = this.arenaDef.build(this.physics, this.r.scene);
+    Fighter.slip = this.arena.slippery ?? 1;
     this.physics.world.gravity = { x: 0, y: this.arenaDef.gravity ?? GRAVITY, z: 0 };
     this.emit?.({ t: 'round', arena: this.arenaDef.id });
     this.r.setSky(...this.arenaDef.sky);
@@ -381,6 +382,7 @@ export class Match {
         shake: (n) => this.shake(n),
         hazardHit: (f, at) => { this.particles.burst(at, 0xffffff, 14, 5); this.snd('crush'); this.shake(0.6); this.log(`${f.name} got squashed!`); },
         feed: (t) => { if (!this.cfg.demo) this.log(t, true); }, // knockouts by the map: a small kill-feed line
+        achieve: (f, id) => { if (!this.cfg.demo && !f.isBot && f.spec.deviceId && isAchievement(id)) this.onAchieve?.(id, f.spec.deviceId); },
         announce: (t) => { if (!this.cfg.demo) this.alert(t); }, // map alerts: big, on the right, with an alarm
         roundTime: () => this.roundT,
         horde: () => this.cfg.mode === 'horde',
@@ -576,6 +578,9 @@ export class Match {
       return;
     }
     if (this.arenaDef.id === 'cheese') for (const f of this.fighters) if (f.alive && f.team === team && !f.isBot && f.spec.deviceId) this.onAchieve?.('bigcheese', f.spec.deviceId);
+    if (this.arenaDef.id === 'pinball') for (const f of this.fighters) if (f.alive && f.team === team && !f.isBot && f.spec.deviceId) this.onAchieve?.('pinwizard', f.spec.deviceId);
+    // Comeback Kid: won the round after being knocked out 3+ times in it.
+    for (const f of this.fighters) if (f.alive && f.team === team && !f.isBot && f.spec.deviceId && f.koCount >= 3) this.onAchieve?.('comeback', f.spec.deviceId);
     // Mama Crow just decided the round: whoever she left standing is a Mommy's Boy.
     if (this.roundT - this.crowAt < 2) {
       for (const f of this.fighters) if (f.alive && f.team === team && !f.isBot && f.spec.deviceId) { this.log(`🍼 ${f.name} is a Mommy's Boy!`); this.onAchieve?.('mommysboy', f.spec.deviceId); }
@@ -707,6 +712,7 @@ export class Match {
 
   dispose() {
     this.ended = true;
+    Fighter.slip = 1;
     this.clearWorld();
     this.setBanner('');
     this.hud.innerHTML = '';

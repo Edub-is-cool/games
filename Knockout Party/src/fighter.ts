@@ -85,6 +85,7 @@ export function isRoyalName(name: string) {
 }
 
 export class Fighter {
+  static slip = 1; // how much grip the ground gives (1 = normal; Ice Rink's ice is much less), set by the match per arena
   id: number;
   slot: number;
   spec: FighterSpec;
@@ -413,7 +414,7 @@ export class Fighter {
         want.x += gv.x; want.z += gv.z;
       }
       const dv = want.sub(new THREE.Vector3(v.x, 0, v.z));
-      const accel = this.grounded || lying ? 10 : 2.2;
+      const accel = this.grounded || lying ? 10 * Fighter.slip : 2.2;
       const f = dv.multiplyScalar(accel * M);
       f.clampLength(0, M * 26);
       this.push(this.body, f.multiplyScalar(strength), dt);
@@ -636,7 +637,7 @@ export class Fighter {
     // No lifting while someone is lifting us (two fighters lifting each other would launch both). Bots also can't while
     // they're being held; people can, or a bot that grabs you back would switch your lift button off.
     if (inp.lift && strength > 0 && (!this.isBot || this.grabbedBy === 0) && this.liftedT <= 0) {
-      const held = this.arms.find((a) => a.joint && a.grabbed && a.grabbed.isDynamic())?.grabbed;
+      const held = this.arms.find((a) => a.joint && a.grabbed && a.grabbed.isDynamic() && !tag(a.grabbed)?.heavy)?.grabbed; // heavy things don't lift
       if (held) {
         const t = tag(held);
         const f = t?.kind === 'fighter' ? ctx.fighters.find((x) => x.id === t.fighterId) : undefined;
@@ -757,9 +758,9 @@ export class Fighter {
   }
 
   // Returns true if this hit knocked the fighter out.
-  takeHit(amount: number, by: Fighter): boolean {
-    this.lastHitBy = by;
-    this.sinceHit = 0;
+  // `by` is null for hits from the map (pinball bumpers): whoever last hit you keeps the credit.
+  takeHit(amount: number, by: Fighter | null): boolean {
+    if (by) { this.lastHitBy = by; this.sinceHit = 0; }
     this.staggerT = 0.28;
     if (this.koT > 0) { this.koT = Math.min(this.koT + 0.4, 5); return false; }
     // Worn down: each knockout this round makes the next one a little easier (user request). Barely noticeable at
@@ -870,7 +871,7 @@ export class Fighter {
     if (f) f.grabbedBy = Math.max(0, f.grabbedBy - 1);
     // Throw only once the last hand lets go.
     const stillHolding = this.arms.some((b) => b.grabbed === other || (f && b.grabbed && tag(b.grabbed)?.fighterId === f.id));
-    if (throwIt && !stillHolding && other.isDynamic()) {
+    if (throwIt && !stillHolding && other.isDynamic() && !t?.heavy) {
       const dir = this.facing.clone().applyAxisAngle(UP, (Math.random() - 0.5) * 2 * this.throwAim);
       const vel = dir.multiplyScalar(10 * this.power ** 0.5 * this.throwPower).add(new THREE.Vector3(0, 5.5 * Math.sqrt(this.throwPower), 0));
       if (f) f.applyImpulseAll(vel);

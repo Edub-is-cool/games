@@ -42,16 +42,36 @@ async function boot() {
   // If the frame rate stays low on "high", drop to "medium" once.
   let slow = 0, checked = false;
   let last = performance.now();
+  // If something goes wrong in a frame, keep the game loop running (it used to stop for good: a frozen game, user
+  // report) and show what went wrong, so it can be reported and fixed.
+  let errors = 0;
+  function showError(e: unknown) {
+    console.error(e);
+    if (document.getElementById('kp-error')) return;
+    const box = document.createElement('div');
+    box.id = 'kp-error';
+    box.innerHTML = `<b>Oops, something went wrong.</b><br><small></small><br><button class="tiny">Reload the game</button> <button class="tiny">Close</button>`;
+    box.querySelector('small')!.textContent = String((e as Error)?.stack ?? e).split('\n').slice(0, 3).join(' · ');
+    const [reload, close] = box.querySelectorAll('button');
+    reload.addEventListener('click', () => location.reload());
+    close.addEventListener('click', () => box.remove());
+    document.body.appendChild(box);
+  }
   function frame(now: number) {
+    requestAnimationFrame(frame);
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    pollInput();
-    ui.update(dt);
+    try {
+      pollInput();
+      ui.update(dt);
+    } catch (e) {
+      if (errors++ < 3) showError(e);
+      return;
+    }
     if (!checked && renderer.quality === 'high' && !localStorage.getItem('kp-quality')) {
       slow = dt > 1 / 40 ? slow + 1 : Math.max(0, slow - 1);
       if (slow > 90) { renderer.applyQuality('medium'); checked = true; }
     }
-    requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 }

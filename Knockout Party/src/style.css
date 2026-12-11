@@ -303,3 +303,6 @@ body:not(.guest) .guest-only { display: none; }
 .map-opt.on { border-color: #ffd23f; background: rgba(255, 210, 63, 0.16); }
 .map-opt.focus, .map-opt:hover { border-color: #fff; }
 .map-btns { display: flex; gap: 10px; align-items: center; }
+/* A problem in the game loop: shown instead of freezing (see main.ts). */
+#kp-error { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); z-index: 100; background: rgba(120, 20, 30, 0.95); border: 3px solid #ffd23f; border-radius: 14px; padding: 10px 16px; max-width: 90vw; font-size: 15px; text-align: center; }
+#kp-error small { font-size: 11px; opacity: 0.85; word-break: break-word; }

@@ -26,6 +26,7 @@ export interface ArenaInstance {
   cameraDir?: THREE.Vector3; // which way the camera looks from (default: from the front, above)
   waypoint?(from: THREE.Vector3, to: THREE.Vector3): THREE.Vector3 | null; // a spot to walk to first (The Recycler's bridges)
   ignore?(f: Fighter): boolean; // fighters the map has taken (in Prize Grab's claw): bots leave them alone
+  slippery?: number; // ground grip for walking (Ice Rink: 0.18); default 1
   diggable?: boolean; // the floor breaks when kicked (Snow Spleef): bots kick more when close to someone
   netState?(): number[];             // extra arena state for online players (Snow Spleef's broken blocks)
   applyNetState?(a: number[]): void;
@@ -39,6 +40,7 @@ export interface ArenaFx {
   hazardHit(f: Fighter, at: THREE.Vector3): void;
   announce(text: string): void;
   feed(text: string): void; // a small kill-feed line (knockouts by the map), not a big alert
+  achieve(f: Fighter, id: string): void; // a map event earned a person an achievement (Toasty!, Sky High…)
   splash(at: THREE.Vector3, big: boolean): void;
   burst(at: THREE.Vector3, color: number, n: number): void;
   eliminate(f: Fighter, how: string): void;
@@ -3425,7 +3427,7 @@ const vinyl: ArenaDef = {
               // Shoved along the way the arm is going (sideways to it), and up.
               const ta = a + dir * Math.PI / 2;
               f.applyImpulseAll(tmp.set(Math.cos(ta) * 9, 4, Math.sin(ta) * 9));
-              fx.feed(`🎵 ${f.name} got scratched by the needle!`);
+              fx.feed(`🎵 ${f.name} got scratched by the needle!`); fx.achieve(f, 'scratched');
             }
           }
           for (const pr of b.props) {
@@ -3767,7 +3769,7 @@ const clawgame: ArenaDef = {
             }
           }
           // Anyone dropped into the chute by the claw is out (counted as won by the claw).
-          for (const f of alive) if (chuteDrop.has(f.id) && f.pos().y < -1.5) { chuteDrop.delete(f.id); fx.eliminate(f, 'claw'); }
+          for (const f of alive) if (chuteDrop.has(f.id) && f.pos().y < -1.5) { chuteDrop.delete(f.id); fx.achieve(f, 'grandprize'); fx.eliminate(f, 'claw'); }
           if (c.state !== 'aim' && c.state !== 'drop') marker.position.y = -100;
           claw.position.copy(c.pos);
           // The toy it took hangs under the claw, then drops down the chute.
@@ -3852,7 +3854,8 @@ const pinball: ArenaDef = {
     const tipOf = (f: (typeof flippers)[number]) => f.pivot.clone().add(new THREE.Vector3(-f.side * 3.2, 0, 0).applyQuaternion(flipQ(f)));
     // The steel pinball itself, heavy enough to bowl people over, plus a few other things.
     const steel = toyMaterial(0xe3e6ea, { metalness: 0.95, roughness: 0.12, clearcoat: 1 });
-    b.sphere(0, 0.8, -9, 0.75, steel, 6, 0.5);
+    const pin = b.sphere(0, 0.8, -9, 0.75, steel, 6, 0.5);
+    pin.rb.userData = { kind: 'prop', heavy: true } satisfies BodyTag; // too heavy to pick up (user request)
     b.crate(-4.5, 0.5, 2); b.crate(4.5, 0.5, 1, 0.6);
     const segDist = (p: THREE.Vector3, a: THREE.Vector3, c: THREE.Vector3) => {
       const ab = c.clone().sub(a).setY(0), ap = p.clone().sub(a).setY(0);
@@ -3878,6 +3881,7 @@ const pinball: ArenaDef = {
             if (d > 1.45 || p.y > 2 || (bp.cd.get(f.id) ?? 0) > t) continue;
             bp.cd.set(f.id, t + 0.5); bp.flash = 1;
             f.applyImpulseAll(tmp.set((dx / (d || 1)) * 10, 3.5, (dz / (d || 1)) * 10));
+            f.takeHit(28, null); // bumpers hurt too (user request): about four in a row knock you out
             fx.sound('beep'); fx.burst(new THREE.Vector3(bp.x, 1, bp.z), 0xffd23f, 6);
           }
           for (const pr of b.props) {
@@ -3994,6 +3998,7 @@ const bouncy: ArenaDef = {
             const p = f.pos();
             if (tileAt(p) !== boing.tile || p.y > 2.2) continue;
             f.applyImpulseAll(new THREE.Vector3((Math.random() - 0.5) * 9 + Math.sign(p.x - tl.x) * 2, 14, (Math.random() - 0.5) * 9 + Math.sign(p.z - tl.z) * 2));
+            fx.achieve(f, 'skyhigh');
           }
           for (const pr of b.props) { const tp = pr.rb.translation(); if (tileAt(new THREE.Vector3(tp.x, tp.y, tp.z)) === boing.tile) { const m = pr.rb.mass(); pr.rb.applyImpulse({ x: 0, y: 12 * m, z: 0 }, true); } }
           fx.sound('whoosh'); fx.shake(0.25);
@@ -4019,7 +4024,7 @@ const bouncy: ArenaDef = {
 // ---------------- 25. Kitchen Counter (fight among giant kitchen things) ----------------
 
 const kitchen: ArenaDef = {
-  id: 'kitchen', name: 'Kitchen Counter', hazard: 'Tiny fighters on a kitchen counter: the toaster pops you sky high and the stove gets red hot',
+  id: 'kitchen', name: 'Kitchen Counter', hazard: 'Tiny fighters on a kitchen counter: the toaster is hot to touch, its toast pops you sky high, and the stove gets red hot',
   sky: [0xfff3e0, 0xffe0b8, 0xffe9cc],
   build(physics, scene) {
     const b = new Builder(physics, scene);
@@ -4059,6 +4064,7 @@ const kitchen: ArenaDef = {
     b.ball(-8.5, 0.6, 3, 0x8a4b2a); b.ball(3, 0.6, 1, 0xff3b3b);
     const toast = { state: 'wait' as 'wait' | 'warn' | 'up' | 'down', timer: 8, h: 0, n: 0 };
     const stove = { phase: 0, burned: new Set<number>() };
+    const hotCd = new Map<number, number>(); // when each fighter can be burned by the toaster again
     const STOVE_CYCLE = 12, WARM_AT = 6, HOT_AT = 8.5; // seconds into each cycle
     const onToaster = (p: THREE.Vector3) => Math.abs(p.x - TX) < 2.4 && Math.abs(p.z - TZ) < 1.7 && p.y > TH - 0.6;
     const spawns = ringSpawns(24, 5.2, 0.1, 0, 1).filter((p) => Math.hypot(p.x - TX, p.z - TZ) > 3 && Math.hypot(p.x - SX, p.z - SZ) > 2.8).slice(0, 15);
@@ -4069,7 +4075,7 @@ const kitchen: ArenaDef = {
       edgeDist: (p) => {
         let d = rectEdgeDist(p, [{ x: 0, z: 0, w: W, d: D }]);
         if (stove.phase >= WARM_AT - 1) d = Math.min(d, Math.hypot(p.x - SX, p.z - SZ) - SR - 0.4);
-        if (toast.state === 'warn') d = Math.min(d, Math.hypot(p.x - TX, p.z - TZ) - 2.6);
+        d = Math.min(d, rectDist(p, { x: TX, z: TZ, w: 4.2, d: 2.8 }) - 0.4); // the hot toaster
         return d;
       },
       outMsg: (v, by) => (by ? `${by} knocked ${v} off the counter!` : `${v} fell off the counter!`),
@@ -4083,11 +4089,28 @@ const kitchen: ArenaDef = {
         if (toast.state === 'wait' && toast.timer <= 0) { toast.state = 'warn'; toast.timer = 1.2; fx.announce('🍞 The toast is about to pop!'); fx.sound('beep'); }
         else if (toast.state === 'warn' && toast.timer <= 0) {
           toast.state = 'up'; toast.timer = 2;
-          for (const f of alive) if (onToaster(f.pos())) f.applyImpulseAll(new THREE.Vector3((Math.random() - 0.5) * 10, 15, (Math.random() - 0.5) * 8 + 2));
+          for (const f of alive) if (onToaster(f.pos())) {
+            // Popped: knocked out and launched sky high (user request).
+            if (!f.isKO()) f.knockOut(2.5);
+            f.applyImpulseAll(new THREE.Vector3((Math.random() - 0.5) * 10, 15, (Math.random() - 0.5) * 8 + 2));
+            fx.feed(`🍞 ${f.name} got popped by the toaster!`); fx.achieve(f, 'toasty');
+          }
           for (const pr of b.props) { const tp = pr.rb.translation(); if (onToaster(new THREE.Vector3(tp.x, tp.y, tp.z))) { const m = pr.rb.mass(); pr.rb.applyImpulse({ x: 0, y: 14 * m, z: 0 }, true); } }
           fx.sound('whoosh'); fx.shake(0.3);
         } else if (toast.state === 'up' && toast.timer <= 0) { toast.state = 'down'; toast.timer = 1.5; }
         else if (toast.state === 'down' && toast.timer <= 0) { toast.state = 'wait'; toast.n++; toast.timer = Math.max(5, 9 - toast.n * 0.5); }
+        // The toaster's metal is hot: touch it anywhere (sides or top) and you're knocked out and pushed off (user request).
+        for (const f of alive) {
+          if ((hotCd.get(f.id) ?? 0) > t) continue;
+          const touching = f.parts.some((pt) => { const q = pt.rb.translation(); return Math.abs(q.x - TX) < 2.1 + 0.3 && Math.abs(q.z - TZ) < 1.4 + 0.3 && q.y < TH + 0.35 && q.y > -0.2; });
+          if (!touching) continue;
+          hotCd.set(f.id, t + 2.5);
+          const p = f.pos(), away = new THREE.Vector3(p.x - TX, 0, p.z - TZ).normalize();
+          if (!f.isKO()) f.knockOut(2);
+          f.applyImpulseAll(new THREE.Vector3(away.x * 6, 4, away.z * 6));
+          fx.burst(p.clone(), 0xff6a00, 10); fx.sound('crush');
+          fx.feed(`🔥 ${f.name} touched the hot toaster!`);
+        }
         const want = toast.state === 'up' ? 1.5 : toast.state === 'warn' ? Math.sin(t * 40) * 0.04 : 0;
         toast.h += (want - toast.h) * Math.min(1, dt * (toast.state === 'up' ? 25 : 4));
         for (const tt of toasts) { tt.mesh.position.y = TH - 0.75 + toast.h; tt.rb.setNextKinematicTranslation({ x: TX + tt.ox, y: tt.mesh.position.y, z: TZ }); }
@@ -4115,4 +4138,292 @@ const kitchen: ArenaDef = {
   },
 };
 
-export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, highway, spleef, cheese, nest, junk, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring, vinyl, seesaw, clawgame, pinball, bouncy, kitchen];
+// ---------------- 26. Ice Rink (a frozen lake) ----------------
+
+const rink: ArenaDef = {
+  id: 'rink', name: 'Ice Rink', hazard: 'Slippery ice on a frozen lake: holes crack open, the ice polisher plows through, and the water is freezing',
+  sky: [0x8ec5ff, 0xf2f8ff, 0xdcecff],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const R = 12, TILE = 1.5;
+    // The ice: tiles (so holes can open anywhere), each its own collider.
+    const iceMat = toyMaterial(0xd8f0ff, { roughness: 0.08, clearcoat: 1, transmission: 0, metalness: 0.1 });
+    const crackMat = toyMaterial(0xffffff, { roughness: 0.3, map: canvasTex(128, 128, (g) => {
+      g.fillStyle = '#d8f0ff'; g.fillRect(0, 0, 128, 128); g.strokeStyle = '#5a8fb8'; g.lineWidth = 3;
+      for (let i = 0; i < 6; i++) { g.beginPath(); g.moveTo(64, 64); let x = 64, y = 64; const a = (i / 6) * Math.PI * 2; for (let k = 0; k < 4; k++) { x += Math.cos(a + (k % 2 ? 0.4 : -0.3)) * 16; y += Math.sin(a + (k % 2 ? 0.4 : -0.3)) * 16; g.lineTo(x, y); } g.stroke(); }
+    }) });
+    const geo = new THREE.BoxGeometry(TILE - 0.02, 0.6, TILE - 0.02);
+    type Tile = { x: number; z: number; mesh: THREE.Mesh; col: RAPIER.Collider | null; state: number; t: number };
+    const tiles: Tile[] = [];
+    const makeCol = (x: number, z: number) => {
+      const c = physics.world.createCollider(RAPIER.ColliderDesc.cuboid(TILE / 2, 0.3, TILE / 2).setTranslation(x, -0.3, z).setFriction(0.05).setCollisionGroups(worldGroups()), physics.ground);
+      b.colliders.push(c); return c;
+    };
+    const N = Math.ceil(R / TILE);
+    for (let i = -N; i < N; i++) for (let k = -N; k < N; k++) {
+      const x = (i + 0.5) * TILE, z = (k + 0.5) * TILE;
+      if (Math.hypot(x, z) > R) continue;
+      const mesh = new THREE.Mesh(geo, iceMat); mesh.position.set(x, -0.3, z); mesh.receiveShadow = true; b.add(mesh);
+      tiles.push({ x, z, mesh, col: makeCol(x, z), state: 0, t: 0 });
+    }
+    const broken = new Set<Tile>(); // cracked or open tiles (bots check only these)
+    const setState = (tl: Tile, st: number) => {
+      if (tl.state === st) return;
+      tl.state = st;
+      if (st) broken.add(tl); else broken.delete(tl);
+      if (st === 2) { if (tl.col && physics.world.getCollider(tl.col.handle)) physics.world.removeCollider(tl.col, true); tl.col = null; tl.mesh.visible = false; }
+      else { if (!tl.col) tl.col = makeCol(tl.x, tl.z); tl.mesh.visible = true; tl.mesh.material = st === 1 ? crackMat : iceMat; }
+    };
+    // Freezing water all round and under the ice, snowy banks far off, pine trees.
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), toyMaterial(0x2c5d8a, { roughness: 0.15, clearcoat: 1 })); water.rotation.x = -Math.PI / 2; water.position.y = -0.7; b.add(water);
+    const snow = toyMaterial(0xffffff, { roughness: 0.9, clearcoat: 0 });
+    for (let i = 0; i < 26; i++) {
+      const a = (i / 26) * Math.PI * 2 + Math.random() * 0.2, r = 22 + Math.random() * 8;
+      const bank = new THREE.Mesh(new THREE.SphereGeometry(4 + Math.random() * 3, 14, 10), snow); bank.scale.y = 0.4; bank.position.set(Math.cos(a) * r, -0.5, Math.sin(a) * r - 6); b.add(bank);
+      if (i % 2) { const tree = new THREE.Mesh(new THREE.ConeGeometry(1.6, 5, 10), toyMaterial(0x2f6b45, { clearcoat: 0 })); tree.position.set(Math.cos(a) * (r + 2), 2, Math.sin(a) * (r + 2) - 6); b.add(tree); }
+    }
+    // The ice polisher: a little machine that drives laps and plows through anyone in its way.
+    const machine = new THREE.Group(); b.add(machine);
+    const body = new THREE.Mesh(new RoundedBoxGeometry(2.6, 1.3, 1.6, 3, 0.2), toyMaterial(0x4dabf7)); body.position.y = 0.85; body.castShadow = true; withOutline(body, 0.03); machine.add(body);
+    const cab = new THREE.Mesh(new RoundedBoxGeometry(1.0, 0.9, 1.3, 3, 0.15), toyMaterial(0xffffff)); cab.position.set(-0.5, 1.9, 0); machine.add(cab);
+    const brush = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 1.7, 16), toyMaterial(0xffd23f)); brush.rotation.x = Math.PI / 2; brush.position.set(1.4, 0.35, 0); machine.add(brush);
+    const mrb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
+    mrb.userData = { kind: 'world' } satisfies BodyTag; b.bodies.push(mrb);
+    physics.world.createCollider(RAPIER.ColliderDesc.cuboid(1.3, 0.65, 0.8).setTranslation(0, 0.85, 0).setCollisionGroups(worldGroups()), mrb);
+    const RX = 7.5, RZ = 5;
+    let ang = 0;
+    const hitCd = new Map<number, number>();
+    b.ball(-3, 0.6, 2, 0xff5d73); b.ball(3, 0.6, -2, 0x4dabf7); b.crate(0, 0.5, 3, 0.7, 0xffffff);
+    const holes = { timer: 7, n: 0 };
+    return {
+      state: { tiles, holes },
+      movers: [machine],
+      slippery: 0.18,
+      id: 'rink', name: 'Ice Rink', killY: -3, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: ringSpawns(15, 5),
+      edgeDist: (p) => {
+        let d = R - Math.hypot(p.x, p.z);
+        for (const tl of broken) d = Math.min(d, rectDist(p, { x: tl.x, z: tl.z, w: TILE, d: TILE }) - (tl.state === 1 ? 0.3 : 0));
+        return d;
+      },
+      outMsg: (v, by) => (by ? `${by} dunked ${v} in the freezing lake!` : `${v} fell through the ice!`),
+      netState: () => tiles.map((tl) => tl.state),
+      applyNetState: (a) => tiles.forEach((tl, i) => setState(tl, a[i] ?? 0)),
+      update(dt, t, fighters, fx) {
+        if (!fighters.length) return; // online players: the machine is a mover, the ice comes in netState
+        // Holes: a 2 × 2 patch cracks (1.6 s), opens, and freezes over again 9 s later.
+        holes.timer -= dt;
+        if (holes.timer <= 0) {
+          holes.n++; holes.timer = Math.max(3, 7 - holes.n * 0.3);
+          const c = tiles[Math.floor(Math.random() * tiles.length)];
+          for (const tl of tiles) if (tl.state === 0 && Math.abs(tl.x - c.x) < TILE * 1.1 && Math.abs(tl.z - c.z) < TILE * 1.1 && tl.x >= c.x && tl.z >= c.z) { setState(tl, 1); tl.t = 1.6; }
+          fx.sound('crush');
+        }
+        for (const tl of tiles) {
+          if (!tl.state) continue;
+          tl.t -= dt;
+          if (tl.t > 0) continue;
+          if (tl.state === 1) { setState(tl, 2); tl.t = 9; fx.splash(new THREE.Vector3(tl.x, 0, tl.z), false); }
+          else setState(tl, 0);
+        }
+        // The polisher drives round its oval, a bit faster as the round goes on.
+        ang += dt * Math.min(0.6, 0.3 + fx.roundTime() * 0.003);
+        const x = Math.cos(ang) * RX, z = Math.sin(ang) * RZ;
+        const vx = -Math.sin(ang) * RX, vz = Math.cos(ang) * RZ, yaw = Math.atan2(-vz, vx);
+        machine.position.set(x, 0, z); machine.rotation.y = yaw;
+        mrb.setNextKinematicTranslation({ x, y: 0, z }); mrb.setNextKinematicRotation(machine.quaternion);
+        const fwd = new THREE.Vector3(vx, 0, vz).normalize();
+        for (const f of fighters) {
+          if (!f.alive || f.removed || (hitCd.get(f.id) ?? 0) > t) continue;
+          const p = f.pos(), rel = p.clone().sub(machine.position);
+          const along = rel.dot(fwd), side = rel.clone().sub(fwd.clone().multiplyScalar(along)).setY(0).length();
+          if (along > 0.4 && along < 2.2 && side < 1.1 && p.y < 2) {
+            hitCd.set(f.id, t + 1.2);
+            if (!f.isKO()) f.knockOut(1.5);
+            f.applyImpulseAll(fwd.clone().multiplyScalar(8).add(new THREE.Vector3(0, 3, 0)));
+            fx.sound('punch'); fx.shake(0.2);
+            fx.feed(`🧊 ${f.name} got plowed by the ice polisher!`);
+          }
+        }
+        recycleProps(b.props, -5, () => new THREE.Vector3((Math.random() - 0.5) * 6, 3, (Math.random() - 0.5) * 6));
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// ---------------- 27. Wrecking Crew (girders high over a city, and a wrecking ball) ----------------
+
+const wrecking: ArenaDef = {
+  id: 'wrecking', name: 'Wrecking Crew', hazard: 'Steel girders high above the city, and a giant wrecking ball swinging across: lie flat or get smashed off',
+  sky: [0x4f8fe0, 0xffd9a8, 0xffcfa0],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const steel = toyMaterial(0xd6372e, { roughness: 0.5, metalness: 0.3 });
+    const H = 0.5;
+    // An H of girders: two long beams and a wide middle deck between them, plus a little platform up on a column.
+    const parts: Rect[] = [{ x: -6, z: 0, w: 2.4, d: 17 }, { x: 6, z: 0, w: 2.4, d: 17 }, { x: 0, z: 0, w: 9.6, d: 5.5 }, { x: 0, z: -6.5, w: 3, d: 1.6 }];
+    for (const r of parts) { const m = b.box(r.x, -H / 2, r.z, r.w, H, r.d, steel, { outline: true }); m.receiveShadow = true; }
+    // Rivet lines and a few planks for looks.
+    const plank = toyMaterial(0xb07a45, { roughness: 0.8, clearcoat: 0 });
+    b.box(0, 0.03, 0, 8.6, 0.06, 4.6, plank, { collide: false });
+    const col = b.box(0, -10, -6.5, 1, 20, 1, steel); col.receiveShadow = true;
+    b.box(0, 1.2, 2.6, 0.25, 0.25, 0.25, steel, { collide: false });
+    // The crane: a tower behind, an arm over the site, and the wrecking ball on its chain.
+    const crane = toyMaterial(0xffc93c, { roughness: 0.5, metalness: 0.2 });
+    b.box(-14, 4, -12, 1.4, 40, 1.4, crane, { collide: false });
+    b.box(-4, 16.2, -6, 24, 0.9, 0.9, crane, { collide: false });
+    const PIVOT = new THREE.Vector3(0, 15.9, 0), LEN = 13.6, BR = 1.3; // lowest point: ball 1 m off the deck (lying flat is safe)
+    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1, 8), toyMaterial(0x30343c, { metalness: 0.6 })); b.add(chain);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(BR, 28, 20), toyMaterial(0x2b2b33, { metalness: 0.6, roughness: 0.4 })); ball.castShadow = true; withOutline(ball, 0.04); b.add(ball);
+    const brb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
+    brb.userData = { kind: 'world' } satisfies BodyTag; b.bodies.push(brb);
+    physics.world.createCollider(RAPIER.ColliderDesc.ball(BR).setCollisionGroups(worldGroups()), brb);
+    // The city far below.
+    const cityCols = ['#7d8fa8', '#a58f84', '#8aa39a', '#b0a08a', '#6f7f99'];
+    for (let i = 0; i < 40; i++) {
+      const a = Math.random() * Math.PI * 2, r = 18 + Math.random() * 45;
+      const w = 4 + Math.random() * 6, d = 4 + Math.random() * 6, top = -8 - Math.random() * 25;
+      const tex = windowTexture(cityCols[i % cityCols.length]); tex.repeat.set(Math.round(w / 2), 4);
+      b.box(Math.cos(a) * r, top - 20, Math.sin(a) * r - 6, w, 40, d, toyMaterial(0xffffff, { map: tex, emissive: 0x333333, emissiveMap: tex, emissiveIntensity: 0.7, clearcoat: 0 }), { collide: false });
+    }
+    b.crate(-6, 0.5, 5); b.crate(6, 0.5, -5, 0.6); b.barrel(2.5, 0.6, 1.5, 0xff9f43); b.barrel(-2.5, 0.6, -1.5, 0x4dabf7);
+    // Swinging: a pendulum across the middle (along x), wider as the round goes on, resting now and then.
+    const sw = { phase: 0, amp: 0, prevX: 0, id: 0, hitCd: new Map<number, number>() };
+    const ballPos = new THREE.Vector3();
+    const place = (a: number) => {
+      ballPos.set(PIVOT.x + Math.sin(a) * LEN, PIVOT.y - Math.cos(a) * LEN, PIVOT.z);
+      ball.position.copy(ballPos); brb.setNextKinematicTranslation(ballPos);
+      const mid = PIVOT.clone().add(ballPos).multiplyScalar(0.5), dir = ballPos.clone().sub(PIVOT);
+      chain.position.copy(mid); chain.scale.set(1, dir.length(), 1); chain.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    };
+    place(0);
+    return {
+      state: { sw },
+      movers: [ball, chain],
+      id: 'wrecking', name: 'Wrecking Crew', killY: -8, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: [...ringSpawns(8, 3.2), ...[-6, 6].flatMap((x) => [-6, -3, 3, 6].map((z) => new THREE.Vector3(x, 0.1, z)))].slice(0, 15),
+      edgeDist: (p) => rectEdgeDist(p, parts),
+      outMsg: (v, by, how) => (how === 'ball' ? `${v} got wrecked!` : by ? `${by} knocked ${v} off the girders!` : `${v} fell off the girders!`),
+      // Lie flat when the ball's on its way and close (bots).
+      duckNow: (p) => (sw.amp > 0.2 && Math.abs(p.z - PIVOT.z) < 2.8 && Math.abs(ballPos.x - p.x) < 5 && Math.sign(p.x - ballPos.x) === Math.sign(ballPos.x - sw.prevX) ? 50 + sw.id : 0),
+      update(dt, t, fighters, fx) {
+        if (!fighters.length) return; // online players: the ball and chain are movers
+        const rt = fx.roundTime();
+        // Starts after 5 s, swings bigger over time (up to about 52°: across the whole deck).
+        sw.amp += ((rt > 5 ? Math.min(0.9, 0.45 + rt * 0.006) : 0) - sw.amp) * Math.min(1, dt * 0.6);
+        sw.phase += dt * Math.sqrt(20 / LEN);
+        const a = Math.sin(sw.phase) * sw.amp;
+        sw.prevX = ballPos.x;
+        place(a);
+        if (Math.sign(ballPos.x) !== Math.sign(sw.prevX)) sw.id++;
+        const vx = (ballPos.x - sw.prevX) / Math.max(dt, 1e-3);
+        if (Math.abs(vx) > 3 && Math.abs(ballPos.x) < 1 && Math.abs(ballPos.x - sw.prevX) > 0) fx.sound('whoosh');
+        for (const f of fighters) {
+          if (!f.alive || f.removed || (sw.hitCd.get(f.id) ?? 0) > t) continue;
+          const hp = f.headPos(), bp = f.pos();
+          if (Math.min(hp.distanceTo(ballPos), bp.distanceTo(ballPos)) > BR + 0.35) continue;
+          sw.hitCd.set(f.id, t + 1);
+          if (!f.isKO()) f.knockOut(2.5);
+          f.applyImpulseAll(new THREE.Vector3(Math.sign(vx || 1) * Math.min(16, 4 + Math.abs(vx) * 0.9), 5, (bp.z - PIVOT.z) * 0.8));
+          fx.burst(bp.clone(), 0xffffff, 14); fx.shake(0.5); fx.sound('crush');
+          fx.feed(`🏗️ ${f.name} got hit by the wrecking ball!`);
+        }
+        for (const pr of b.props) { const tp = pr.rb.translation(); if (new THREE.Vector3(tp.x, tp.y, tp.z).distanceTo(ballPos) < BR + 0.5) { const m = pr.rb.mass(); pr.rb.applyImpulse({ x: Math.sign(vx || 1) * 8 * m, y: 3 * m, z: 0 }, true); } }
+        recycleProps(b.props, -9, () => new THREE.Vector3((Math.random() - 0.5) * 6, 3, (Math.random() - 0.5) * 3));
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// ---------------- 28. Balloon Ride (baskets of three hot-air balloons) ----------------
+
+const balloons: ArenaDef = {
+  id: 'balloons', name: 'Balloon Ride', hazard: 'Three hot-air balloon baskets drifting together and apart: jump between them, and get off one that starts losing air!',
+  sky: [0x6fb7ff, 0xfff3dc, 0xe0f0ff],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const S = 4.4, WALL = 0.85; // basket size and wall height
+    const cols = [0xff5d73, 0xffd23f, 0x4dabf7];
+    const names = ['red', 'yellow', 'blue'];
+    const wicker = patternTexture('#c08a4b', '#a8743c', 8, 0.05, 'planks'); wicker.repeat.set(2, 1);
+    const wickMat = toyMaterial(0xffffff, { map: wicker, roughness: 0.85, clearcoat: 0 });
+    const baskets = cols.map((col, i) => {
+      const g = new THREE.Group(); b.add(g);
+      const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
+      rb.userData = { kind: 'world' } satisfies BodyTag; b.bodies.push(rb);
+      const add = (hx: number, hy: number, hz: number, x: number, y: number, z: number) => {
+        physics.world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(1).setCollisionGroups(worldGroups()), rb);
+        const m = new THREE.Mesh(new RoundedBoxGeometry(hx * 2, hy * 2, hz * 2, 2, 0.06), wickMat); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; g.add(m);
+      };
+      add(S / 2, 0.25, S / 2, 0, -0.25, 0);
+      // Low walls with a gap in each side's middle to get out (or be thrown out).
+      for (const sx of [-1, 1]) {
+        add(0.12, WALL / 2, S * 0.3 / 2, sx * (S / 2 - 0.12), WALL / 2, -S * 0.35); add(0.12, WALL / 2, S * 0.3 / 2, sx * (S / 2 - 0.12), WALL / 2, S * 0.35);
+        add(S * 0.3 / 2, WALL / 2, 0.12, -S * 0.35, WALL / 2, sx * (S / 2 - 0.12)); add(S * 0.3 / 2, WALL / 2, 0.12, S * 0.35, WALL / 2, sx * (S / 2 - 0.12));
+      }
+      // The balloon itself, well above (looks only), and its ropes.
+      const env = new THREE.Mesh(new THREE.SphereGeometry(2.6, 28, 20), toyMaterial(col, { map: patternTexture('#ffffff', '#f0f0f0', 4, 0.01, 'checker'), roughness: 0.5 }));
+      (env.material as THREE.MeshPhysicalMaterial).color.setHex(col); env.scale.y = 1.2; env.position.y = 8.2; g.add(env);
+      const ropeMat = toyMaterial(0x6b4a2a);
+      for (const [rx, rz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        const top = new THREE.Vector3(rx * 1.3, 5.6, rz * 1.3), bot = new THREE.Vector3(rx * (S / 2 - 0.15), WALL, rz * (S / 2 - 0.15));
+        const d = top.clone().sub(bot);
+        const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, d.length(), 6), ropeMat); rope.position.copy(bot.clone().add(top).multiplyScalar(0.5)); rope.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()); g.add(rope);
+      }
+      const burner = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 0.5, 14), toyMaterial(0x30343c, { metalness: 0.6 })); burner.position.y = 5.4; g.add(burner);
+      return { g, rb, env, i, base: (i / 3) * Math.PI * 2 - Math.PI / 2, y: 0, sink: 0, state: 'fly' as 'fly' | 'leak' | 'fall' | 'refill', timer: 0, pos: new THREE.Vector3() };
+    });
+    // Clouds below and around.
+    const cloud = toyMaterial(0xffffff, { roughness: 0.9, clearcoat: 0 });
+    for (let i = 0; i < 30; i++) {
+      const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 40;
+      const c = new THREE.Mesh(new THREE.SphereGeometry(2.5 + Math.random() * 3.5, 14, 10), cloud); c.scale.y = 0.5; c.position.set(Math.cos(a) * r, -12 - Math.random() * 5, Math.sin(a) * r * 0.8 - 4); b.add(c);
+    }
+    const posAt = (bk: (typeof baskets)[number], t: number) => {
+      // Each basket circles slowly round the middle; how far out it is breathes in and out (gaps of ~1 to ~2.7 m: jumpable).
+      const a = bk.base + Math.sin(t * 0.07) * 0.5;
+      const r = 3.6 + Math.sin(t * 0.45 + bk.i * 2.1) * 0.5;
+      return new THREE.Vector3(Math.cos(a) * r, Math.sin(t * 0.6 + bk.i) * 0.35 + bk.y, Math.sin(a) * r);
+    };
+    baskets.forEach((bk) => { bk.pos.copy(posAt(bk, 0)); bk.g.position.copy(bk.pos); bk.rb.setTranslation(bk.pos, true); });
+    for (const bk of baskets) b.crate(bk.pos.x, bk.pos.y + 0.6, bk.pos.z, 0.6);
+    const leak = { timer: 18, next: 0 };
+    const spawns: THREE.Vector3[] = [];
+    for (let k = 0; k < 5; k++) for (const bk of baskets) spawns.push(bk.pos.clone().add(new THREE.Vector3([-1, 1, -1, 1, 0][k] * 1.1, 0.1, [-1, -1, 1, 1, 0][k] * 1.1)));
+    return {
+      state: { baskets, leak },
+      movers: baskets.map((bk) => bk.g),
+      id: 'balloons', name: 'Balloon Ride', killY: -9, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: spawns.slice(0, 15),
+      edgeDist: (p) => Math.max(...baskets.map((bk) => (bk.state === 'fly' ? 0 : -3) + Math.min(S / 2 - Math.abs(p.x - bk.g.position.x), S / 2 - Math.abs(p.z - bk.g.position.z)))),
+      outMsg: (v, by) => (by ? `${by} threw ${v} out of the basket!` : `${v} fell out of the sky!`),
+      update(dt, t, fighters, fx) {
+        if (!fighters.length) return; // online players: the baskets are movers
+        // Every 20 s one balloon starts losing air: it sinks slowly, then drops away, then comes back up refilled.
+        leak.timer -= dt;
+        if (leak.timer <= 0) {
+          const ok = baskets.filter((bk) => bk.state === 'fly');
+          if (ok.length > 1) {
+            const bk = ok[Math.floor(Math.random() * ok.length)];
+            bk.state = 'leak'; bk.timer = 7;
+            fx.announce(`🎈 The ${names[bk.i]} balloon is losing air!`); fx.sound('horn');
+          }
+          leak.timer = Math.max(12, 20 - fx.roundTime() * 0.05);
+        }
+        for (const bk of baskets) {
+          bk.timer -= dt;
+          if (bk.state === 'leak') { bk.y -= dt * 0.35; bk.env.scale.set(1 - (7 - bk.timer) * 0.04, 1.2 - (7 - bk.timer) * 0.06, 1 - (7 - bk.timer) * 0.04); if (bk.timer <= 0) { bk.state = 'fall'; bk.timer = 3; } }
+          else if (bk.state === 'fall') { bk.sink += dt * 9; bk.y -= bk.sink * dt; if (bk.timer <= 0) { bk.state = 'refill'; bk.timer = 6; bk.sink = 0; bk.y = -25; bk.env.scale.set(1, 1.2, 1); } }
+          else if (bk.state === 'refill') { bk.y += (0 - bk.y) * Math.min(1, dt * 0.9); if (bk.timer <= 0) { bk.state = 'fly'; bk.y = 0; } }
+          const p = posAt(bk, t);
+          bk.g.position.copy(p); bk.rb.setNextKinematicTranslation(p);
+        }
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, highway, spleef, cheese, nest, junk, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring, vinyl, seesaw, clawgame, pinball, bouncy, kitchen, rink, wrecking, balloons];

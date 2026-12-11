@@ -21,6 +21,7 @@ export interface BodyTag {
   kind: 'fighter' | 'prop' | 'world';
   fighterId?: number;
   part?: string;
+  heavy?: boolean; // too heavy to lift or throw (Flipper Frenzy's pinball): you can grab it and shove it, that's all
 }
 
 export function tag(body: RAPIER.RigidBody): BodyTag | undefined {

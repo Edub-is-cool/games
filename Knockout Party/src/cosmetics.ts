@@ -12,7 +12,7 @@ export const P = {
   leg: { r: 0.11, half: 0.13, mass: 0.7, hx: 0.14, hy: -0.42, top: 0.24 },
 };
 
-export type Hat = 'none' | 'party' | 'cap' | 'beanie' | 'bow' | 'tophat' | 'cowboy' | 'headphones' | 'viking' | 'chef' | 'flower' | 'propeller' | 'crown' | 'brow' | 'hardhat' | 'wizard' | 'pirate' | 'helmet' | 'bunny' | 'halo' | 'bucket' | 'laurel' | 'pilot' | 'sharkfin' | 'cheese' | 'safari' | 'robodome' | 'flytrap' | 'mystery' | 'plunger' | 'mushroom' | 'cactus' | 'owl' | 'dragon' | 'knighthelm';
+export type Hat = 'none' | 'party' | 'cap' | 'beanie' | 'bow' | 'tophat' | 'cowboy' | 'headphones' | 'viking' | 'chef' | 'flower' | 'propeller' | 'crown' | 'brow' | 'hardhat' | 'wizard' | 'pirate' | 'helmet' | 'bunny' | 'halo' | 'bucket' | 'laurel' | 'pilot' | 'sharkfin' | 'cheese' | 'safari' | 'robodome' | 'flytrap' | 'mystery' | 'plunger' | 'mushroom' | 'cactus' | 'owl' | 'dragon' | 'knighthelm' | 'pinball' | 'toast' | 'teddy' | 'vinyl' | 'balloon' | 'trophy' | 'sweatband' | 'flame' | 'clover';
 export type Face = 'happy' | 'grin' | 'cool' | 'angry' | 'sleepy' | 'surprised' | 'pacifier' | 'starry' | 'goon' | 'goonlash';
 // "Outfit" is the top (upper body) slot.
 export type Outfit = 'none' | 'tshirt' | 'hoodie' | 'jersey' | 'tank' | 'sweater' | 'hawaiian' | 'vest' | 'apron' | 'labcoat' | 'tux' | 'raincoat' | 'overalls' | 'stripes' | 'bowtie' | 'cape' | 'scarf' | 'belt' | 'safety' | 'armor' | 'royalcape';
@@ -23,14 +23,14 @@ export type Suit = 'none' | 'bear' | 'shark' | 'chicken' | 'frog' | 'cat' | 'din
 export type Facial = 'none' | 'mustache' | 'handlebar' | 'beard' | 'goatee' | 'sideburns';
 export type Kind = 'normal' | 'goon' | 'boss' | 'baby' | 'bigman';
 
-export const HATS: Hat[] = ['party', 'cap', 'beanie', 'bow', 'tophat', 'cowboy', 'headphones', 'viking', 'chef', 'flower', 'propeller', 'hardhat', 'wizard', 'pirate', 'helmet', 'bunny', 'halo', 'bucket', 'crown', 'laurel', 'pilot', 'sharkfin', 'cheese', 'safari', 'robodome', 'flytrap', 'mystery', 'plunger', 'mushroom', 'cactus', 'owl', 'dragon', 'none'];
+export const HATS: Hat[] = ['party', 'cap', 'beanie', 'bow', 'tophat', 'cowboy', 'headphones', 'viking', 'chef', 'flower', 'propeller', 'hardhat', 'wizard', 'pirate', 'helmet', 'bunny', 'halo', 'bucket', 'crown', 'laurel', 'pilot', 'sharkfin', 'cheese', 'safari', 'robodome', 'flytrap', 'mystery', 'plunger', 'mushroom', 'cactus', 'owl', 'dragon', 'pinball', 'toast', 'teddy', 'vinyl', 'balloon', 'trophy', 'sweatband', 'flame', 'clover', 'none'];
 export const FACES: Face[] = ['happy', 'grin', 'cool', 'angry', 'sleepy', 'surprised', 'pacifier', 'starry'];
 export const OUTFITS: Outfit[] = ['none', 'tshirt', 'hoodie', 'jersey', 'tank', 'sweater', 'hawaiian', 'vest', 'apron', 'labcoat', 'tux', 'raincoat', 'overalls', 'stripes', 'bowtie', 'cape', 'scarf', 'belt', 'safety', 'royalcape'];
 export const BOTTOMS: Bottom[] = ['none', 'jeans', 'shorts', 'sweats', 'cargo', 'trunks', 'skirt', 'tutu', 'plaid', 'disco'];
 export const GLOVES: Gloves[] = ['none', 'boxing', 'mittens', 'rubber', 'cartoon', 'driving', 'oven', 'garden', 'golden'];
 export const SUITS: Suit[] = ['none', 'bear', 'shark', 'chicken', 'frog', 'cat', 'dino', 'penguin', 'bunny', 'lion', 'robot', 'builder', 'knight'];
 export const FACIALS: Facial[] = ['none', 'mustache', 'handlebar', 'beard', 'goatee', 'sideburns'];
-export const HAT_NAMES: Record<Hat, string> = { none: 'No hat', party: 'Party hat', cap: 'Cap', beanie: 'Beanie', bow: 'Bow', tophat: 'Top hat', cowboy: 'Cowboy hat', headphones: 'Headphones', viking: 'Viking helmet', chef: 'Chef hat', flower: 'Flower', propeller: 'Propeller cap', crown: 'Crown', brow: 'Brow', hardhat: 'Hard hat', wizard: 'Wizard hat', pirate: 'Pirate hat', helmet: 'Bike helmet', bunny: 'Bunny ears', halo: 'Halo', bucket: 'Bucket hat', laurel: 'Laurel wreath', pilot: 'Aviator cap', sharkfin: 'Shark fin hat', cheese: 'Cheese hat', safari: 'Explorer hat', robodome: 'Copper robot hat', flytrap: 'Flytrap hat', mystery: 'Mystery box hat', plunger: 'Plunger hat', mushroom: 'Glow mushroom hat', cactus: 'Cactus hat', owl: 'Night owl hat', dragon: 'Baby dragon hat', knighthelm: 'Knight helmet' };
+export const HAT_NAMES: Record<Hat, string> = { none: 'No hat', party: 'Party hat', cap: 'Cap', beanie: 'Beanie', bow: 'Bow', tophat: 'Top hat', cowboy: 'Cowboy hat', headphones: 'Headphones', viking: 'Viking helmet', chef: 'Chef hat', flower: 'Flower', propeller: 'Propeller cap', crown: 'Crown', brow: 'Brow', hardhat: 'Hard hat', wizard: 'Wizard hat', pirate: 'Pirate hat', helmet: 'Bike helmet', bunny: 'Bunny ears', halo: 'Halo', bucket: 'Bucket hat', laurel: 'Laurel wreath', pilot: 'Aviator cap', sharkfin: 'Shark fin hat', cheese: 'Cheese hat', safari: 'Explorer hat', robodome: 'Copper robot hat', flytrap: 'Flytrap hat', mystery: 'Mystery box hat', plunger: 'Plunger hat', mushroom: 'Glow mushroom hat', cactus: 'Cactus hat', owl: 'Night owl hat', dragon: 'Baby dragon hat', knighthelm: 'Knight helmet', pinball: 'Pinball hat', toast: 'Toast hat', teddy: 'Teddy bear hat', vinyl: 'Record beret', balloon: 'Balloon hat', trophy: 'Trophy hat', sweatband: 'Sweatband', flame: 'Flame hat', clover: 'Lucky clover' };
 export const FACE_NAMES: Record<Face, string> = { goonlash: 'Goon (lashes)', happy: 'Happy', grin: 'Big grin', cool: 'Shades', angry: 'Angry', sleepy: 'Sleepy', surprised: 'Surprised', pacifier: 'Pacifier', starry: 'Star eyes', goon: 'Goon' };
 export const OUTFIT_NAMES: Record<Outfit, string> = { none: 'No top', tshirt: 'T-shirt', hoodie: 'Hoodie', jersey: 'Jersey', tank: 'Tank top', sweater: 'Sweater', hawaiian: 'Hawaiian shirt', vest: 'Puffer vest', apron: 'Apron', labcoat: 'Lab coat', tux: 'Tuxedo', raincoat: 'Raincoat', overalls: 'Overalls', stripes: 'Striped shirt', bowtie: 'Bow tie', cape: 'Cape', scarf: 'Scarf', belt: 'Belt', safety: 'Safety vest', armor: 'Knight armor', royalcape: 'Royal cape' };
 export const BOTTOM_NAMES: Record<Bottom, string> = { none: 'No bottoms', jeans: 'Jeans', shorts: 'Shorts', sweats: 'Sweatpants', cargo: 'Cargo pants', trunks: 'Swim trunks', skirt: 'Skirt', tutu: 'Tutu', plaid: 'Plaid shorts', disco: 'Disco pants' };
@@ -671,6 +671,77 @@ function addHat(v: Visual, hat: Hat, r: number, s: number, color: number) {
       add(mesh(new THREE.SphereGeometry(r * 1.06, 32, 16, 0, Math.PI * 2, 0, RIM), tan, ol));
       const brim = mesh(new THREE.CylinderGeometry(rimR * 1.55, rimR * 1.65, 0.025 * s, 36), tan, ol); brim.position.y = rimY + 0.02 * s; add(brim);
       const band = mesh(new THREE.TorusGeometry(rimR * 1.07, 0.025 * s, 8, 36), softMat(0x5a3418)); band.rotation.x = Math.PI / 2; band.position.y = rimY + 0.055 * s; add(band);
+      break;
+    }
+    case 'pinball': {
+      // A shiny steel pinball balanced on your head (Pinball Wizard).
+      const ball = mesh(new THREE.SphereGeometry(0.13 * s, 28, 18), softMat(0xe3e6ea, { metalness: 0.95, roughness: 0.12, clearcoat: 1, sheen: 0 }), ol); ball.position.y = top + 0.1 * s; add(ball);
+      break;
+    }
+    case 'toast': {
+      // A slice of toast standing on your head, with a pat of butter (Toasty!).
+      const crust = mesh(new RoundedBoxGeometry(0.3 * s, 0.3 * s, 0.06 * s, 3, 0.03 * s), softMat(0x9a5a24), ol); crust.position.y = top + 0.14 * s; crust.rotation.z = 0.12; add(crust);
+      const inside = mesh(new RoundedBoxGeometry(0.25 * s, 0.24 * s, 0.065 * s, 3, 0.03 * s), softMat(0xe8b66a)); inside.position.y = -0.01 * s; crust.add(inside);
+      const butter = mesh(new RoundedBoxGeometry(0.08 * s, 0.06 * s, 0.03 * s, 2, 0.01 * s), softMat(0xfff09a)); butter.position.set(0.02 * s, 0, 0.04 * s); crust.add(butter);
+      break;
+    }
+    case 'teddy': {
+      // A little teddy bear head sitting on top (Grand Prize).
+      const fur = softMat(0xa0703f), pale = softMat(0xe8c9a0), dark = softMat(0x1a1426, { clearcoat: 1 });
+      const hd = mesh(new THREE.SphereGeometry(0.12 * s, 22, 16), fur, ol); hd.position.y = top + 0.1 * s; add(hd);
+      for (const sx of [-1, 1]) {
+        const ear = mesh(new THREE.SphereGeometry(0.045 * s, 14, 10), fur, ol * 0.7); ear.position.set(sx * 0.09 * s, 0.09 * s, -0.01 * s); hd.add(ear);
+        const e = mesh(new THREE.SphereGeometry(0.017 * s, 10, 8), dark); e.position.set(sx * 0.045 * s, 0.03 * s, 0.105 * s); hd.add(e);
+      }
+      const snout = mesh(new THREE.SphereGeometry(0.05 * s, 14, 10), pale); snout.scale.z = 0.7; snout.position.set(0, -0.02 * s, 0.1 * s); hd.add(snout);
+      const nose = mesh(new THREE.SphereGeometry(0.018 * s, 10, 8), dark); nose.position.set(0, 0, 0.135 * s); hd.add(nose);
+      break;
+    }
+    case 'vinyl': {
+      // A record worn like a beret, label on top (Broken Record).
+      const disc = mesh(new THREE.CylinderGeometry(0.2 * s, 0.2 * s, 0.015 * s, 40), softMat(0x16121c, { roughness: 0.3, clearcoat: 0.9 }), ol); disc.position.set(0.02 * s, top + 0.01 * s, -0.01 * s); disc.rotation.z = -0.25; add(disc);
+      const label = mesh(new THREE.CylinderGeometry(0.07 * s, 0.07 * s, 0.018 * s, 28), softMat(0xff5d73)); disc.add(label);
+      const hole = mesh(new THREE.CylinderGeometry(0.012 * s, 0.012 * s, 0.02 * s, 10), softMat(0xffd23f)); disc.add(hole);
+      break;
+    }
+    case 'balloon': {
+      // A red balloon on a string tied to your head (Sky High).
+      const string = mesh(new THREE.CylinderGeometry(0.004 * s, 0.004 * s, 0.28 * s, 6), softMat(0xffffff)); string.position.y = top + 0.14 * s; add(string);
+      const bal = mesh(new THREE.SphereGeometry(0.12 * s, 24, 16), softMat(0xff3b4f, { clearcoat: 1, roughness: 0.2, sheen: 0 }), ol); bal.scale.y = 1.2; bal.position.y = top + 0.42 * s; add(bal);
+      const knot = mesh(new THREE.ConeGeometry(0.02 * s, 0.03 * s, 8), softMat(0xff3b4f)); knot.position.y = top + 0.285 * s; add(knot);
+      break;
+    }
+    case 'trophy': {
+      // A gold trophy cup with handles (Horde Hero).
+      const gold = softMat(0xffc93c, { metalness: 0.75, roughness: 0.25, sheen: 0 });
+      const cup = mesh(new THREE.CylinderGeometry(0.11 * s, 0.06 * s, 0.14 * s, 28), gold, ol); cup.position.y = top + 0.2 * s; add(cup);
+      const stem = mesh(new THREE.CylinderGeometry(0.02 * s, 0.025 * s, 0.07 * s, 12), gold); stem.position.y = top + 0.1 * s; add(stem);
+      const base = mesh(new THREE.CylinderGeometry(0.07 * s, 0.08 * s, 0.035 * s, 24), softMat(0x3a2a20), ol); base.position.y = top + 0.05 * s; add(base);
+      for (const sx of [-1, 1]) { const hdl = mesh(new THREE.TorusGeometry(0.04 * s, 0.012 * s, 8, 16, Math.PI), gold); hdl.position.set(sx * 0.11 * s, top + 0.21 * s, 0); hdl.rotation.z = sx > 0 ? -Math.PI / 2 : Math.PI / 2; add(hdl); }
+      break;
+    }
+    case 'sweatband': {
+      // A striped sweatband round the forehead (Marathon).
+      const band = mesh(new THREE.TorusGeometry(rimR * 1.04, 0.035 * s, 10, 40), softMat(0xffffff, { map: stripeTexture('#ff5d73', '#ffffff', 8) }), ol);
+      band.rotation.x = Math.PI / 2; band.position.y = rimY - 0.01 * s; add(band);
+      break;
+    }
+    case 'flame': {
+      // Your head is on fire (in a good way): glowing flames (Unstoppable).
+      for (const [rr, hh, col, y] of [[0.13, 0.3, 0xff5a1f, 0.12], [0.09, 0.24, 0xffa62b, 0.1], [0.05, 0.16, 0xfff08a, 0.08]] as const) {
+        const fl = mesh(new THREE.ConeGeometry(rr * s, hh * s, 18), softMat(col, { emissive: col, emissiveIntensity: 0.9, sheen: 0 })); fl.position.y = top + y * s; add(fl);
+      }
+      break;
+    }
+    case 'clover': {
+      // A big four-leaf clover sprig (Comeback Kid).
+      const green = softMat(0x3fae4a);
+      const stem = mesh(new THREE.CylinderGeometry(0.008 * s, 0.01 * s, 0.14 * s, 8), softMat(0x2f8a3a)); stem.position.y = top + 0.06 * s; add(stem);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        const leaf = mesh(new THREE.SphereGeometry(0.06 * s, 14, 10), green, ol * 0.6); leaf.scale.set(1, 0.25, 0.8);
+        leaf.position.set(Math.cos(a) * 0.055 * s, top + 0.14 * s, Math.sin(a) * 0.055 * s); leaf.rotation.y = -a; add(leaf);
+      }
       break;
     }
     case 'knighthelm': {

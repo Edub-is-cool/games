@@ -855,8 +855,10 @@ export class UI {
     html += `</div></div><button class="ui-clickable back-btn" data-act="back">◀ Back</button>`;
     // Redrawing while someone is typing a name must not move their cursor or change their text.
     const typing = keepTyping(this.panels.lobby, 'data-dev');
+    const scrollX = this.panels.lobby.querySelector('.cards')?.scrollLeft ?? 0; // the cards row scrolls sideways: keep its place
     this.panels.lobby.innerHTML = html;
     typing?.();
+    { const row = this.panels.lobby.querySelector('.cards'); if (row) row.scrollLeft = scrollX; }
     for (const p of this.players) {
       if (!p.remote) this.panels.lobby.querySelector(`[data-row="${rows[p.row]}"]`)?.classList.add('active');
     }
@@ -1310,8 +1312,10 @@ export class UI {
     html += `<div class="hint">${this.clientLocal.size ? 'Click your card (or ◀ ▶ · A · X · Y) to change your look · B leaves' : 'Press a button on your controller (or Space) to join the match'} · More people on this computer can join too.</div>`;
     html += `<button class="ui-clickable back-btn" data-act="net-leave">◀ Leave</button>`;
     const typing = keepTyping(el, 'data-netname');
+    const scrollX = el.querySelector('.cards')?.scrollLeft ?? 0;
     el.innerHTML = html;
     typing?.();
+    { const row = el.querySelector('.cards'); if (row) row.scrollLeft = scrollX; }
     el.querySelectorAll<HTMLInputElement>('input[data-netname]').forEach((inp) => {
       // Send the name as it's typed (shortly after each keystroke), not only when the box loses focus.
       let timer = 0;

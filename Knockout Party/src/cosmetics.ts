@@ -13,7 +13,7 @@ export const P = {
 };
 
 export type Hat = 'none' | 'party' | 'cap' | 'beanie' | 'bow' | 'tophat' | 'cowboy' | 'headphones' | 'viking' | 'chef' | 'flower' | 'propeller' | 'crown' | 'brow' | 'hardhat' | 'wizard' | 'pirate' | 'helmet' | 'bunny' | 'halo' | 'bucket' | 'laurel' | 'pilot' | 'sharkfin' | 'cheese' | 'safari' | 'robodome' | 'flytrap' | 'mystery' | 'plunger' | 'mushroom' | 'cactus' | 'owl' | 'dragon' | 'knighthelm';
-export type Face = 'happy' | 'grin' | 'cool' | 'angry' | 'sleepy' | 'surprised' | 'pacifier' | 'starry' | 'goon';
+export type Face = 'happy' | 'grin' | 'cool' | 'angry' | 'sleepy' | 'surprised' | 'pacifier' | 'starry' | 'goon' | 'goonlash';
 // "Outfit" is the top (upper body) slot.
 export type Outfit = 'none' | 'tshirt' | 'hoodie' | 'jersey' | 'tank' | 'sweater' | 'hawaiian' | 'vest' | 'apron' | 'labcoat' | 'tux' | 'raincoat' | 'overalls' | 'stripes' | 'bowtie' | 'cape' | 'scarf' | 'belt' | 'safety' | 'armor' | 'royalcape';
 export type Bottom = 'none' | 'jeans' | 'shorts' | 'sweats' | 'cargo' | 'trunks' | 'skirt' | 'tutu' | 'plaid' | 'disco';
@@ -31,7 +31,7 @@ export const GLOVES: Gloves[] = ['none', 'boxing', 'mittens', 'rubber', 'cartoon
 export const SUITS: Suit[] = ['none', 'bear', 'shark', 'chicken', 'frog', 'cat', 'dino', 'penguin', 'bunny', 'lion', 'robot', 'builder', 'knight'];
 export const FACIALS: Facial[] = ['none', 'mustache', 'handlebar', 'beard', 'goatee', 'sideburns'];
 export const HAT_NAMES: Record<Hat, string> = { none: 'No hat', party: 'Party hat', cap: 'Cap', beanie: 'Beanie', bow: 'Bow', tophat: 'Top hat', cowboy: 'Cowboy hat', headphones: 'Headphones', viking: 'Viking helmet', chef: 'Chef hat', flower: 'Flower', propeller: 'Propeller cap', crown: 'Crown', brow: 'Brow', hardhat: 'Hard hat', wizard: 'Wizard hat', pirate: 'Pirate hat', helmet: 'Bike helmet', bunny: 'Bunny ears', halo: 'Halo', bucket: 'Bucket hat', laurel: 'Laurel wreath', pilot: 'Aviator cap', sharkfin: 'Shark fin hat', cheese: 'Cheese hat', safari: 'Explorer hat', robodome: 'Copper robot hat', flytrap: 'Flytrap hat', mystery: 'Mystery box hat', plunger: 'Plunger hat', mushroom: 'Glow mushroom hat', cactus: 'Cactus hat', owl: 'Night owl hat', dragon: 'Baby dragon hat', knighthelm: 'Knight helmet' };
-export const FACE_NAMES: Record<Face, string> = { happy: 'Happy', grin: 'Big grin', cool: 'Shades', angry: 'Angry', sleepy: 'Sleepy', surprised: 'Surprised', pacifier: 'Pacifier', starry: 'Star eyes', goon: 'Goon' };
+export const FACE_NAMES: Record<Face, string> = { goonlash: 'Goon (lashes)', happy: 'Happy', grin: 'Big grin', cool: 'Shades', angry: 'Angry', sleepy: 'Sleepy', surprised: 'Surprised', pacifier: 'Pacifier', starry: 'Star eyes', goon: 'Goon' };
 export const OUTFIT_NAMES: Record<Outfit, string> = { none: 'No top', tshirt: 'T-shirt', hoodie: 'Hoodie', jersey: 'Jersey', tank: 'Tank top', sweater: 'Sweater', hawaiian: 'Hawaiian shirt', vest: 'Puffer vest', apron: 'Apron', labcoat: 'Lab coat', tux: 'Tuxedo', raincoat: 'Raincoat', overalls: 'Overalls', stripes: 'Striped shirt', bowtie: 'Bow tie', cape: 'Cape', scarf: 'Scarf', belt: 'Belt', safety: 'Safety vest', armor: 'Knight armor', royalcape: 'Royal cape' };
 export const BOTTOM_NAMES: Record<Bottom, string> = { none: 'No bottoms', jeans: 'Jeans', shorts: 'Shorts', sweats: 'Sweatpants', cargo: 'Cargo pants', trunks: 'Swim trunks', skirt: 'Skirt', tutu: 'Tutu', plaid: 'Plaid shorts', disco: 'Disco pants' };
 export const GLOVE_NAMES: Record<Gloves, string> = { none: 'Bare hands', boxing: 'Boxing gloves', mittens: 'Mittens', rubber: 'Rubber gloves', cartoon: 'White gloves', driving: 'Leather gloves', oven: 'Oven mitts', garden: 'Gardening gloves', golden: 'Golden gloves' };
@@ -210,9 +210,9 @@ export function buildVisual(look: Look, s = 1): Visual {
   // ---- head ----
   const hr = P.head.r * s;
   v.head.add(mesh(new THREE.SphereGeometry(hr, 40, 28), headMat, OL));
-  addFace(v.head, kind === 'normal' ? look.face : 'goon', hr, s, look.color);
+  addFace(v.head, kind === 'normal' ? look.face : look.face === 'goonlash' ? 'goonlash' : 'goon', hr, s, look.color);
   if (kind === 'normal' && look.facial && look.facial !== 'none') addFacial(v.head, look.facial, hr, s);
-  addHat(v, kind === 'boss' ? 'crown' : kind === 'goon' ? 'brow' : look.hat, hr, s, look.color);
+  addHat(v, kind === 'boss' ? 'crown' : kind === 'goon' ? (look.hat === 'bow' ? 'bow' : 'brow') : look.hat, hr, s, look.color);
   if (suit && sd) addSuit(v, suit, sd, s, hr, bodyH, br);
   if (builder) addToolBelt(v, s, bodyH, br);
 
@@ -254,7 +254,7 @@ export function buildVisual(look: Look, s = 1): Visual {
 
 function addFace(head: THREE.Group, face: Face, r: number, s: number, color: number) {
   const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2 });
-  const ink = new THREE.MeshStandardMaterial({ color: face === 'goon' ? 0xd01818 : 0x14101c, roughness: 0.15 });
+  const ink = new THREE.MeshStandardMaterial({ color: face === 'goon' || face === 'goonlash' ? 0xd01818 : 0x14101c, roughness: 0.15 });
   const dark = new THREE.MeshBasicMaterial({ color: 0x3a1020 });
   const eye = (sx: number, size = 1, pupil = 1, lid = 0) => {
     const { pos, dir } = onHead(r, sx * 0.36, 0.12, -0.012 * s);
@@ -354,6 +354,29 @@ function addFace(head: THREE.Group, face: Face, r: number, s: number, color: num
       mouthArc(0.11, true); blush();
     } break;
     case 'goon': eye(-1); eye(1); mouthArc(0.05, false, true); break;
+    case 'goonlash': {
+      // Horde goon girls: the same scowl, with giant over-the-top eyelashes (longest on the outside) and red lips.
+      eye(-1); eye(1);
+      const lashMat = new THREE.MeshStandardMaterial({ color: 0x0c0810, roughness: 0.4 });
+      for (const sx of [-1, 1]) {
+        const { pos, dir } = onHead(r, sx * 0.36, 0.12, -0.012 * s);
+        const g = new THREE.Group(); faceOut(g, pos, dir); head.add(g);
+        for (let k = 0; k < 6; k++) {
+          const a = (-0.95 + (k / 5) * 1.9) * sx;            // around the top of the eye, from inner to outer corner
+          const len = (0.09 + (k / 5) * 0.09) * s;            // longer toward the outside
+          const lash = new THREE.Mesh(new THREE.CapsuleGeometry(0.007 * s, len, 3, 6), lashMat);
+          const out = new THREE.Vector3(Math.sin(a), Math.cos(a), 0.35).normalize();
+          lash.position.set(Math.sin(a) * 0.066 * s, Math.cos(a) * 0.06 * s, 0.02 * s).addScaledVector(out, len / 2);
+          lash.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), out);
+          g.add(lash);
+          const curl = new THREE.Mesh(new THREE.SphereGeometry(0.011 * s, 8, 6), lashMat); // a little curl at the tip
+          curl.position.copy(lash.position).addScaledVector(out, len / 2 + 0.006 * s); g.add(curl);
+        }
+      }
+      const { pos, dir } = onHead(r, 0, -0.36, 0.002 * s);
+      const lips = mesh(new THREE.SphereGeometry(0.05 * s, 16, 10), softMat(0xd6204a, { clearcoat: 0.8 }), 0.006 * s);
+      lips.scale.set(1.3, 0.55, 0.45); faceOut(lips, pos, dir); head.add(lips);
+    } break;
   }
 }
 

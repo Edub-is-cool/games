@@ -27,6 +27,7 @@ export interface RosterEntry {
   suit?: Suit;
   facial?: Facial;
   tags?: TagId[];       // account tags (Champion and VIP show effects in a match)
+  trail?: 'vip' | 'completionist' | null; // the trail they picked
   royal?: boolean;      // developer powers (see admin.ts)
   strongGrip?: boolean;
 }
@@ -214,7 +215,7 @@ export class Match {
       this.fighters = this.fighters.filter((x) => x !== old);
       const spawns = this.arena.spawns.filter((p) => !this.zone || p.distanceTo(this.zone.pos) > 2.5);
       const at = (spawns.length ? spawns : this.arena.spawns)[Math.floor(Math.random() * (spawns.length ? spawns.length : this.arena.spawns.length))];
-      this.spawn({ name: e.name, color: e.color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags }, at, rs.i, 2);
+      this.spawn({ name: e.name, color: e.color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags, trail: e.trail }, at, rs.i, 2);
       this.renderHud();
     }
   }
@@ -234,7 +235,7 @@ export class Match {
     const spawns = [...this.arena.spawns].sort(() => Math.random() - 0.5);
     this.roster.forEach((e, i) => {
       const color = this.cfg.mode === 'crews' ? TEAM_COLORS[e.team] : this.cfg.mode === 'horde' ? HORDE_BLUE : e.color;
-      this.spawn({ name: e.name, color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags }, spawns[i % spawns.length], i);
+      this.spawn({ name: e.name, color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags, trail: e.trail }, spawns[i % spawns.length], i);
     });
     if (this.cfg.mode === 'horde') {
       this.wave = 0;
@@ -289,7 +290,7 @@ export class Match {
         const kos = f?.koCount ?? 0; // in Horde, knockouts add up over the whole game, not per wave
         if (f && !f.removed) f.destroy(this.r.scene);
         this.fighters = this.fighters.filter((x) => x !== f);
-        const nf = this.spawn({ name: e.name, color: HORDE_BLUE, team: 0, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags }, spawns[i % spawns.length], i, 4);
+        const nf = this.spawn({ name: e.name, color: HORDE_BLUE, team: 0, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags, trail: e.trail }, spawns[i % spawns.length], i, 4);
         if (nf) { nf.koCount = kos; nf.showWear(); }
       }
     });
@@ -299,8 +300,12 @@ export class Match {
     const goons = Math.min(room - (boss ? 1 : 0), boss ? Math.floor(this.wave / 5) : Math.min(7, 1 + this.wave));
     const edgeSpawns = [...this.arena.spawns].sort(() => Math.random() - 0.5);
     const enemyNames = ['Grumble', 'Lump', 'Knuckles', 'Bonk', 'Sludge', 'Moss', 'Grit', 'Thud', 'Wobble', 'Clod'];
+    // About 2 in 5 goons are girls: a pink bow and giant eyelashes (user request).
+    const girlNames = ['Gertie', 'Bertha', 'Madge', 'Brunhilda', 'Mildred', 'Ethel', 'Dot', 'Gladys'];
     for (let i = 0; i < goons; i++) {
-      this.spawn({ name: enemyNames[i % enemyNames.length], color: 0x84a35c, team: 1, isBot: true, kind: 'goon', hat: 'brow', face: 'goon' }, edgeSpawns[i % edgeSpawns.length], -1, 5 + i * 0.6);
+      const girl = Math.random() < 0.4;
+      const name = girl ? girlNames[(i + this.wave) % girlNames.length] : enemyNames[i % enemyNames.length];
+      this.spawn({ name, color: 0x84a35c, team: 1, isBot: true, kind: 'goon', hat: girl ? 'bow' : 'brow', face: girl ? 'goonlash' : 'goon' }, edgeSpawns[i % edgeSpawns.length], -1, 5 + i * 0.6);
     }
     if (boss) this.spawn({ name: 'Big Boss Brute', color: 0x7a3cc2, team: 1, isBot: true, kind: 'boss', hat: 'crown', face: 'goon' }, this.arena.center.clone().add(new THREE.Vector3(0, 0, -1)), -1, 7);
     this.setPhase('countdown');
@@ -423,9 +428,10 @@ export class Match {
     if (this.sparkleT > 0) return;
     this.sparkleT = 0.2;
     for (const f of this.fighters) {
-      if (!f.alive || f.removed || f.isKO() || !f.spec.tags?.some((t) => t === 'vip' || t === 'completionist')) continue;
+      const trail = f.spec.trail === undefined ? (f.spec.tags?.includes('completionist') ? 'completionist' : f.spec.tags?.includes('vip') ? 'vip' : null) : f.spec.trail;
+      if (!f.alive || f.removed || f.isKO() || !trail) continue;
       const v = f.body.rb.linvel();
-      if (Math.hypot(v.x, v.z) > 1.5) this.particles.burst(f.pos(), f.spec.tags.includes('completionist') ? new THREE.Color().setHSL((this.simT * 0.5) % 1, 1, 0.6).getHex() : 0xc77dff, 3, 1.5);
+      if (Math.hypot(v.x, v.z) > 1.5) this.particles.burst(f.pos(), trail === 'completionist' ? new THREE.Color().setHSL((this.simT * 0.5) % 1, 1, 0.6).getHex() : 0xc77dff, 3, 1.5);
     }
   }
 

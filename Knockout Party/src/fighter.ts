@@ -26,6 +26,7 @@ export interface FighterSpec {
   suit?: Suit;
   facial?: Facial;
   tags?: TagId[];
+  trail?: 'vip' | 'completionist' | null; // which tag trail to run with (the player's pick)
   royal?: boolean;      // developer power: royal headbutt
   strongGrip?: boolean; // developer power: grip never runs out
 }

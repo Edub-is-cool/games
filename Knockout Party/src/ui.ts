@@ -13,13 +13,18 @@ import { NetView, buildSnapshot } from './netview';
 import { Accounts, prettyCode, Friend, Invite, Stats } from './account';
 import { Admin, verifyProof, AdminPrefs, tagProof, verifyTags } from './admin';
 import { ACHIEVEMENTS, ACHIEVEMENT_IDS, AchievementId, LOCKED, cleanAchievements, hasAll, isAchievement } from './achievements';
-import { GRANT_IDS, TAGS, TAG_IDS, TagId, badges, cleanTags, isTag } from './tags';
+import { GRANT_IDS, TAGS, TAG_IDS, TagId, badges, cleanTags, isTag, TagStyle, loadTagStyle, saveTagStyle, cleanStyle, chatTagOf, trailOf } from './tags';
 
 const COLOR_NAMES: Record<number, string> = {
   0xff5d73: 'Pink', 0xff9f43: 'Orange', 0xffd23f: 'Yellow', 0x7bd389: 'Mint', 0x2ec4b6: 'Teal', 0x4dabf7: 'Blue',
   0x7c6cff: 'Indigo', 0xc77dff: 'Purple', 0xff7eb6: 'Rose', 0xf8f9fa: 'White', 0x8d6e63: 'Brown', 0x37d67a: 'Green',
+  0xd4a017: 'Gold', 0xb8c0cc: 'Silver', 0x2b2b36: 'Black', 0xb3122e: 'Crimson', 0x1f3a93: 'Navy', 0xb6ff3b: 'Lime', 0xff2fa3: 'Magenta', 0x9fe7ff: 'Sky',
 };
 const PALETTE = [0xff5d73, 0xff9f43, 0xffd23f, 0x7bd389, 0x2ec4b6, 0x4dabf7, 0x7c6cff, 0xc77dff, 0xff7eb6, 0xf8f9fa, 0x8d6e63, 0x37d67a];
+// Extra colors for whoever has the Completionist tag (every achievement earned on that computer).
+const EXTRA_COLORS = [0xd4a017, 0xb8c0cc, 0x2b2b36, 0xb3122e, 0x1f3a93, 0xb6ff3b, 0xff2fa3, 0x9fe7ff];
+const ALL_COLORS = [...PALETTE, ...EXTRA_COLORS];
+const colorsFor = (have: AchievementId[]) => (hasAll(have) ? ALL_COLORS : PALETTE);
 const BOT_NAMES = ['Bonkers', 'Wobbles', 'Noodle', 'Biscuit', 'Pudding', 'Turbo', 'Mochi', 'Gizmo'];
 const MAX = 8;
 const SUGGEST_EMAIL = 'ephraim.wahlstedt@icloud.com'; // where Recommendations go (visible in the page)
@@ -29,10 +34,10 @@ interface LobbyPlayer { deviceId: string; remote?: string; name: string; custom:
 // Some pieces have to be earned first.
 const canWear = (slot: string, item: string, have: AchievementId[]) => { const need = LOCKED[`${slot}:${item}`]; return !need || have.includes(need); };
 // A saved look (from an account or an online player): keep only items that exist in this version of the game.
-function checkLook(look: any, have: AchievementId[]): Partial<LobbyPlayer> {
+function checkLook(look: any, have: AchievementId[], colors: number[] = PALETTE): Partial<LobbyPlayer> {
   const out: any = {};
   for (const s of SLOTS) if (s.items.includes(look?.[s.key]) && canWear(s.key, look[s.key], have)) out[s.key] = look[s.key];
-  if (PALETTE.includes(look?.color)) out.color = look.color;
+  if (colors.includes(look?.color)) out.color = look.color;
   return out;
 }
 const costumeOf = (p: any): Record<string, string> => Object.fromEntries(SLOTS.map((s) => [s.key, p[s.key]]));
@@ -115,6 +120,8 @@ export class UI {
   admin = new Admin();
   private adminPeers = new Set<string>();                 // hosting: joined players who proved they hold the master key
   private peerTags = new Map<string, TagId[]>();          // ...and the tags joined players have proven
+  private peerStyle = new Map<string, TagStyle>();       // joined players' picks: which tag colors their chat, which trail
+  private tagStyle = loadTagStyle();
   private peerAch = new Map<string, AchievementId[]>();   // ...and the achievements they say they have (for unlocked faces)
   private mutedPeers = new Set<string>();                 // ...players a moderator or developer muted in chat
   private tagsFor: string | null = null;                  // Friends screen: whose tags the developer is editing
@@ -207,15 +214,16 @@ export class UI {
     const tags = peer === 'host' ? this.accounts.allTags() : this.tagsOfPeer(peer); // verified tags
     if (!clean) return;
     const c = color ?? this.players.find((p) => p.deviceId.startsWith(`net:${peer}:`))?.color ?? 0xffd23f;
-    this.showChat(name, clean, c, dev, tags);
-    this.net?.broadcast({ t: 'chat', from: name, text: clean, color: c, admin: dev, tags, creator: tags.includes('youtube') });
+    const chatTag = chatTagOf(tags, peer === 'host' ? this.tagStyle : this.peerStyle.get(peer) ?? cleanStyle({}));
+    this.showChat(name, clean, c, dev, tags, chatTag);
+    this.net?.broadcast({ t: 'chat', from: name, text: clean, color: c, admin: dev, tags, chatTag, creator: tags.includes('youtube') });
   }
 
   // A developer's message is gold, and plays a trumpet fanfare for everyone. A YouTube creator's is red, with a chime; other tags have their own colors.
-  private showChat(from: string, text: string, color = 0xffd23f, dev = false, tags: TagId[] = []) {
+  private showChat(from: string, text: string, color = 0xffd23f, dev = false, tags: TagId[] = [], chatTag?: TagId) {
     const log = this.el('chat-log');
     const line = document.createElement('div');
-    const first = TAG_IDS.find((t) => tags.includes(t)); // the top tag picks the color
+    const first = chatTag && tags.includes(chatTag) ? chatTag : TAG_IDS.find((t) => tags.includes(t)); // their pick, or the top tag, picks the color
     line.className = dev ? 'chat-line dev' : first === 'youtube' ? 'chat-line yt' : first ? `chat-line tagged t-${first}` : 'chat-line';
     if (dev) sfx.trumpet(); else if (tags.includes('youtube')) sfx.creator();
     line.style.setProperty('--c', hex(color));
@@ -356,7 +364,7 @@ export class UI {
         const v = (this.el('acct-restore-code') as HTMLInputElement).value;
         if (this.accounts.restore(v)) {
           this.friendMsg = 'Account loaded!';
-          const p = this.players.find((x) => x.owner), look = checkLook(this.accounts.acct?.look, this.admin.valid ? [...ACHIEVEMENT_IDS] : this.accounts.achievements());
+          const p = this.players.find((x) => x.owner), look = checkLook(this.accounts.acct?.look, this.admin.valid ? [...ACHIEVEMENT_IDS] : this.accounts.achievements(), colorsFor(this.accounts.achievements()));
           if (p) { if (this.players.some((o) => o !== p && o.color === look.color)) delete look.color; Object.assign(p, look); }
         } else this.friendMsg = "That backup code didn't work.";
         this.renderFriends(); break;
@@ -386,10 +394,12 @@ export class UI {
         this.admin.load(v).then((ok) => { this.friendMsg = ok ? '🛡️ Master key loaded: developer powers on.' : "That isn't the master key."; if (ok) (this.el('admin-key') as HTMLInputElement | null)?.blur(); this.renderFriends(); });
         break;
       }
+      case 'tag-chat': this.setTagStyle({ ...this.tagStyle, chat: cleanStyle({ chat: el.dataset.v }).chat }); break;
+      case 'tag-trail': this.setTagStyle({ ...this.tagStyle, trail: cleanStyle({ trail: el.dataset.v }).trail }); break;
       case 'acct-switch': {
         if (this.accounts.switchTo(el.dataset.code!)) {
           this.friendMsg = `Switched to ${this.accounts.acct?.name ?? 'that account'}.`;
-          const p = this.players.find((x) => x.owner), look = checkLook(this.accounts.acct?.look, this.admin.valid ? [...ACHIEVEMENT_IDS] : this.accounts.achievements());
+          const p = this.players.find((x) => x.owner), look = checkLook(this.accounts.acct?.look, this.admin.valid ? [...ACHIEVEMENT_IDS] : this.accounts.achievements(), colorsFor(this.accounts.achievements()));
           if (p) { if (this.players.some((o) => o !== p && o.color === look.color)) delete look.color; Object.assign(p, look); }
         }
         this.renderFriends(); break;
@@ -559,7 +569,7 @@ export class UI {
     // The first player on this computer is the account owner: they get the account's name and saved look.
     const owner = !remote && !this.players.some((p) => p.owner);
     const acct = owner ? this.accounts.acct : null;
-    const look = checkLook(remote ? remoteLook : acct?.look, this.wardrobeOf(deviceId));
+    const look = checkLook(remote ? remoteLook : acct?.look, this.wardrobeOf(deviceId), colorsFor(this.achievementsOf(deviceId)));
     const color = look.color !== undefined && !used.has(look.color) ? look.color : PALETTE.find((c) => !used.has(c)) ?? PALETTE[0];
     const teamCounts = [0, 1, 2, 3].map((t) => this.players.filter((p) => p.team === t).length);
     const team = teamCounts.indexOf(Math.min(...teamCounts.slice(0, Math.max(2, this.crewTeams))));
@@ -579,7 +589,8 @@ export class UI {
       // Skip colors other players already have: no two players share a color in Brawl (or King of the Hill).
       const taken = new Set(this.players.filter((o) => o !== p).map((o) => o.color));
       let c = p.color;
-      for (let i = 0; i < PALETTE.length; i++) { c = cycle(PALETTE, c, dir); if (!taken.has(c)) break; }
+      const colors = colorsFor(this.achievementsOf(p.deviceId));
+      for (let i = 0; i < colors.length; i++) { c = cycle(colors, c, dir); if (!taken.has(c)) break; }
       p.color = c;
       if (p.owner) this.accounts.saveLook({ color: c });
     } else if (this.cfg.mode === 'crews') {
@@ -625,7 +636,7 @@ export class UI {
     this.panels.achievements.innerHTML = `<h2>Achievements</h2><div>${have.length} of ${ACHIEVEMENT_IDS.length} earned</div>
       ${a ? '' : '<p>Make an account on the Friends screen: achievements that count things need one.</p>'}
       <div class="stat-grid">${ACHIEVEMENT_IDS.map((id) => { const x = ACHIEVEMENTS[id]; return box(x.icon, x.name, x.how, x.reward, have.includes(id), pct(id)); }).join('')}
-      ${box('🌟', 'Completionist', 'Earn every achievement', badges(['completionist']) + ' tag: rainbow chat and a rainbow trail', hasAll(have), Math.floor((ACHIEVEMENT_IDS.filter((id) => have.includes(id)).length / ACHIEVEMENT_IDS.length) * 100))}</div>
+      ${box('🌟', 'Completionist', 'Earn every achievement', badges(['completionist']) + ' tag: rainbow chat, a rainbow trail and 8 extra colors (gold, silver, black, crimson, navy, lime, magenta, sky)', hasAll(have), Math.floor((ACHIEVEMENT_IDS.filter((id) => have.includes(id)).length / ACHIEVEMENT_IDS.length) * 100))}</div>
       <button class="ui-clickable back-btn" data-act="back">◀ Back</button>`;
     this.focus.achievements.draw();
   }
@@ -686,7 +697,7 @@ export class UI {
   }
 
   private buildRoster(): RosterEntry[] {
-    const roster: RosterEntry[] = this.players.map((p) => { const pw = this.powersOf(p); return { name: this.nameOf(p), color: p.color, team: p.team, isBot: false, deviceId: p.deviceId, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial, royal: !!pw?.royal, strongGrip: !!pw?.grip, tags: this.tagsOf(p) }; });
+    const roster: RosterEntry[] = this.players.map((p) => { const pw = this.powersOf(p); return { name: this.nameOf(p), color: p.color, team: p.team, isBot: false, deviceId: p.deviceId, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial, royal: !!pw?.royal, strongGrip: !!pw?.grip, tags: this.tagsOf(p), trail: trailOf(this.tagsOf(p), this.styleOf(p)) }; });
     const used = new Set(roster.map((e) => e.color));
     const bt = this.botTeams();
     for (let i = 0; i < this.bots; i++) {
@@ -1012,6 +1023,8 @@ export class UI {
     if (p.remote) return p.deviceId.endsWith(':0') ? this.tagsOfPeer(p.deviceId.split(':')[1]) : [];
     return p.owner ? this.accounts.allTags() : [];
   }
+  // A player's tag picks (chat color, trail): the computer's own for local players, what joined players sent.
+  private styleOf(p: LobbyPlayer): TagStyle { return p.remote ? this.peerStyle.get(p.deviceId.split(':')[1]) ?? cleanStyle({}) : this.tagStyle; }
   private tagsOfPeer(peer: string): TagId[] { return [...(this.peerTags.get(peer) ?? []), ...(hasAll(this.peerAch.get(peer) ?? []) ? ['completionist' as const] : [])]; }
   // A moderator (or developer) may act on that player: not on developers, moderators or the host's own players.
   private modMay(peer: string, key: string) {
@@ -1057,7 +1070,7 @@ export class UI {
   private hostMessage(peer: string, m: Msg) {
     const key = (i: number) => `net:${peer}:${i}`;
     if (m.t === 'acct') {
-      if (/^[A-Z]{8}$/.test(String(m.code ?? ''))) { this.accountPeers.add(peer); this.peerAch.set(peer, cleanAchievements(m.ach)); }
+      if (/^[A-Z]{8}$/.test(String(m.code ?? ''))) { this.accountPeers.add(peer); this.peerAch.set(peer, cleanAchievements(m.ach)); this.peerStyle.set(peer, cleanStyle(m.style)); }
       return;
     } else if (m.t === 'join') {
       if (!this.accountPeers.has(peer)) { this.net?.send(peer, { t: 'need-account' }); return; }
@@ -1087,6 +1100,9 @@ export class UI {
     } else if (m.t === 'admin-cmd') {
       const k = String(m.key ?? '');
       if (this.adminPeers.has(peer) || this.modMay(peer, k)) { if (m.c === 'kick') this.kick(k); else if (m.c === 'mute') this.mute(k); }
+      return;
+    } else if (m.t === 'tag-style') {
+      this.peerStyle.set(peer, cleanStyle(m.style));
       return;
     } else if (m.t === 'chat') {
       this.relayChat(peer, String(m.from ?? 'Player'), String(m.text ?? ''));
@@ -1127,7 +1143,7 @@ export class UI {
     c.onMessage = (m) => this.clientMessage(m);
     c.onSnapshot = (buf) => this.view?.onSnapshot(buf);
     c.onClose = (why) => this.leaveOnline(why);
-    c.send({ t: 'acct', code: this.accounts.acct?.code ?? '', name: this.accounts.acct?.name ?? '', ach: this.accounts.achievements() }); // hosts only let players with an account in
+    c.send({ t: 'acct', code: this.accounts.acct?.code ?? '', name: this.accounts.acct?.name ?? '', ach: this.accounts.achievements(), style: this.tagStyle }); // hosts only let players with an account in
     this.status('');
     this.show('netlobby');
   }
@@ -1162,13 +1178,13 @@ export class UI {
     if (!me || me.pick === undefined) return;
     const look = checkLook(me, this.admin.valid ? [...ACHIEVEMENT_IDS] : this.accounts.achievements());
     delete look.color;
-    this.accounts.saveLook({ ...(look as Record<string, string>), ...(this.clientColor && PALETTE.includes(me.pick) ? { color: me.pick } : {}) });
+    this.accounts.saveLook({ ...(look as Record<string, string>), ...(this.clientColor && colorsFor(this.accounts.achievements()).includes(me.pick) ? { color: me.pick } : {}) });
   }
 
   private clientMessage(m: Msg) {
     switch (m.t) {
       case 'lobby': this.clientLobby = m.s; this.saveClientLook(); if (this.screen === 'netlobby') this.renderNetLobby(); break;
-      case 'chat': this.showChat(m.from, m.text, m.color, !!m.admin, m.tags ? cleanTags(m.tags) : m.creator ? ['youtube'] : []); break;
+      case 'chat': this.showChat(m.from, m.text, m.color, !!m.admin, m.tags ? cleanTags(m.tags) : m.creator ? ['youtube'] : [], isTag(m.chatTag) ? m.chatTag : undefined); break;
       case 'challenge':
         // Prove our tags too, with our own key.
         if (this.accounts.tags.size && this.client) {
@@ -1317,6 +1333,7 @@ export class UI {
         <div><input id="acct-name" class="ui-clickable" maxlength="16" value="${esc(a.name)}" />${badges(A.allTags())}<div class="acct-stats">${st.matches} match${st.matches === 1 ? '' : 'es'} · ${st.wins} win${st.wins === 1 ? '' : 's'} <button class="ui-clickable tiny" data-act="stats">📊 Stats</button> · ${A.online ? '<span class="dot on"></span>online' : '<span class="dot"></span>offline (open in another tab?)'}</div></div>
         <div class="acct-code"><span>Your friend code</span><b>${prettyCode(a.code)}</b><button class="ui-clickable tiny" data-act="acct-copy">Copy</button></div>
       </div>
+${this.tagStyleHtml()}
       <div class="join-row"><input id="fr-code" class="ui-clickable" maxlength="9" placeholder="FRIEND CODE" autocomplete="off" spellcheck="false" /><button class="ui-clickable" data-act="fr-add">Add friend</button></div>`;
       html += `<p class="status">${esc(this.friendMsg)}</p><div class="fr-list">`;
       for (const f of a.incoming) html += `<div class="fr-row req"><span class="dot req"></span><b>${esc(f.name)}</b><span class="code">${prettyCode(f.code)}</span><span class="grow">wants to be friends</span><button class="ui-clickable tiny" data-act="fr-accept" data-code="${f.code}">Accept</button><button class="ui-clickable tiny" data-act="fr-decline" data-code="${f.code}">Decline</button></div>`;
@@ -1467,6 +1484,27 @@ export class UI {
       this.padSetup = null; capturePadButton(null); sfx.join();
     } else { capturePadButton(st.dev, (b) => this.padNext(b)); sfx.click(); }
     this.renderSettings();
+  }
+  // Pick which of your tags colors your chat and which trail you run with (only shown when there's a choice).
+  private tagStyleHtml() {
+    const tags = this.accounts.allTags(), st = this.tagStyle;
+    const btn = (act: string, v: string, label: string, on: boolean) => `<button class="ui-clickable tiny${on ? ' on' : ''}" data-act="${act}" data-v="${v}">${label}</button>`;
+    let html = '';
+    if (tags.length > 1) {
+      const cur = st.chat !== 'auto' && tags.includes(st.chat) ? st.chat : 'auto';
+      html += `<div class="pad-row"><span>Chat color</span><span>${btn('tag-chat', 'auto', 'Auto', cur === 'auto')}${TAG_IDS.filter((t) => tags.includes(t)).map((t) => btn('tag-chat', t, `${TAGS[t].icon} ${TAGS[t].label}`, cur === t)).join('')}</span></div>`;
+    }
+    const trails = (['completionist', 'vip'] as const).filter((t) => tags.includes(t));
+    if (trails.length) {
+      const cur = st.trail === 'none' ? 'none' : st.trail !== 'auto' && tags.includes(st.trail) ? st.trail : 'auto';
+      html += `<div class="pad-row"><span>Trail</span><span>${btn('tag-trail', 'auto', 'Auto', cur === 'auto')}${trails.map((t) => btn('tag-trail', t, t === 'vip' ? '💎 Sparkles' : '🌟 Rainbow', cur === t)).join('')}${btn('tag-trail', 'none', 'Off', cur === 'none')}</span></div>`;
+    }
+    return html ? `<div class="tag-style"><div class="stat-title">🏷️ My tag style</div>${html}${this.admin.valid ? '<p class="hint">Your chat is always developer gold while the master key is loaded.</p>' : ''}</div>` : '';
+  }
+  private setTagStyle(next: TagStyle) {
+    this.tagStyle = next; saveTagStyle(next);
+    this.client?.send({ t: 'tag-style', style: next });
+    sfx.click(); this.renderFriends();
   }
   // Other accounts used in this browser, each with a Switch button (their friends and stats are kept).
   private otherAccountsHtml() {

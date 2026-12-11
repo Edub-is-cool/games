@@ -245,6 +245,16 @@ const rooftop: ArenaDef = {
     withOutline(tank, 0.03);
     const cap = new THREE.Mesh(new THREE.ConeGeometry(0.95, 0.6, 24), toyMaterial(0x4a78a8));
     cap.position.set(7, 3.9, -4.55); b.add(cap);
+    // A small raised deck in the middle with steps up the front and back (user request).
+    const deck = toyMaterial(0xc9b79c, { roughness: 0.8, clearcoat: 0 }), trim = toyMaterial(0xffc93c);
+    const DECK = 3.2, DH = 0.9, STEP = DH / 3, TREAD = 0.45;
+    b.box(0, DH / 2, 0, DECK, DH, DECK, deck, { outline: true });
+    b.box(0, DH + 0.02, 0, DECK - 0.3, 0.04, DECK - 0.3, toyMaterial(0xa8957a, { roughness: 0.9, clearcoat: 0 }), { collide: false });
+    for (const sz of [-1, 1]) for (let k = 0; k < 3; k++) {
+      const h = STEP * (k + 1), z = sz * (DECK / 2 + TREAD * (2.5 - k));
+      b.box(0, h / 2, z, 1.8, h, TREAD, deck, { outline: true });
+      b.box(0, h + 0.01, z + sz * (TREAD / 2 - 0.04), 1.8, 0.02, 0.08, trim, { collide: false }); // yellow edge on each step
+    }
     // Loose crates and a beach ball.
     b.crate(-2.5, 0.5, -6); b.crate(-1.6, 0.5, -6, 0.6); b.crate(-10, 0.5, 5, 0.8); b.crate(10, 0.5, -1);
     b.barrel(2, 0.6, 6.5); b.barrel(-3, 0.6, 3); b.ball(-3, 0.6, 1.5); b.ball(4, 0.6, -1, 0x4dabf7);
@@ -2469,7 +2479,7 @@ const spleef: ArenaDef = {
       for (const t of tiles) if (t.layer === li && t.state === 2) d = Math.min(d, rectDist(p, { x: t.x, z: t.z, w: TILE, d: TILE }));
       return d;
     };
-    let crumbleT = 0, crumbled = false;
+    let crumbleT = 0, crumbled = false, dissolveT = -1, dissolveTick = 0;
     const spawns = ringSpawns(15, 4.5, 0.1);
     return {
       id: 'spleef', name: 'Snow Spleef', killY: -12, center: new THREE.Vector3(0, 0, 0), props: b.props,
@@ -2483,8 +2493,28 @@ const spleef: ArenaDef = {
           const li = layerOf(sp.y), tile = tileAt(sp.x, sp.z, li);
           if (tile && tile.state < 2 && sp.y < tile.y + TH / 2 + 0.95) hitTile(tile, fx);
         }
-        // Later in the round the floor starts crumbling by itself, faster and faster.
         const rt = fx.roundTime();
+        // Fewer than 2 fighters left on the top floor (everyone else has dropped through): it dissolves, so the
+        // last ones up there come down and fight on the bottom floor (user request). Not in Horde (waves drop in on top).
+        if (dissolveT < 0 && fighters.length && rt > 3 && !fx.horde()) {
+          const alive = fighters.filter((f) => f.alive && !f.removed);
+          const onTop = alive.filter((f) => f.pos().y > -2.5).length;
+          if (alive.length >= 2 && onTop < 2 && alive.some((f) => f.pos().y <= -2.5 && f.pos().y > -7.5)) {
+            dissolveT = 0;
+            fx.announce('❄️ The top floor is dissolving!');
+            for (const tl of tiles) if (tl.layer === 0 && tl.state === 0) setState(tl, 1); // everything cracks first
+          }
+        }
+        if (dissolveT >= 0) {
+          dissolveT += dt; dissolveTick -= dt;
+          // After 1.5 s of cracking, blocks drop out a few at a time.
+          if (dissolveT > 1.5 && dissolveTick <= 0) {
+            dissolveTick = 0.08;
+            const left = tiles.filter((x) => x.layer === 0 && x.state < 2);
+            if (left.length) hitTile(left[Math.floor(Math.random() * left.length)], fx), hitTile(left[Math.floor(Math.random() * left.length)], fx);
+          }
+        }
+        // Later in the round the floor starts crumbling by itself, faster and faster.
         if (rt > 45) {
           if (!crumbled) { crumbled = true; if (fighters.length) fx.announce('❄️ The snow is starting to crumble!'); }
           crumbleT -= dt;
@@ -2515,6 +2545,8 @@ const spleef: ArenaDef = {
 };
 
 
+const DONUT_R = 1.525, DONUT_T = 0.775; // Lost & Found donut: ring radius and tube radius (outer 2.3, hole 0.75)
+
 // ---------------- 17. Lost & Found (random giant stuff popping up in the void) ----------------
 
 const junk: ArenaDef = {
@@ -2525,7 +2557,7 @@ const junk: ArenaDef = {
     const b = new Builder(physics, scene);
     const wood = patternTexture('#c98a4b', '#8a5a2b', 4, 0.08, 'planks');
     // Every slot in the pool always holds the same kind of thing (so online players see the right shape).
-    type Shape = { make: () => THREE.Object3D; col: () => RAPIER.ColliderDesc; top: number; box?: [number, number]; r?: number };
+    type Shape = { make: () => THREE.Object3D; col: () => RAPIER.ColliderDesc; cols?: () => RAPIER.ColliderDesc[]; top: number; box?: [number, number]; r?: number; hole?: number };
     const box = (w: number, h: number, d: number, mat: THREE.Material) => { const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, Math.min(0.15, h * 0.2)), mat); m.castShadow = true; m.receiveShadow = true; withOutline(m, 0.04); return m; };
     const cyl = (r: number, h: number, mat: THREE.Material, y = 0) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 32), mat); m.position.y = y; m.castShadow = true; m.receiveShadow = true; return m; };
     const shapes: Record<string, Shape> = {
@@ -2543,12 +2575,21 @@ const junk: ArenaDef = {
         return g;
       }, col: () => RAPIER.ColliderDesc.cylinder(0.3, 2.6), top: 0.3, r: 2.6 },
       donut: { make: () => {
-        const g = new THREE.Group(); g.add(cyl(2.3, 0.9, toyMaterial(0xe0a560)));
-        g.add(cyl(2.15, 0.12, toyMaterial(0xff7ab8), 0.47));
-        const hole = cyl(0.6, 0.14, toyMaterial(0x12082a), 0.5); g.add(hole);
-        for (let i = 0; i < 14; i++) { const s = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.16, 4, 6), toyMaterial([0xffd23f, 0x3d8bff, 0xffffff, 0x7bd389][i % 4])); const a = i * 2.4, r = 0.9 + (i % 3) * 0.4; s.position.set(Math.cos(a) * r, 0.55, Math.sin(a) * r); s.rotation.set(Math.PI / 2, 0, a); g.add(s); }
+        // A real ring with a hole right through (outer radius 2.3, hole 0.75), pink icing on top.
+        const g = new THREE.Group();
+        const dough = new THREE.Mesh(new THREE.TorusGeometry(DONUT_R, DONUT_T, 24, 48), toyMaterial(0xe0a560));
+        dough.rotation.x = Math.PI / 2; dough.scale.set(1, 1, 0.45 / DONUT_T); dough.castShadow = true; dough.receiveShadow = true; withOutline(dough, 0.04); g.add(dough);
+        const icing = new THREE.Mesh(new THREE.TorusGeometry(DONUT_R, DONUT_T * 0.93, 20, 48), toyMaterial(0xff7ab8, { clearcoat: 0.8 }));
+        icing.rotation.x = Math.PI / 2; icing.scale.set(1, 1, 0.2 / DONUT_T); icing.position.y = 0.3; g.add(icing);
+        for (let i = 0; i < 18; i++) { const s = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.16, 4, 6), toyMaterial([0xffd23f, 0x3d8bff, 0xffffff, 0x7bd389][i % 4])); const a = i * 2.4, r = 1.05 + (i % 3) * 0.35; s.position.set(Math.cos(a) * r, 0.5, Math.sin(a) * r); s.rotation.set(Math.PI / 2, 0, a); g.add(s); }
         return g;
-      }, col: () => RAPIER.ColliderDesc.cylinder(0.45, 2.3), top: 0.45, r: 2.3 },
+      }, col: () => RAPIER.ColliderDesc.cylinder(0.45, 2.3),
+      // The collider is a ring of 16 boxes, so you can fall through the hole.
+      cols: () => Array.from({ length: 16 }, (_, i) => {
+        const a = (i / 16) * Math.PI * 2;
+        return RAPIER.ColliderDesc.cuboid(DONUT_T, 0.45, 2.3 * Math.sin(Math.PI / 16) + 0.02).setTranslation(Math.cos(a) * DONUT_R, 0, Math.sin(a) * DONUT_R)
+          .setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -a));
+      }), top: 0.45, r: 2.3, hole: 0.75 },
       brick: { make: () => {
         const g = new THREE.Group(); const red = toyMaterial(0xe53935, { clearcoat: 0.8 }); g.add(box(4, 1.2, 2, red));
         for (let x = 0; x < 4; x++) for (let z = 0; z < 2; z++) { const s = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.25, 16), red); s.position.set(-1.5 + x, 0.72, -0.5 + z); g.add(s); }
@@ -2582,7 +2623,7 @@ const junk: ArenaDef = {
       const mesh = new THREE.Group(); const inner = sh.make(); mesh.add(inner); mesh.position.y = HIDE; b.add(mesh);
       const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, HIDE, 0));
       rb.userData = { kind: 'world' } satisfies BodyTag;
-      physics.world.createCollider(sh.col().setFriction(1).setCollisionGroups(worldGroups()), rb);
+      for (const cd of sh.cols?.() ?? [sh.col()]) physics.world.createCollider(cd.setFriction(1).setCollisionGroups(worldGroups()), rb);
       b.bodies.push(rb);
       return { kind, sh, mesh, inner, rb, pos: new THREE.Vector3(0, HIDE, 0), vel: new THREE.Vector3(), rot: 0, spin: 0, life: 0, fallV: 0, grow: 1, active: false };
     });
@@ -2610,7 +2651,7 @@ const junk: ArenaDef = {
     // How far inside an object's top (positive) or outside it (negative) a point is.
     const inside = (o: Obj, p: THREE.Vector3) => {
       const dx = p.x - o.pos.x, dz = p.z - o.pos.z;
-      if (o.sh.r) return o.sh.r - Math.hypot(dx, dz);
+      if (o.sh.r) { const d = Math.hypot(dx, dz); return o.sh.hole ? Math.min(o.sh.r - d, d - o.sh.hole) : o.sh.r - d; }
       const c = Math.cos(-o.rot), s = Math.sin(-o.rot), lx = dx * c - dz * s, lz = dx * s + dz * c;
       const [hx, hz] = o.sh.box!;
       return Math.min(hx - Math.abs(lx), hz - Math.abs(lz));
@@ -2672,7 +2713,11 @@ const junk: ArenaDef = {
           const top = o.pos.y + o.sh.top;
           if (top > p.y + 1.6) continue;
           const d = Math.hypot(o.pos.x - p.x, o.pos.z - p.z) - pickSize(o);
-          if (d < bestD) { bestD = d; best = new THREE.Vector3(o.pos.x, top, o.pos.z); }
+          if (d < bestD) {
+            bestD = d; best = new THREE.Vector3(o.pos.x, top, o.pos.z);
+            // A donut's middle is a hole: aim for the near side of the ring instead.
+            if (o.sh.hole) { const toP = new THREE.Vector3(p.x - o.pos.x, 0, p.z - o.pos.z); if (toP.lengthSq() < 1e-4) toP.set(1, 0, 0); best.addScaledVector(toP.normalize(), (o.sh.r! + o.sh.hole) / 2); }
+          }
         }
         if (!best) return null;
         // How far we still have to run toward it before our own ground ends (jump there).

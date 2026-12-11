@@ -69,6 +69,7 @@ export interface Account {
   maps?: string[]; // arenas played on (for World Tour)
   look?: Record<string, string | number>; // your fighter's costume (one item per slot) and color
 }
+export interface RecordEntry { code: string; name: string; stats: Stats; me: boolean; at: number; live: boolean; }
 export interface FriendStatus { online: boolean; name?: string; hosting?: string | null; tags?: TagId[]; }
 export interface Invite { from: Friend; room: string; }
 
@@ -375,6 +376,23 @@ export class Accounts {
     const r = await this.ask(code, { t: 'stats?' });
     if (r?.t !== 'stats') return null;
     return { name: String(r.name ?? 'Friend').slice(0, 16), stats: r.share && r.stats ? fixStats(r.stats) : null };
+  }
+  // The friends leaderboard (Records): you plus every friend who shares their stats. Online friends are asked now;
+  // offline ones show the stats we last got from them (kept in localStorage `kp-friend-stats`), marked with when.
+  async leaderboard(): Promise<RecordEntry[]> {
+    const a = this.acct; if (!a) return [];
+    let cache: Record<string, { name: string; stats: Stats; at: number }> = {};
+    try { cache = JSON.parse(localStorage.getItem('kp-friend-stats') || '{}'); } catch { /* start over */ }
+    const rows: RecordEntry[] = [{ code: a.code, name: a.name, stats: a.stats, me: true, at: Date.now(), live: true }];
+    await Promise.all(a.friends.map(async (fr) => {
+      const r = this.online ? await this.friendStats(fr.code) : null;
+      if (r && r.stats) { cache[fr.code] = { name: r.name, stats: r.stats, at: Date.now() }; rows.push({ code: fr.code, name: r.name, stats: r.stats, me: false, at: Date.now(), live: true }); }
+      else if (r) delete cache[fr.code]; // they made their stats private
+      else if (cache[fr.code]) rows.push({ code: fr.code, name: cache[fr.code].name, stats: fixStats(cache[fr.code].stats), me: false, at: cache[fr.code].at, live: false });
+    }));
+    for (const code of Object.keys(cache)) if (!a.friends.some((f) => f.code === code)) delete cache[code]; // not friends any more
+    localStorage.setItem('kp-friend-stats', JSON.stringify(cache));
+    return rows;
   }
   async invite(code: string, room: string) { await this.ask(code, { t: 'invite', room }, false); }
 

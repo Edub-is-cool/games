@@ -248,11 +248,11 @@ const rooftop: ArenaDef = {
     cap.position.set(7, 3.9, -4.55); b.add(cap);
     // A small raised deck in the middle with steps up the front and back (user request).
     const deck = toyMaterial(0xc9b79c, { roughness: 0.8, clearcoat: 0 }), trim = toyMaterial(0xffc93c);
-    const DECK = 3.2, DH = 0.9, STEP = DH / 3, TREAD = 0.45;
+    const DECK = 3.2, STEPS = 6, DH = 1.8, STEP = DH / STEPS, TREAD = 0.45; // 1.8 m high (raised from 0.9 at the user's request)
     b.box(0, DH / 2, 0, DECK, DH, DECK, deck, { outline: true });
     b.box(0, DH + 0.02, 0, DECK - 0.3, 0.04, DECK - 0.3, toyMaterial(0xa8957a, { roughness: 0.9, clearcoat: 0 }), { collide: false });
-    for (const sz of [-1, 1]) for (let k = 0; k < 3; k++) {
-      const h = STEP * (k + 1), z = sz * (DECK / 2 + TREAD * (2.5 - k));
+    for (const sz of [-1, 1]) for (let k = 0; k < STEPS; k++) {
+      const h = STEP * (k + 1), z = sz * (DECK / 2 + TREAD * (STEPS - 0.5 - k));
       b.box(0, h / 2, z, 1.8, h, TREAD, deck, { outline: true });
       b.box(0, h + 0.01, z + sz * (TREAD / 2 - 0.04), 1.8, 0.02, 0.08, trim, { collide: false }); // yellow edge on each step
     }
@@ -3294,4 +3294,396 @@ const nest: ArenaDef = {
   },
 };
 
-export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, highway, spleef, cheese, nest, junk, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring];
+// ---------------- 20. Record Scratch (a giant spinning record) ----------------
+
+// Props that fall off a map with no floor come back on top (Record Scratch, Tipping Point).
+function recycleProps(props: Prop[], belowY: number, at: () => THREE.Vector3) {
+  for (const pr of props) {
+    if (pr.rb.translation().y > belowY) continue;
+    const p = at();
+    pr.rb.setTranslation({ x: p.x, y: p.y, z: p.z }, true);
+    pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); pr.rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  }
+}
+
+const vinyl: ArenaDef = {
+  id: 'vinyl', name: 'Record Scratch', hazard: 'A giant spinning record, and the needle arm sweeps across it: lie down or get scratched!',
+  sky: [0x2a1550, 0xff7ac8, 0x5a2d7a],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const R = 10;                    // the record's radius
+    const PIVOT = new THREE.Vector3(0, 0, -13), ARM_L = 26, ARM_BOTTOM = 1.1;
+    // The record: one kinematic body turning round the middle (fighters on it are carried round, see fighter.ts).
+    const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0, 0));
+    rb.userData = { kind: 'world' } satisfies BodyTag;
+    b.bodies.push(rb);
+    physics.world.createCollider(RAPIER.ColliderDesc.cylinder(0.2, R).setTranslation(0, -0.2, 0).setFriction(1).setCollisionGroups(worldGroups()), rb);
+    const disc = new THREE.Group(); b.add(disc);
+    const grooves = canvasTex(512, 512, (g) => {
+      g.fillStyle = '#16121c'; g.fillRect(0, 0, 512, 512);
+      for (let r = 250; r > 80; r -= 3) { g.strokeStyle = r % 9 ? '#231d2b' : '#2f2838'; g.lineWidth = 1.5; g.beginPath(); g.arc(256, 256, r, 0, Math.PI * 2); g.stroke(); }
+      // The label: our own made-up record company, with a star so you can see it spin.
+      g.fillStyle = '#ff5d73'; g.beginPath(); g.arc(256, 256, 78, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#ffd23f'; g.beginPath();
+      for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2 - Math.PI / 2, rr = i % 2 ? 18 : 42; g.lineTo(256 + Math.cos(a) * rr, 200 + Math.sin(a) * rr * 0.6 + 10); }
+      g.fill();
+      g.fillStyle = '#fff'; g.font = 'bold 26px sans-serif'; g.textAlign = 'center'; g.fillText('KO RECORDS', 256, 300);
+      g.font = 'bold 16px sans-serif'; g.fillText('side B · 33⅓', 256, 322);
+    });
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.4, 96), [
+      toyMaterial(0x16121c, { roughness: 0.3, clearcoat: 0.8 }), toyMaterial(0xffffff, { map: grooves, roughness: 0.35, clearcoat: 0.9 }), toyMaterial(0x16121c),
+    ]);
+    top.position.y = -0.2; top.castShadow = true; top.receiveShadow = true; withOutline(top, 0.05); disc.add(top);
+    // The spindle in the middle (doesn't turn: something to hold on to).
+    const spindle = b.cylinder(0, 0.45, 0, 0.3, 0.9, toyMaterial(0xd9dde3, { metalness: 0.7, roughness: 0.25 }), 20);
+    withOutline(spindle, 0.03);
+    // The turntable underneath and the table far below (nothing to land on: fall off and you're out).
+    const plinth = new THREE.Mesh(new RoundedBoxGeometry(30, 3, 26, 3, 0.4), toyMaterial(0x9b6b43, { map: patternTexture('#a8764b', '#93653f', 6, 0.04, 'planks'), roughness: 0.7, clearcoat: 0.2 }));
+    plinth.position.set(0, -7.5, -1.5); plinth.receiveShadow = true; b.add(plinth);
+    const platter = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.6, R + 0.6, 5.6, 64), toyMaterial(0xb8bec8, { metalness: 0.6, roughness: 0.3 }));
+    platter.position.y = -3.2; b.add(platter);
+    for (const [x, z, c] of [[11.5, 9, 0x4dabf7], [13, 9, 0x7cd67c], [14.5, 9, 0xffd23f]] as const) {
+      const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.5, 24), toyMaterial(c)); knob.position.set(x, -5.8, z); b.add(knob);
+    }
+    // Disco lights in the sky.
+    const lights: THREE.Mesh[] = [];
+    for (let i = 0; i < 14; i++) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.6 + Math.random() * 0.8, 12, 8), new THREE.MeshBasicMaterial({ color: [0xff5d73, 0x4dabf7, 0xffd23f, 0x7cd67c, 0xc77dff][i % 5] }));
+      const a = (i / 14) * Math.PI * 2;
+      m.position.set(Math.cos(a) * 30, 6 + Math.random() * 10, Math.sin(a) * 22 - 14); b.add(m); lights.push(m);
+    }
+    // The needle arm: a long bar from a post behind the record that sweeps across it at chest height.
+    const arm = new THREE.Group(); arm.position.copy(PIVOT); b.add(arm);
+    const metal = toyMaterial(0xe3e6ea, { metalness: 0.75, roughness: 0.25 });
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.1, 3, 24), toyMaterial(0x30343c, { metalness: 0.5 })); post.position.set(0, -0.4, 0); arm.add(post);
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, ARM_L, 16), metal);
+    bar.rotation.z = Math.PI / 2; bar.position.set(ARM_L / 2, ARM_BOTTOM + 0.16, 0); bar.castShadow = true; withOutline(bar, 0.03); arm.add(bar);
+    const head = new THREE.Mesh(new RoundedBoxGeometry(1.2, 0.5, 0.9, 3, 0.1), toyMaterial(0x30343c)); head.position.set(ARM_L, ARM_BOTTOM + 0.1, 0); arm.add(head);
+    const glow = new THREE.MeshBasicMaterial({ color: 0xff3b3b, transparent: true, opacity: 0 });
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.35, 12, 8), glow); lamp.position.set(0, 1.4, 0); arm.add(lamp);
+    // The arm points along local +x; angle 0 = resting to the right of the post, π = to the left. Sweeping goes past
+    // π/2 (pointing at the camera, straight across the middle of the record).
+    const sweep = { state: 'wait' as 'wait' | 'warn' | 'run', timer: 9, from: 0, to: Math.PI, ang: 0, prev: 0, t: 0, id: 0, passes: 0, hit: new Set<number>() };
+    const setArm = (a: number) => { arm.rotation.y = -a; }; // rotation.y = -a turns +x toward +z as a grows
+    setArm(0);
+    // A few things to fight with.
+    b.ball(-3, 0.6, 2, 0x4dabf7); b.ball(4, 0.6, -2, 0xffd23f); b.crate(2.5, 0.5, 4.5); b.crate(-5, 0.5, -3, 0.6);
+    let spin = 0;
+    const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tmp = new THREE.Vector3();
+    const armAngleOf = (p: THREE.Vector3) => Math.atan2(p.z - PIVOT.z, p.x - PIVOT.x); // 0 = right, π/2 = toward the camera
+    return {
+      state: { sweep },
+      movers: [disc, arm],
+      id: 'vinyl', name: 'Record Scratch', killY: -4, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: ringSpawns(15, 6),
+      edgeDist: (p) => R - Math.hypot(p.x, p.z),
+      outMsg: (v, by) => (by ? `${by} spun ${v} right off the record!` : `${v} flew off the record!`),
+      duckNow: (p) => (sweep.state !== 'wait' && Math.hypot(p.x - PIVOT.x, p.z - PIVOT.z) < ARM_L + 1 ? 100 + sweep.id : 0),
+      update(dt, t, fighters, fx) {
+        for (const [i, m] of lights.entries()) m.position.y += Math.sin(t * 2 + i) * dt * 0.6;
+        if (!fighters.length) return; // online players mirror the host (the movers carry the record and the arm)
+        // The record turns, a little faster as the round goes on.
+        const w = Math.min(0.75, 0.3 + fx.roundTime() * 0.004);
+        spin += w * dt;
+        q.setFromAxisAngle(up, spin);
+        rb.setNextKinematicRotation(q);
+        disc.quaternion.copy(q);
+        // The needle arm: wait, warn (lamp flashes), then sweep across the record from one side to the other.
+        sweep.timer -= dt;
+        if (sweep.state === 'wait' && sweep.timer <= 0) {
+          sweep.state = 'warn'; sweep.timer = 1.6;
+          fx.announce('🎵 Needle coming: lie down!'); fx.sound('horn');
+        } else if (sweep.state === 'warn') {
+          glow.opacity = Math.sin(t * 20) > 0 ? 1 : 0.2;
+          if (sweep.timer <= 0) { sweep.state = 'run'; sweep.t = 0; sweep.id++; sweep.hit.clear(); fx.sound('whoosh'); }
+        }
+        if (sweep.state === 'run') {
+          sweep.t += dt / 1.7;
+          const k = Math.min(1, sweep.t), e = k * k * (3 - 2 * k);
+          sweep.prev = sweep.ang;
+          sweep.ang = sweep.from + (sweep.to - sweep.from) * e;
+          const lo = Math.min(sweep.prev, sweep.ang) - 0.03, hi = Math.max(sweep.prev, sweep.ang) + 0.03;
+          const dir = Math.sign(sweep.to - sweep.from);
+          for (const f of fighters) {
+            if (!f.alive || f.removed || sweep.hit.has(f.id)) continue;
+            const hp = f.headPos(), bp = f.pos();
+            const tall = Math.max(hp.y + 0.2, bp.y + 0.25);
+            const a = armAngleOf(bp), d = Math.hypot(bp.x - PIVOT.x, bp.z - PIVOT.z);
+            if (a > lo && a < hi && d < ARM_L + 0.6 && tall > ARM_BOTTOM && bp.y < ARM_BOTTOM + 1.6) {
+              sweep.hit.add(f.id);
+              fx.burst(hp.clone(), 0xffffff, 14); fx.shake(0.45); fx.sound('crush');
+              if (!f.isKO()) f.knockOut(2.5);
+              // Shoved along the way the arm is going (sideways to it), and up.
+              const ta = a + dir * Math.PI / 2;
+              f.applyImpulseAll(tmp.set(Math.cos(ta) * 9, 4, Math.sin(ta) * 9));
+              fx.feed(`🎵 ${f.name} got scratched by the needle!`);
+            }
+          }
+          for (const pr of b.props) {
+            const tp = pr.rb.translation(), pp = new THREE.Vector3(tp.x, tp.y, tp.z), a = armAngleOf(pp);
+            if (a > lo && a < hi && pp.distanceTo(PIVOT) < ARM_L && tp.y + 0.4 > ARM_BOTTOM) { const ta = a + dir * Math.PI / 2; pr.rb.applyImpulse({ x: Math.cos(ta) * 6 * pr.rb.mass(), y: 1.5 * pr.rb.mass(), z: Math.sin(ta) * 6 * pr.rb.mass() }, true); }
+          }
+          if (k >= 1) {
+            sweep.state = 'wait'; sweep.passes++; glow.opacity = 0;
+            sweep.timer = Math.max(6, 13 - sweep.passes * 0.8);
+            [sweep.from, sweep.to] = [sweep.to, sweep.from]; // next time it sweeps back the other way
+          }
+        }
+        setArm(sweep.ang);
+        recycleProps(b.props, -8, () => new THREE.Vector3((Math.random() - 0.5) * 6, 4, (Math.random() - 0.5) * 6));
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// ---------------- 21. Tipping Point (a giant seesaw above the clouds) ----------------
+
+const seesaw: ArenaDef = {
+  id: 'seesaw', name: 'Tipping Point', hazard: 'A giant seesaw that tips toward wherever the weight is: crowd one end and down it goes!',
+  sky: [0x5aa9ff, 0xfff1d6, 0xd6ecff],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const L = 24, W = 7, MAX = 0.34; // plank length and width; steepest tilt (about 19°)
+    const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0, 0));
+    rb.userData = { kind: 'world' } satisfies BodyTag;
+    b.bodies.push(rb);
+    const col = (hx: number, hy: number, hz: number, x: number, y: number, z: number) =>
+      physics.world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(1).setCollisionGroups(worldGroups()), rb);
+    col(L / 2, 0.3, W / 2, 0, -0.3, 0);       // the plank
+    col(1.1, 0.2, W / 2, 0, 0.2, 0);          // a hump over the pivot in the middle
+    col(0.15, 0.25, W / 2, L / 2 - 0.15, 0.25, 0); col(0.15, 0.25, W / 2, -L / 2 + 0.15, 0.25, 0); // low lips at both ends
+    const plank = new THREE.Group(); b.add(plank);
+    const wood = patternTexture('#e0a458', '#c98b43', 8, 0.04, 'planks'); wood.repeat.set(4, 1.2);
+    const deck = new THREE.Mesh(new RoundedBoxGeometry(L, 0.6, W, 3, 0.12), toyMaterial(0xffffff, { map: wood, roughness: 0.75, clearcoat: 0.1 }));
+    deck.position.y = -0.3; deck.castShadow = true; deck.receiveShadow = true; withOutline(deck, 0.04); plank.add(deck);
+    const red = toyMaterial(0xff5d73), blue = toyMaterial(0x4dabf7), yellow = toyMaterial(0xffd23f);
+    const hump = new THREE.Mesh(new RoundedBoxGeometry(2.2, 0.4, W, 3, 0.1), yellow); hump.position.y = 0.2; withOutline(hump, 0.03); plank.add(hump);
+    for (const sx of [-1, 1]) {
+      const lip = new THREE.Mesh(new RoundedBoxGeometry(0.3, 0.5, W, 3, 0.08), sx < 0 ? red : blue); lip.position.set(sx * (L / 2 - 0.15), 0.25, 0); withOutline(lip, 0.03); plank.add(lip);
+      // Seesaw handles, like a playground one (only for looks: too high and thin to matter).
+      const hand = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.09, 8, 20, Math.PI), sx < 0 ? red : blue); hand.position.set(sx * (L / 2 - 2.2), 0, 0); hand.rotation.y = Math.PI / 2; plank.add(hand);
+    }
+    // The pivot underneath (no collider) on a pillar of rock that goes down into the clouds.
+    const tri = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 2.4, 3.2, 4), toyMaterial(0x7c5cff)); tri.position.y = -2.2; tri.rotation.y = Math.PI / 4; b.add(tri);
+    const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, W + 0.8, 16), toyMaterial(0xd9dde3, { metalness: 0.7, roughness: 0.3 })); axle.rotation.x = Math.PI / 2; axle.position.y = -0.65; b.add(axle);
+    const rock = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 4.5, 30, 10), toyMaterial(0x9a8f86, { roughness: 0.95, clearcoat: 0 })); rock.position.y = -18.8; b.add(rock);
+    // Clouds below and around.
+    const cloud = toyMaterial(0xffffff, { roughness: 0.9, clearcoat: 0 });
+    for (let i = 0; i < 34; i++) {
+      const a = Math.random() * Math.PI * 2, r = 4 + Math.random() * 40;
+      const c = new THREE.Mesh(new THREE.SphereGeometry(2.5 + Math.random() * 3.5, 14, 10), cloud);
+      c.scale.y = 0.55; c.position.set(Math.cos(a) * r, -14 - Math.random() * 4, Math.sin(a) * r * 0.8 - 4); b.add(c);
+    }
+    for (let i = 0; i < 6; i++) {
+      const c = new THREE.Mesh(new THREE.SphereGeometry(3 + Math.random() * 2, 14, 10), cloud);
+      c.scale.y = 0.5; c.position.set((Math.random() - 0.5) * 70, 4 + Math.random() * 8, -30 - Math.random() * 10); b.add(c);
+    }
+    // Loose stuff: barrels roll downhill, and a heavy bowling ball whose weight tips the seesaw too.
+    b.barrel(-4, 0.7, -1.5); b.barrel(5, 0.7, 1.8, 0xd6372e); b.crate(-8, 0.5, 1.5); b.crate(8.5, 0.5, -1.8, 0.6);
+    const bowl = b.ball(2, 0.7, 0, 0x2b2b3a); bowl.rb.collider(0).setMass(6); bowl.rb.collider(0).setRestitution(0.1);
+    let tilt = 0, wobble = 0, warned = false;
+    const q = new THREE.Quaternion(), zAxis = new THREE.Vector3(0, 0, 1), local = new THREE.Vector3();
+    // A point in the plank's own frame (x along it, y up from its top).
+    const toLocal = (p: THREE.Vector3) => local.copy(p).applyAxisAngle(zAxis, -tilt);
+    return {
+      state: { get tilt() { return tilt; } },
+      movers: [plank],
+      id: 'seesaw', name: 'Tipping Point', killY: -9, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: [-9, -6, -3, 3, 6, 9, -7.5, 7.5, -4.5, 4.5, -1.5, 1.5, -10.5, 10.5, 0].map((x, i) => new THREE.Vector3(x, 0.3, i % 2 ? 1.6 : -1.6)),
+      edgeDist: (p) => { const l = toLocal(p); return Math.min(L / 2 - Math.abs(l.x), W / 2 - Math.abs(l.z)); },
+      outMsg: (v, by) => (by ? `${by} tipped ${v} into the clouds!` : `${v} slid off the seesaw!`),
+      update(dt, t, fighters, fx) {
+        if (!fighters.length) { tilt = 2 * Math.atan2(plank.quaternion.z, plank.quaternion.w); return; } // online: the plank is a mover
+        // Weight on each side: every fighter standing on the plank counts 1 times how far out they are, props by their mass.
+        let torque = 0;
+        const on = (p: THREE.Vector3) => { const l = toLocal(p); return Math.abs(l.x) < L / 2 && Math.abs(l.z) < W / 2 + 0.3 && l.y > -1 && l.y < 3.5 ? l.x : null; };
+        for (const f of fighters) { if (!f.alive || f.removed) continue; const x = on(f.pos()); if (x !== null) torque += x * f.totalMass / 6; }
+        for (const pr of b.props) { const tp = pr.rb.translation(), x = on(new THREE.Vector3(tp.x, tp.y, tp.z)); if (x !== null) torque += x * pr.rb.mass() / 4; }
+        // More touchy as the round goes on, with a slow wobble of its own so it never sits quite still.
+        const touch = 0.011 * (1 + fx.roundTime() / 60);
+        wobble = Math.sin(t * 0.37) * 0.05 + Math.sin(t * 0.9) * 0.02;
+        const want = THREE.MathUtils.clamp(-torque * touch + wobble, -MAX, MAX);
+        const rate = 0.22; // radians a second it can turn
+        tilt += THREE.MathUtils.clamp(want - tilt, -rate * dt, rate * dt);
+        if (Math.abs(tilt) > MAX * 0.85 && !warned) { warned = true; fx.announce('⚖️ It\'s tipping right over!'); }
+        if (Math.abs(tilt) < MAX * 0.4) warned = false;
+        q.setFromAxisAngle(zAxis, tilt);
+        rb.setNextKinematicRotation(q);
+        plank.quaternion.copy(q);
+        recycleProps(b.props, -12, () => new THREE.Vector3((Math.random() - 0.5) * 4, 4, (Math.random() - 0.5) * 3));
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// ---------------- 22. Prize Grab (inside a giant claw machine) ----------------
+
+const clawgame: ArenaDef = {
+  id: 'claw', name: 'Prize Grab', hazard: 'You\'re the prizes! The claw picks someone (red ring): run! Grabbed? It drops you down the prize chute',
+  sky: [0xff9ad5, 0xfff0fa, 0xffc4e6],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const W = 18, D = 13, TOP_Y = 8.5;
+    const CHUTE: Rect = { x: W / 2 - 1.8, z: -D / 2 + 1.8, w: 3.6, d: 3.6 }; // the prize chute: a hole in the back right corner
+    const floorTex = patternTexture('#ffd6ec', '#ffc2e2', 10, 0.02, 'checker');
+    floorWithHoles(b, W, D, [CHUTE], floorTex);
+    room(b, W, D, toyMaterial(0xc77dff, { roughness: 0.5 }), toyMaterial(0xffd23f));
+    // Striped hazard lip round the two open sides of the chute, low enough to be thrown over.
+    const stripe = canvasTex(128, 16, (g) => { for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#1a1426' : '#ffd23f'; g.fillRect(i * 16, 0, 16, 16); } });
+    stripe.wrapS = THREE.RepeatWrapping; stripe.repeat.set(3, 1);
+    const lipMat = toyMaterial(0xffffff, { map: stripe });
+    b.box(CHUTE.x - CHUTE.w / 2 - 0.1, 0.15, CHUTE.z, 0.2, 0.3, CHUTE.d, lipMat);
+    b.box(CHUTE.x, 0.15, CHUTE.z + CHUTE.d / 2 + 0.1, CHUTE.w + 0.4, 0.3, 0.2, lipMat);
+    const chuteGlow = new THREE.Mesh(new THREE.PlaneGeometry(CHUTE.w, CHUTE.d), new THREE.MeshBasicMaterial({ color: 0x1a1426 }));
+    chuteGlow.rotation.x = -Math.PI / 2; chuteGlow.position.set(CHUTE.x, -3, CHUTE.z); b.add(chuteGlow);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(4, 1.2), new THREE.MeshBasicMaterial({ map: canvasTex(256, 76, (g) => {
+      g.fillStyle = '#ff5d73'; g.fillRect(0, 0, 256, 76); g.fillStyle = '#fff'; g.font = 'bold 44px sans-serif'; g.textAlign = 'center'; g.fillText('PRIZES ↓', 128, 54);
+    }) }));
+    sign.position.set(CHUTE.x, 3.6, -D / 2 + 0.02); b.add(sign);
+    // The machine's glass front and roof frame (looks only: the room keeps you in).
+    const frame = toyMaterial(0xff5d73);
+    for (const x of [-W / 2 - 0.25, W / 2 + 0.25]) b.box(x, TOP_Y / 2 + 1, D / 2 + 0.25, 0.5, TOP_Y + 2, 0.5, frame, { collide: false });
+    b.box(0, TOP_Y + 1.6, -D / 2 - 0.25, W + 1, 2.2, 0.5, frame, { collide: false });
+    const rail = toyMaterial(0xd9dde3, { metalness: 0.7, roughness: 0.3 });
+    b.box(0, TOP_Y + 0.6, -D / 2 + 0.4, W, 0.3, 0.3, rail, { collide: false });
+    // Giant soft toys lying around: plush balls and boxes to throw.
+    const pastel = [0xffb3c7, 0xa3d8ff, 0xc7f2a4, 0xfff1a8, 0xd7b8ff];
+    [[-6, 3], [-3, -3.5], [2.5, 3.5], [5, -1], [-7.5, -2]].forEach(([x, z], i) => b.ball(x, 0.6, z, pastel[i]));
+    b.crate(-1, 0.5, 4.5, 0.8, 0xffb3c7); b.crate(6.5, 0.5, 4, 0.7, 0xa3d8ff);
+    // The claw: a hub, a cable up to the rail, and three prongs that open and close.
+    const claw = new THREE.Group(); b.add(claw);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.7, 0.7, 20), rail); withOutline(hub, 0.03); claw.add(hub);
+    const prongs: THREE.Group[] = [];
+    for (let i = 0; i < 3; i++) {
+      const pg = new THREE.Group(); pg.rotation.y = (i / 3) * Math.PI * 2; claw.add(pg);
+      const hinge = new THREE.Group(); hinge.position.set(0.5, -0.25, 0); pg.add(hinge);
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.1, 0.22), rail); upper.position.set(0.25, -0.5, 0); upper.rotation.z = 0.45; hinge.add(upper);
+      const tip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.8, 0.22), rail); tip.position.set(0.35, -1.25, 0); tip.rotation.z = -0.5; hinge.add(tip);
+      prongs.push(hinge);
+    }
+    const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1, 8), toyMaterial(0x30343c)); b.add(cable);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0xff3b3b, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false });
+    const marker = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.35, 40), ringMat); marker.rotation.x = -Math.PI / 2; marker.position.set(0, -100, 0); b.add(marker);
+    type ClawState = 'roam' | 'aim' | 'drop' | 'lift' | 'carry' | 'release' | 'home';
+    const c = { state: 'roam' as ClawState, timer: 7, pos: new THREE.Vector3(0, TOP_Y - 1, 0), goal: new THREE.Vector3(0, TOP_Y - 1, 0), victim: null as Fighter | null, target: null as Fighter | null, open: 1, slipAt: -1, drops: 0 };
+    const chuteDrop = new Set<number>(); // fighters dropped over the chute: out when they fall in
+    const MIN_X = -W / 2 + 1.5, MAX_X = W / 2 - 1.5, MIN_Z = -D / 2 + 1.5, MAX_Z = D / 2 - 1.5;
+    const randomGoal = () => c.goal.set(MIN_X + Math.random() * (MAX_X - MIN_X), TOP_Y - 1, MIN_Z + Math.random() * (MAX_Z - MIN_Z));
+    const moveToward = (to: THREE.Vector3, speed: number, dt: number) => {
+      const d = to.clone().sub(c.pos), len = d.length();
+      if (len < 1e-3) return true;
+      c.pos.addScaledVector(d, Math.min(1, (speed * dt) / len));
+      return len < speed * dt + 0.02;
+    };
+    const tmp = new THREE.Vector3();
+    const inChute = (p: THREE.Vector3) => Math.abs(p.x - CHUTE.x) < CHUTE.w / 2 && Math.abs(p.z - CHUTE.z) < CHUTE.d / 2;
+    return {
+      state: { claw: c },
+      movers: [claw, cable, marker],
+      id: 'claw', name: 'Prize Grab', killY: -6, center: new THREE.Vector3(-1, 0, 0.5), props: b.props, indoor: true,
+      spawns: ringSpawns(15, 4.5, 0.1, -1.5, 0.8),
+      // Deadly: the chute, and while the claw is aiming, the red ring (bots run from it).
+      edgeDist: (p) => {
+        let d = -rectDist(p, CHUTE);
+        if ((c.state === 'aim' || c.state === 'drop') && marker.position.y > -50) d = Math.min(d, Math.hypot(p.x - marker.position.x, p.z - marker.position.z) - 1.6);
+        return d;
+      },
+      outMsg: (v, by, how) => (how === 'claw' ? `🧸 ${v} got won by the claw!` : by ? `${by} posted ${v} down the prize chute!` : `${v} fell down the prize chute!`),
+      update(dt, t, fighters, fx) {
+        const host = fighters.length > 0;
+        if (host) {
+          c.timer -= dt;
+          const alive = fighters.filter((f) => f.alive && !f.removed);
+          switch (c.state) {
+            case 'roam': // wander about above everyone, then pick someone
+              if (moveToward(c.goal, 3, dt)) randomGoal();
+              if (c.timer <= 0) {
+                const pool = alive.filter((f) => !f.isKO() && f.pos().y > -0.5 && f.pos().y < 2.5 && !inChute(f.pos()));
+                if (pool.length) {
+                  c.target = pool[Math.floor(Math.random() * pool.length)];
+                  c.state = 'aim'; c.timer = 2.2;
+                  fx.announce(`🕹️ The claw is after ${c.target.name}!`); fx.sound('beep');
+                } else c.timer = 2;
+              }
+              break;
+            case 'aim': { // the red ring follows its pick, then stops still for the last half second
+              const tp = c.target && c.target.alive && !c.target.removed ? c.target.pos() : null;
+              if (tp && c.timer > 0.5) marker.position.set(tp.x, 0.05, tp.z);
+              moveToward(tmp.set(marker.position.x, TOP_Y - 1, marker.position.z), 7, dt);
+              ringMat.opacity = Math.sin(t * 18) > 0 ? 0.95 : 0.45;
+              if (c.timer <= 0) { c.state = 'drop'; fx.sound('whoosh'); }
+              break;
+            }
+            case 'drop': { // down it comes, open
+              c.open = Math.min(1, c.open + dt * 3);
+              moveToward(tmp.set(marker.position.x, 1.9, marker.position.z), 7, dt);
+              if (c.pos.y <= 1.95) {
+                // Grab whoever's right under it (standing or knocked out).
+                let best: Fighter | null = null, bd = 1.25;
+                for (const f of alive) {
+                  const p = f.pos(), d = Math.hypot(p.x - c.pos.x, p.z - c.pos.z);
+                  if (d < bd && p.y < 2.2) { bd = d; best = f; }
+                }
+                c.victim = best; c.state = 'lift'; c.drops++;
+                marker.position.y = -100;
+                if (best) {
+                  best.knockOut(6);
+                  fx.burst(best.headPos(), 0xff9ad5, 16); fx.shake(0.35); fx.sound('crush');
+                  // Claw machines are famous for losing their grip: sometimes it drops you on the way.
+                  c.slipAt = Math.random() < 0.3 ? 0.3 + Math.random() * 0.5 : -1;
+                } else fx.feed('🕹️ The claw missed!');
+              }
+              break;
+            }
+            case 'lift': // up to the top, then over to the chute
+              c.open = Math.max(0, c.open - dt * 4);
+              if (moveToward(tmp.set(c.pos.x, TOP_Y - 1, c.pos.z), 4, dt)) c.state = c.victim ? 'carry' : 'home';
+              break;
+            case 'carry': {
+              const goal = tmp.set(CHUTE.x, TOP_Y - 1, CHUTE.z);
+              const start = Math.hypot(marker.position.x - CHUTE.x, marker.position.z - CHUTE.z) || 1;
+              const left = Math.hypot(c.pos.x - CHUTE.x, c.pos.z - CHUTE.z);
+              if (c.slipAt > 0 && 1 - left / start > c.slipAt) { c.slipAt = -1; c.victim = null; c.state = 'home'; fx.announce('🕹️ The claw slipped!'); break; }
+              if (moveToward(goal, 3.2, dt)) { c.state = 'release'; c.timer = 0.6; }
+              break;
+            }
+            case 'release':
+              c.open = Math.min(1, c.open + dt * 4);
+              if (c.victim) { chuteDrop.add(c.victim.id); c.victim = null; fx.sound('whoosh'); }
+              if (c.timer <= 0) c.state = 'home';
+              break;
+            case 'home':
+              c.open = Math.max(0.4, c.open - dt);
+              c.victim = null;
+              randomGoal(); c.state = 'roam'; c.timer = Math.max(4, 9 - c.drops * 0.6);
+              break;
+          }
+          // Hold the victim up under the claw (pull every part toward the prongs).
+          if (c.victim && (!c.victim.alive || c.victim.removed)) c.victim = null;
+          if (c.victim) {
+            if (c.victim.koT < 1) c.victim.knockOut(2);
+            const hold = tmp.set(c.pos.x, c.pos.y - 1.6, c.pos.z);
+            for (const part of c.victim.parts) {
+              const p = part.rb.translation();
+              part.rb.setLinvel({ x: (hold.x - p.x) * 8, y: (hold.y - p.y) * 8, z: (hold.z - p.z) * 8 }, true);
+            }
+          }
+          // Anyone dropped into the chute by the claw is out (counted as won by the claw).
+          for (const f of alive) if (chuteDrop.has(f.id) && f.pos().y < -1.5) { chuteDrop.delete(f.id); fx.eliminate(f, 'claw'); }
+          if (c.state !== 'aim' && c.state !== 'drop') marker.position.y = -100;
+          claw.position.copy(c.pos);
+          for (const h of prongs) h.rotation.z = -0.15 + c.open * 0.55;
+        }
+        // The cable from the rail down to the claw (everyone draws it from where the claw is).
+        const len = Math.max(0.1, TOP_Y + 0.6 - claw.position.y);
+        cable.scale.set(1, len, 1);
+        cable.position.set(claw.position.x, claw.position.y + len / 2, claw.position.z);
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, highway, spleef, cheese, nest, junk, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring, vinyl, seesaw, clawgame];

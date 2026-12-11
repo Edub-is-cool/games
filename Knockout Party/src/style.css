@@ -281,3 +281,7 @@ body:not(.guest) .guest-only { display: none; }
 #app:focus { outline: none; }
 .ach-pct { margin-top: 4px; font-weight: 800; color: #ffd23f; }
 .ach.got .ach-pct { color: #7dff9a; }
+/* Records (friends leaderboard) */
+.rec-row.me { background: rgba(255, 210, 63, 0.16); border-radius: 6px; padding-left: 6px; padding-right: 6px; }
+.rec-row small { opacity: 0.55; font-size: 11px; }
+.rec-note { font-size: 12px; opacity: 0.7; margin-bottom: 4px; }

@@ -30,6 +30,10 @@ export class Bot {
   close = false;
   climbPhase = 0;
   crossing = false;
+  climbing = false; // climbing up after a target that's up on something high (a box, a deck, a roof)
+  climbT = 0;
+  climbCd = 0;
+  blockT = 0;
   ledge: THREE.Vector3 | null = null;
   hill: { pos: THREE.Vector3; r: number } | null = null; // King of the Hill: where the hill is (set by the match) // a spot at the edge above someone hanging on: stand there and punch down
   boost = 1;                              // comeback balance: < 1 when ahead, > 1 when behind
@@ -154,6 +158,25 @@ export class Bot {
     let sprint = false;
     const holding = f.isHolding();
 
+    // Target up on something high (a crate, the rooftop deck, a cabin roof) and we're stuck at the bottom of it?
+    // Climb up after them: reach up, grab the top edge, and pull up hand over hand (user request).
+    this.climbCd -= dt;
+    {
+      const tgt = this.target;
+      const tp = tgt?.pos();
+      const above = tgt && tp && !holding && !tgt.swimming && Math.abs(tgt.vel().y) < 1.5 ? tp.y - me.y : 0;
+      const hd = tp ? Math.hypot(tp.x - me.x, tp.z - me.z) : 99;
+      if (!this.climbing) {
+        const v0 = f.vel();
+        if (above > 0.7 && hd < 3 && this.climbCd <= 0 && !f.swimming && Math.hypot(v0.x, v0.z) < 0.6) this.blockT += dt; else this.blockT = 0;
+        if (this.blockT > 0.5) { this.climbing = true; this.climbT = 0; this.blockT = 0; }
+      } else {
+        this.climbT += dt;
+        const done = !tgt || above < 0.35 || hd > 4.5 || !!holding;
+        if (done || this.climbT > (this.diff === 'easy' ? 4 : 7)) { this.climbing = false; if (!done) this.climbCd = 3; } // couldn't get up: try again in a bit
+      }
+    }
+
     if (holding) {
       // Carry the victim toward the nearest edge, lift, then let go to throw.
       this.plan = 'carry';
@@ -172,6 +195,21 @@ export class Bot {
       goal = me.clone().addScaledVector(safeDir(arena, me), 3);
       sprint = true;
       inp.armL = inp.armR = false; inp.lift = false;
+    } else if (this.climbing && this.target) {
+      const to = this.target.pos().sub(me).setY(0);
+      if (to.lengthSq() > 1e-4) to.normalize();
+      inp.moveX = to.x; inp.moveY = -to.z;
+      if (f.holdingAnything()) {
+        // Hanging on to the side: hold jump to pull up, swapping hands one at a time (one always stays on).
+        inp.lift = false; inp.jump = true;
+        this.punchT -= dt;
+        if (this.punchT <= 0) { this.punchT = 0.35; this.climbPhase = (this.climbPhase + 1) % 4; }
+        inp.armL = this.climbPhase !== 2; inp.armR = this.climbPhase !== 0;
+      } else {
+        // Arms up to reach the top edge, with a hop now and then to get a hand on it.
+        inp.lift = true; inp.armL = inp.armR = true;
+        if (f.grounded && this.climbT > 0.3 && Math.random() < dt * 2) inp.jump = true;
+      }
     } else if (this.pauseT > 0) {
       inp.armL = inp.armR = false; inp.lift = false;
       goal = null; inp.moveX = 0; inp.moveY = 0;
@@ -266,7 +304,7 @@ export class Bot {
       } else { inp.moveX = 0; inp.moveY = 0; }
     }
     // King of the Hill: get onto the hill, and fight whoever's on it (or about to be).
-    if (this.hill && this.plan !== 'carry' && !this.ledge && this.plan !== 'recover') {
+    if (this.hill && this.plan !== 'carry' && !this.ledge && this.plan !== 'recover' && !this.climbing) {
       const hp = this.hill.pos, r = this.hill.r;
       const meIn = Math.hypot(me.x - hp.x, me.z - hp.z) < r * 0.75;
       const t = this.target, tNear = t && t.alive && Math.hypot(t.pos().x - hp.x, t.pos().z - hp.z) < r + 1.5;
@@ -279,7 +317,7 @@ export class Bot {
       }
     }
     // Walls count like edges: steer away from any wall close by (but keep going if the goal is right there).
-    if ((Math.abs(inp.moveX) + Math.abs(inp.moveY)) > 0.3 && this.plan !== 'carry' && !this.crossing) {
+    if ((Math.abs(inp.moveX) + Math.abs(inp.moveY)) > 0.3 && this.plan !== 'carry' && !this.crossing && !this.climbing) {
       const push = wallPush(f, me);
       const goalNear = goal && Math.hypot(goal.x - me.x, goal.z - me.z) < 1.4;
       if (push.lengthSq() > 0.0025 && !goalNear) {
@@ -296,7 +334,7 @@ export class Bot {
     // Jump if we're trying to move but not getting anywhere (stuck on a box).
     const v = f.vel();
     const blockedByFighter = this.target && this.target.pos().distanceTo(me) < 2;
-    if (!blockedByFighter && (Math.abs(inp.moveX) + Math.abs(inp.moveY)) > 0.5 && Math.hypot(v.x, v.z) < 0.4) {
+    if (!blockedByFighter && !this.climbing && (Math.abs(inp.moveX) + Math.abs(inp.moveY)) > 0.5 && Math.hypot(v.x, v.z) < 0.4) {
       this.stuckT += dt;
       if (this.stuckT > 0.8) { inp.jump = true; this.stuckT = 0; }
     } else this.stuckT = 0;

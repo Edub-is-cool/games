@@ -10,7 +10,7 @@ import { SLOTS, SlotKey, Hat, Face, Outfit, Bottom, Gloves, Suit, Facial, previe
 import { sfx, setSfx, sfxOn } from './sfx';
 import { NetHost, NetClient, Msg, packInput, findPublicGames } from './net';
 import { NetView, buildSnapshot } from './netview';
-import { Accounts, prettyCode, Friend, Invite, Stats } from './account';
+import { Accounts, prettyCode, Friend, Invite, Stats, RecordEntry } from './account';
 import { Admin, verifyProof, AdminPrefs, tagProof, verifyTags } from './admin';
 import { ACHIEVEMENTS, ACHIEVEMENT_IDS, AchievementId, LOCKED, cleanAchievements, hasAll, isAchievement } from './achievements';
 import { GRANT_IDS, TAGS, TAG_IDS, TagId, badges, cleanTags, isTag, TagStyle, loadTagStyle, saveTagStyle, cleanStyle, chatTagOf, trailOf } from './tags';
@@ -131,6 +131,7 @@ export class UI {
   private accountPeers = new Set<string>(); // hosting: joined computers that sent an account (needed to play)
   private friendMsg = '';
   private confirmDelete = false;
+  private records: { rows: RecordEntry[]; loading: boolean } | null = null; // the friends leaderboard on the Stats screen
   private viewingStats: { name: string; code: string; stats: Stats | null } | null = null; // a friend's stats on the Stats screen
 
   constructor(public r: Renderer) {
@@ -343,8 +344,13 @@ export class UI {
       case 'controls': this.show('controls'); break;
       case 'friends': this.friendMsg = ''; this.show('friends'); break;
       case 'achievements': this.show('achievements'); break;
-      case 'stats': this.viewingStats = null; this.show('stats'); break;
-      case 'stats-back': this.viewingStats = null; this.show('friends'); break;
+      case 'stats': this.viewingStats = null; this.records = null; this.show('stats'); break;
+      case 'stats-back': this.viewingStats = null; this.records = null; this.show('friends'); break;
+      case 'records': {
+        this.viewingStats = null; this.records = { rows: [], loading: true }; this.show('stats');
+        this.accounts.leaderboard().then((rows) => { if (!this.records) return; this.records = { rows, loading: false }; if (this.screen === 'stats') this.renderStats(); });
+        break;
+      }
       case 'stats-share': this.accounts.setShareStats(this.accounts.acct?.shareStats === false); this.renderStats(); break;
       case 'fr-stats': {
         const code = el.dataset.code!;
@@ -1330,7 +1336,7 @@ export class UI {
     } else {
       const st = a.stats;
       html += `<div class="acct-card">
-        <div><input id="acct-name" class="ui-clickable" maxlength="16" value="${esc(a.name)}" />${badges(A.allTags())}<div class="acct-stats">${st.matches} match${st.matches === 1 ? '' : 'es'} · ${st.wins} win${st.wins === 1 ? '' : 's'} <button class="ui-clickable tiny" data-act="stats">📊 Stats</button> · ${A.online ? '<span class="dot on"></span>online' : '<span class="dot"></span>offline (open in another tab?)'}</div></div>
+        <div><input id="acct-name" class="ui-clickable" maxlength="16" value="${esc(a.name)}" />${badges(A.allTags())}<div class="acct-stats">${st.matches} match${st.matches === 1 ? '' : 'es'} · ${st.wins} win${st.wins === 1 ? '' : 's'} <button class="ui-clickable tiny" data-act="stats">📊 Stats</button> <button class="ui-clickable tiny" data-act="records">🏅 Records</button> · ${A.online ? '<span class="dot on"></span>online' : '<span class="dot"></span>offline (open in another tab?)'}</div></div>
         <div class="acct-code"><span>Your friend code</span><b>${prettyCode(a.code)}</b><button class="ui-clickable tiny" data-act="acct-copy">Copy</button></div>
       </div>
 ${this.tagStyleHtml()}
@@ -1388,6 +1394,7 @@ ${this.tagStyleHtml()}
     const a = this.accounts.acct, el = this.panels.stats, v = this.viewingStats;
     const back = `<button class="ui-clickable back-btn" data-act="stats-back">◀ Back</button>`;
     if (!a) { el.innerHTML = `<h2>Stats</h2><p>Make an account on the Friends screen to keep stats.</p>${back}`; return; }
+    if (this.records) { this.renderRecords(); return; }
     if (v && !v.stats) { el.innerHTML = `<h2>${esc(v.name)}'s stats</h2><p>🔒 ${esc(v.name)} keeps their stats private.</p>${back}`; this.focus.stats.draw(); return; }
     const s = v ? v.stats! : a.stats;
     const rate = (w: number, m: number) => (m ? `${Math.round((100 * w) / m)}%` : '–');
@@ -1402,8 +1409,45 @@ ${this.tagStyleHtml()}
         ${box('King of the Hill', '⛰️', mode(s.hill))}
         ${box('Horde', '🧟', [['Games', s.horde.matches], ['Best wave', s.horde.bestWave]])}
       </div>
+      ${v ? '' : `<button class="ui-clickable tiny" data-act="records">🏅 Records: you vs your friends</button>`}
       ${v ? '' : `<div class="admin-row share-row"><span>Let friends see my stats</span><button class="ui-clickable tiny" data-act="stats-share">${a.shareStats === false ? 'No' : 'Yes'}</button></div>
       <p class="hint">Stats count for the first player on this computer (or the first player you add when joining online). Rounds, knockouts and times knocked off count in games on this computer and games you host.</p>`}
+      ${back}`;
+    this.focus.stats.draw();
+  }
+
+  // Records: a leaderboard of you and your friends (no server, so not the whole world; user request).
+  private renderRecords() {
+    const el = this.panels.stats, R = this.records!;
+    const back = `<button class="ui-clickable back-btn" data-act="stats-back">◀ Back</button>`;
+    if (R.loading) { el.innerHTML = `<h2>🏅 Records</h2><p>Asking your friends for their stats…</p>${back}`; this.focus.stats.draw(); return; }
+    const MIN = 25; // games needed for the win-rate record
+    const ago = (t: number) => { const d = Math.floor((Date.now() - t) / 86400000); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`; };
+    const board = (title: string, icon: string, val: (s: Stats) => number, show: (n: number) => string, keep: (s: Stats) => boolean = (s) => val(s) > 0, note = '') => {
+      const rows = R.rows.filter((r) => keep(r.stats)).sort((x, y) => val(y.stats) - val(x.stats) || y.stats.matches - x.stats.matches);
+      const top = rows.slice(0, 5);
+      const mine = rows.findIndex((r) => r.me);
+      if (mine >= 5) top.push(rows[mine]); // always show where you are
+      const medal = (i: number) => ['🥇', '🥈', '🥉'][i] ?? `${i + 1}.`;
+      const list = top.map((r) => {
+        const i = rows.indexOf(r);
+        return `<div class="stat-row rec-row${r.me ? ' me' : ''}"><span>${medal(i)} ${esc(r.name)}${r.live || r.me ? '' : ` <small title="Offline: their stats from ${ago(r.at)}">· ${ago(r.at)}</small>`}</span><b>${show(val(r.stats))}</b></div>`;
+      }).join('') || `<div class="stat-row"><span>Nobody yet</span><b>–</b></div>`;
+      return `<div class="stat-box"><div class="stat-title">${icon} ${title}</div>${note ? `<div class="rec-note">${note}</div>` : ''}${list}</div>`;
+    };
+    const me = R.rows.find((r) => r.me)?.stats;
+    const need = me && me.matches < MIN ? ` You need ${MIN - me.matches} more.` : '';
+    const friends = R.rows.length - 1;
+    el.innerHTML = `<h2>🏅 Records</h2><div class="stat-name">You and ${friends} friend${friends === 1 ? '' : 's'}</div>
+      <div class="stat-grid">
+        ${board('Best Horde wave', '🧟', (s) => s.horde.bestWave, (n) => `Wave ${n}`)}
+        ${board('Most wins', '🏆', (s) => s.wins, (n) => `${n}`)}
+        ${board('Best win rate', '📈', (s) => (s.matches ? s.wins / s.matches : 0), (n) => `${Math.round(n * 100)}%`, (s) => s.matches >= MIN, `${MIN}+ games to count.${need}`)}
+        ${board('Most knockouts', '💥', (s) => s.kos, (n) => `${n}`)}
+        ${board('Most rounds won', '🎯', (s) => s.rounds, (n) => `${n}`)}
+        ${board('Most games played', '🎮', (s) => s.matches, (n) => `${n}`)}
+      </div>
+      <p class="hint">Friends who keep their stats private aren't shown. Offline friends show the stats they had the last time you saw them. A true world record would need a server, which the game doesn't have.</p>
       ${back}`;
     this.focus.stats.draw();
   }

@@ -405,7 +405,11 @@ export class Fighter {
       const want = moving ? move.clone().multiplyScalar(speed) : new THREE.Vector3();
       // Standing on something that moves by itself (a truck, a raft): move along with it.
       const under = hit && toi < standH + 0.45 * s ? hit.collider.parent() : null;
-      if (under && under.isKinematic()) { const gv = under.linvel(); want.x += gv.x; want.z += gv.z; }
+      if (under && under.isKinematic()) {
+        // Its speed right where you stand: spinning ground (Record Scratch's turntable) carries you round with it.
+        const gv = v3(under.linvel()).add(v3(under.angvel()).cross(this.pos().sub(v3(under.translation()))));
+        want.x += gv.x; want.z += gv.z;
+      }
       const dv = want.sub(new THREE.Vector3(v.x, 0, v.z));
       const accel = this.grounded || lying ? 10 : 2.2;
       const f = dv.multiplyScalar(accel * M);

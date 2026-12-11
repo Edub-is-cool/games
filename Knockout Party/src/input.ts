@@ -51,7 +51,7 @@ export interface Device {
 
 // Controller layouts. Gameplay goes by button POSITION on every controller, like Gang Beasts:
 // bottom = jump/climb/sprint, right = lie down, left = headbutt, top = lift. On a Switch controller that's
-// B jump, A lie down, Y headbutt, X lift. Menus on Switch use Nintendo's A = OK, B = back.
+// B jump, A lie down, Y headbutt, X lift. Menus on Switch: A = OK, B = back, by the letters on the pad (user request).
 export type PadLayout = 'xbox' | 'playstation' | 'switch';
 export const PAD_LAYOUTS: PadLayout[] = ['xbox', 'playstation', 'switch'];
 export const LAYOUT_NAMES: Record<PadLayout, string> = { xbox: 'Xbox', playstation: 'PlayStation', switch: 'Switch' };
@@ -77,6 +77,9 @@ const savedMaps: Record<string, PadMap> = (() => { try { return JSON.parse(local
 const is8BitDo = (n: string) => /8bitdo|2dc8/i.test(n);
 // Controllers with a D-pad instead of a left stick (the first 8BitDo Lite, Zero, SNES-style pads): the D-pad moves you.
 const stickless = (n: string) => /8bitdo (lite|zero)(?! ?(2|se))|snes|n30|sn30(?! ?pro)/i.test(n);
+// Safari (iPad, iPhone, Mac) reads controllers through Apple's game controller support, which numbers Nintendo-style
+// pads by the letter on the button (A = 0, B = 1) instead of by position.
+const appleLetters = /Apple/.test(navigator.vendor); // Safari, and every browser on iPad/iPhone (they all use Safari's engine)
 function padMapFor(p: Gamepad): PadMap {
   const saved = savedMaps[p.id];
   if (saved) return { ...STANDARD_MAP, ...saved };
@@ -323,8 +326,12 @@ function pollPads() {
     d.menu.left = pe.left || (sx === -1 && latch.x !== -1);
     d.menu.right = pe.right || (sx === 1 && latch.x !== 1);
     stickLatch.set(id, { x: sx, y: sy });
-    const sw = d.layout === 'switch';
-    d.menu.confirm = edge(sw ? M.lie : M.jump); d.menu.back = edge(sw ? M.jump : M.lie); d.menu.start = edge(M.pause);
+    // Menus: bottom = OK, right = back; on Switch the letters count: A = OK, B = back (user request). Chrome numbers a
+    // Switch pad's buttons by position (A is the right button, 1), but Safari on iPad/Mac numbers them by letter (A is 0),
+    // so on Apple's Safari the Switch A is the first button.
+    const swA = d.layout === 'switch' ? (appleLetters ? 0 : M.lie) : M.jump;
+    const swB = d.layout === 'switch' ? (appleLetters ? 1 : M.jump) : M.lie;
+    d.menu.confirm = edge(swA); d.menu.back = edge(swB); d.menu.start = edge(M.pause);
     d.menu.x = edge(M.headbutt); d.menu.y = edge(M.lift);
     d.pause = edge(M.pause);
     d.select = edge(M.select);

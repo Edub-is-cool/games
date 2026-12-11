@@ -307,7 +307,7 @@ export class Match {
     // (big, slow, hit hard, with a beard): user request.
     for (let i = 0; i < goons; i++) {
       const r = Math.random();
-      const kind = this.wave >= 4 && r < 0.18 ? 'bigman' : this.wave >= 2 && r < 0.45 ? 'baby' : 'goon';
+      const kind = boss ? 'bigman' : this.wave >= 4 && r < 0.18 ? 'bigman' : this.wave >= 2 && r < 0.45 ? 'baby' : 'goon';
       const girl = kind !== 'bigman' && Math.random() < 0.4;
       const base = girl ? girlNames[(i + this.wave) % girlNames.length] : enemyNames[i % enemyNames.length];
       const name = kind === 'baby' ? `Lil' ${base}` : kind === 'bigman' ? `Big ${base}` : base;

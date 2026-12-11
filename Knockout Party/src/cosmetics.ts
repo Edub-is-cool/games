@@ -2,6 +2,7 @@
 // match (attached to the physics parts) and for the 3D previews in the lobby.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { toyMaterial, withOutline } from './render';
 
 // Body plan (meters, feet at y = 0). The physics uses the same numbers.
@@ -103,6 +104,13 @@ function clayTexture() {
   clayBump.repeat.set(2, 2);
   return clayBump;
 }
+// Fighter colors that are metal (Completionist's gold and silver): the color id stays the same (saved looks keep
+// working); the material is shiny metal.
+const METAL_COLORS: Record<number, { color: number; belly: number; opts: Partial<THREE.MeshPhysicalMaterialParameters> }> = {
+  0xd4a017: { color: 0xffc23a, belly: 0xffe08a, opts: { metalness: 0.95, roughness: 0.2, clearcoat: 0.8, clearcoatRoughness: 0.15, sheen: 0, envMapIntensity: 2.8 } },
+  0xb8c0cc: { color: 0xe6ebf2, belly: 0xf6f8fb, opts: { metalness: 0.95, roughness: 0.18, clearcoat: 0.8, clearcoatRoughness: 0.15, sheen: 0, envMapIntensity: 2.8 } },
+};
+
 function softMat(color: number | THREE.Color, opts: Partial<THREE.MeshPhysicalMaterialParameters> = {}) {
   const shiny = opts.metalness !== undefined || (opts.clearcoat ?? 0) >= 0.8 || opts.emissive !== undefined;
   return toyMaterial(color, shiny
@@ -180,9 +188,12 @@ export function buildVisual(look: Look, s = 1): Visual {
   const suit = kind === 'normal' && look.suit && look.suit !== 'none' && look.suit !== 'builder' && look.suit !== 'knight' ? look.suit : null;
   const sd = suit ? SUIT_DEF[suit] : null;
   // In a suit, the body, arms and legs are the suit; your head (face) stays your own color.
-  const main = suit === 'robot' ? softMat(sd!.main, { metalness: 0.75, roughness: 0.3, sheen: 0 }) : softMat(sd ? sd.main : look.color);
-  const light = softMat(sd ? sd.belly : lighten(look.color, 0.4));
-  const headMat = sd ? softMat(look.color) : main;
+  // Completionist's gold and silver fighter colors are real metal, not flat yellow and gray clay (user report).
+  const metal = (c: number) => METAL_COLORS[c];
+  const skin = (c: number) => (metal(c) ? toyMaterial(metal(c)!.color, metal(c)!.opts) : softMat(c));
+  const main = suit === 'robot' ? softMat(sd!.main, { metalness: 0.75, roughness: 0.3, sheen: 0 }) : sd ? softMat(sd.main) : skin(look.color);
+  const light = sd ? softMat(sd.belly) : metal(look.color) ? toyMaterial(metal(look.color)!.belly, metal(look.color)!.opts) : softMat(lighten(look.color, 0.4));
+  const headMat = sd ? skin(look.color) : main;
   if (sd) { look = { ...look, outfit: 'none', bottom: 'none', hat: 'none' }; }
   const OL = 0.022 * s;
   const steel = knight ? softMat(0xb8c0cc, { metalness: 0.8, roughness: 0.3, sheen: 0 }) : null;
@@ -1298,6 +1309,9 @@ export function previewImage(look: Look): string {
     previewRenderer.outputColorSpace = THREE.SRGBColorSpace;
     previewRenderer.toneMapping = THREE.ACESFilmicToneMapping;
     previewScene = new THREE.Scene();
+    // Reflections, so metal (golden gloves, gold and silver fighters) looks like metal in the lobby pictures too.
+    previewScene.environment = new THREE.PMREMGenerator(previewRenderer).fromScene(new RoomEnvironment(), 0.04).texture;
+    previewScene.environmentIntensity = 0.35;
     previewScene.add(new THREE.HemisphereLight(0xffffff, 0x8877aa, 1.6));
     const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(2, 3, 4); previewScene.add(key);
     const rim = new THREE.DirectionalLight(0xbfd8ff, 1.2); rim.position.set(-3, 2, -2); previewScene.add(rim);

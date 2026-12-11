@@ -879,6 +879,17 @@ export class Fighter {
     }
   }
 
+  // "Take over a bot" (lobby setting, user request): a person who's out takes this bot's body. From now on it's theirs:
+  // their controller, their side (so its wins count for them), their name tag and strength.
+  takeOver(from: Fighter) {
+    this.isBot = false;
+    this.spec = { ...this.spec, isBot: false, deviceId: from.spec.deviceId, name: from.name };
+    this.name = from.name; this.team = from.team;
+    this.power = from.power; this.throwPower = from.throwPower; this.throwAim = from.throwAim; this.superHeadbutt = from.superHeadbutt;
+    this.labelEl.querySelector('.nt-name')!.textContent = from.name;
+    this.labelEl.style.setProperty('--c', '#' + from.color.toString(16).padStart(6, '0'));
+  }
+
   // Let go of anything belonging to `body` (used when it gets removed from the world).
   dropBody(pred: (b: RAPIER.RigidBody) => boolean) {
     for (const a of this.arms) if (a.grabbed && pred(a.grabbed)) this.release(a, false);

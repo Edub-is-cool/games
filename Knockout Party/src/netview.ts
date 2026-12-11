@@ -139,6 +139,11 @@ export class NetView {
         this.views.set(m.id, new FighterView(m.id, m.spec, this.r.scene));
         break;
       }
+      case 'rename': { // someone took over a bot: its name tag shows their name and color now
+        const el = this.views.get(m.id)?.label.element;
+        if (el) { el.querySelector('.nt-name')!.textContent = m.name; el.style.setProperty('--c', '#' + Number(m.color).toString(16).padStart(6, '0')); }
+        break;
+      }
       case 'fx': { const a = m.a; this.particles.burst(new THREE.Vector3(a[0], a[1], a[2]), a[3], a[4], a[5], a[6]); break; }
       case 'snd': (sfx as any)[m.name]?.(...(m.args ?? [])); break;
       case 'shake': this.r.addShake(m.n); break;

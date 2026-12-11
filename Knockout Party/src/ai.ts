@@ -90,6 +90,8 @@ export class Bot {
       return;
     }
 
+    // Something low is about to sweep under (Laser Grid's low beams): hop over it (keep doing everything else).
+    const hop = !!arena.jumpNow?.(me) && f.grounded && Math.random() > T.dumb * 4;
     // Something low is about to sweep over (Rush Hour's road signs): lie flat. Dumber bots sometimes forget.
     const duckId = arena.duckNow?.(me) ?? 0;
     if (duckId) {
@@ -338,6 +340,7 @@ export class Bot {
       this.stuckT += dt;
       if (this.stuckT > 0.8) { inp.jump = true; this.stuckT = 0; }
     } else this.stuckT = 0;
+    if (hop) inp.jump = true;
   }
 
   // Returns true if a stunt is driving the bot this frame.

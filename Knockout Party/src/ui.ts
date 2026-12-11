@@ -92,6 +92,7 @@ export class UI {
     arena: localStorage.getItem('kp-arena') || 'random',
     playlist: (() => { try { const v = JSON.parse(localStorage.getItem('kp-playlist') || 'null'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : ARENAS.map((a) => a.id); } catch { return ARENAS.map((a) => a.id); } })(),
     hillPoints: Number(localStorage.getItem('kp-hill') || 60),
+    takeover: localStorage.getItem('kp-takeover') === '1',
   };
   bots = Number(localStorage.getItem('kp-bots') ?? 3);
   crewTeams = Number(localStorage.getItem('kp-crewteams') || 2);
@@ -545,6 +546,7 @@ export class UI {
     if (this.cfg.mode !== 'horde') r.push('rounds');
     // Same order as the rows on screen, so up / down on a controller visits every one of them.
     r.push('bots', 'difficulty');
+    if (this.cfg.mode !== 'hill') r.push('takeover');
     if (this.cfg.mode === 'crews') r.push('teams');
     r.push('arena');
     if (this.net) r.push('public');
@@ -720,6 +722,7 @@ export class UI {
       this.publicBusy = true;
       this.net.setPublic(on).then((ok) => { this.publicBusy = false; this.renderLobby(ok ? '' : 'All public spots are taken right now. Try again later, or share the code.'); });
     }
+    if (key === 'takeover') { this.cfg.takeover = !this.cfg.takeover; localStorage.setItem('kp-takeover', this.cfg.takeover ? '1' : '0'); }
     if (key === 'teams') { this.crewTeams = Math.max(2, Math.min(4, ((this.crewTeams - 2 + dir + 3) % 3) + 2)); this.botTeamOverride = []; }
     localStorage.setItem('kp-mode', this.cfg.mode);
     localStorage.setItem('kp-rounds', String(this.cfg.roundsToWin));
@@ -866,6 +869,8 @@ export class UI {
     else if (this.cfg.mode !== 'horde') html += setting('rounds', 'Rounds to win', String(this.cfg.roundsToWin));
     html += setting('bots', 'Bots', `${this.bots}`);
     html += setting('difficulty', 'Bot difficulty', this.cfg.difficulty[0].toUpperCase() + this.cfg.difficulty.slice(1));
+    if (this.cfg.mode !== 'hill') html += setting('takeover', 'Take over a bot', this.cfg.takeover ? '🎮 On' : 'Off');
+    if (this.cfg.mode !== 'hill' && this.cfg.takeover) html += `<div class="mode-desc">When you're out, you take over a bot that's still in${this.cfg.mode === 'brawl' ? '' : ' on your side'}.</div>`;
     if (this.cfg.mode === 'crews') html += setting('teams', 'Bot teams', `${this.crewTeams}`);
     html += setting('arena', 'Arena', arenaName ?? 'Random');
     if (this.cfg.arena === 'playlist') {
@@ -885,6 +890,7 @@ export class UI {
         <img class="avatar ui-clickable" data-act="me" data-dev="${p.deviceId}" src="${img}" alt="" />
         <input class="name ui-clickable" data-dev="${p.deviceId}" value="${esc(this.nameOf(p))}" data-auto="${esc(p.custom ? '' : this.nameOf(p))}" maxlength="16" />
         ${this.isAdminPlayer(p) ? '<div class="royal dev-badge">🛡️ Developer</div>' : ''}${badges(this.tagsOf(p))}${p.remote && this.mutedPeers.has(p.deviceId.split(':')[1]) ? '<div class="dev">🔇 Muted</div>' : ''}${isRoyalName(this.nameOf(p)) ? '<div class="royal">👑 Royal headbutt unlocked</div>' : ''}${this.lookNow(p)}
+        <button class="tiny ui-clickable" data-act="leave" data-dev="${p.deviceId}">Leave</button>
       </div>`;
     });
     const usedColors = new Set(this.players.map((p) => p.color));

@@ -37,7 +37,8 @@ export interface MatchConfig {
   roundsToWin: number;
   difficulty: Difficulty;
   arena: string;        // arena id, 'random', or 'playlist' (cycle through the maps picked in `playlist`)
-  playlist?: string[];  // arena ids picked for 'playlist' (user request: choose several maps to cycle through)
+  playlist?: string[];
+  takeover?: boolean;   // when a person is out, they take over one of the bots still in (user request)  // arena ids picked for 'playlist' (user request: choose several maps to cycle through)
   hillPoints?: number;  // King of the Hill: points to win (1 point per second alone on the hill)
   demo?: boolean;       // title-screen background match
 }
@@ -496,6 +497,26 @@ export class Match {
       const by = f.lastHitBy && f.lastHitBy !== f && f.sinceHit < 6 ? f.lastHitBy : null;
       this.log(this.arena.outMsg ? this.arena.outMsg(f.name, by?.name ?? null, how) : by ? `${by.name} sent ${f.name} flying!` : `${f.name} fell off!`);
     }
+    this.renderHud();
+    if (this.cfg.takeover && !this.cfg.demo && !f.isBot && f.spec.deviceId && this.phase === 'fight' && this.cfg.mode !== 'hill') this.takeOverBot(f);
+  }
+
+  // The person who just went out takes over a bot that's still in: any bot in Brawl, one on their own side in Crews
+  // and Horde (never a goon). Bots still standing come first.
+  private takeOverBot(f: Fighter) {
+    const pool = this.fighters.filter((b) => b.alive && !b.removed && b.isBot && b.kind === 'normal' && (this.cfg.mode === 'brawl' || b.team === f.team));
+    if (!pool.length) return;
+    const up = pool.filter((b) => !b.isKO());
+    const list = up.length ? up : pool;
+    const b = list[Math.floor(Math.random() * list.length)];
+    const botName = b.name;
+    this.bots.delete(b);
+    b.takeOver(f);
+    const mine = this.rosterIndexOf(f), theirs = this.rosterIndexOf(b);
+    if (theirs >= 0) this.rosterFighter.delete(theirs);
+    if (mine >= 0) this.rosterFighter.set(mine, b);
+    this.emit?.({ t: 'rename', id: b.id, name: f.name, color: f.color });
+    this.log(`🎮 ${f.name} took over ${botName}!`);
     this.renderHud();
   }
 

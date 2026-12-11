@@ -30,6 +30,7 @@ export interface ArenaInstance {
   diggable?: boolean; // the floor breaks when kicked (Snow Spleef): bots kick more when close to someone
   netState?(): number[];             // extra arena state for online players (Snow Spleef's broken blocks)
   applyNetState?(a: number[]): void;
+  jumpNow?(p: THREE.Vector3): boolean; // a fighter here should jump right now (Laser Grid's low beams)
   duckNow?(p: THREE.Vector3): number; // non-zero (a hazard id) when a fighter here should lie flat right now (Rush Hour's signs)
   update(dt: number, t: number, fighters: Fighter[], fx: ArenaFx): void;
   dispose(): void;
@@ -4715,4 +4716,271 @@ const dominoes: ArenaDef = {
   },
 };
 
-export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, highway, spleef, cheese, nest, junk, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring, vinyl, seesaw, clawgame, pinball, bouncy, kitchen, rink, wrecking, balloons, pond, airlock, dominoes];
+// ---------------- 32. Sinking Sands (a desert plateau with quicksand) ----------------
+
+const desert: ArenaDef = {
+  id: 'desert', name: 'Sinking Sands', hazard: 'Quicksand pits open up and swallow you slowly (jump to struggle out!), sandstorms blow, and cacti prickle',
+  sky: [0x5aa9e6, 0xffe0a8, 0xf6d49a],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const W = 24, D = 16, T = 2;
+    const COLS = W / T, ROWS = D / T;
+    const sandTex = patternTexture('#e8c27a', '#dcb46a', 6, 0.05, 'checker');
+    const sandMat = toyMaterial(0xffffff, { map: sandTex, roughness: 0.95, clearcoat: 0 });
+    const quickMat = toyMaterial(0xffffff, { roughness: 1, clearcoat: 0, map: canvasTex(128, 128, (g) => {
+      g.fillStyle = '#b58d4c'; g.fillRect(0, 0, 128, 128); g.strokeStyle = '#8a6a36'; g.lineWidth = 5;
+      for (let r = 10; r < 64; r += 12) { g.beginPath(); g.arc(64, 64, r, r * 0.1, Math.PI * 1.7 + r * 0.1); g.stroke(); }
+    }) });
+    const warnMat = toyMaterial(0xc99a52, { roughness: 1, clearcoat: 0 });
+    const geo = new THREE.BoxGeometry(T, 1, T);
+    type Cell = { x: number; z: number; mesh: THREE.Mesh; col: RAPIER.Collider | null; state: number; t: number };
+    const cells: Cell[] = [];
+    const makeCol = (x: number, z: number) => { const c = physics.world.createCollider(RAPIER.ColliderDesc.cuboid(T / 2, 0.5, T / 2).setTranslation(x, -0.5, z).setCollisionGroups(worldGroups()), physics.ground); b.colliders.push(c); return c; };
+    for (let i = 0; i < COLS; i++) for (let k = 0; k < ROWS; k++) {
+      const x = -W / 2 + T / 2 + i * T, z = -D / 2 + T / 2 + k * T;
+      const mesh = new THREE.Mesh(geo, sandMat); mesh.position.set(x, -0.5, z); mesh.receiveShadow = true; b.add(mesh);
+      cells.push({ x, z, mesh, col: makeCol(x, z), state: 0, t: 0 });
+    }
+    const pits = new Set<Cell>(); // warning or quicksand
+    const setState = (c: Cell, st: number) => {
+      if (c.state === st) return;
+      c.state = st;
+      if (st) pits.add(c); else pits.delete(c);
+      c.mesh.material = st === 2 ? quickMat : st === 1 ? warnMat : sandMat;
+      c.mesh.position.y = st === 2 ? -0.62 : -0.5;
+      if (st === 2) { if (c.col && physics.world.getCollider(c.col.handle)) physics.world.removeCollider(c.col, true); c.col = null; }
+      else if (!c.col) c.col = makeCol(c.x, c.z);
+    };
+    const cellOf = (p: THREE.Vector3) => cells.find((c) => Math.abs(p.x - c.x) <= T / 2 && Math.abs(p.z - c.z) <= T / 2);
+    // The cliff below the plateau, dunes, and a few cacti on it (they prickle).
+    b.box(0, -8, 0, W - 0.2, 14, D - 0.2, toyMaterial(0xc9935a, { roughness: 1, clearcoat: 0 }), { collide: false });
+    for (let i = 0; i < 16; i++) { const a = Math.random() * Math.PI * 2, r = 25 + Math.random() * 25; const dune = new THREE.Mesh(new THREE.SphereGeometry(6 + Math.random() * 6, 16, 10), sandMat); dune.scale.y = 0.35; dune.position.set(Math.cos(a) * r, -14, Math.sin(a) * r - 8); b.add(dune); }
+    const cactusMat = toyMaterial(0x4f9a4a, { roughness: 0.7 });
+    const cacti = [[-8, -4.5], [7.5, 4.5], [9, -5.5]].map(([x, z]) => {
+      const c = b.cylinder(x, 1.3, z, 0.4, 2.6, cactusMat, 14); withOutline(c, 0.03);
+      for (const sx of [-1, 1]) { const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.6, 4, 10), cactusMat); arm.position.set(x + sx * 0.55, 1.6 + sx * 0.2, z); b.add(arm); }
+      return { x, z };
+    });
+    b.barrel(-3, 0.6, 3, 0x8a5a34); b.crate(4, 0.5, -2, 0.7, 0xd9b26a); b.ball(1, 0.6, 4, 0xff9f43);
+    const sand = { timer: 5, n: 0, storm: 0, stormDir: 1, stormT: 14 };
+    const prick = new Map<number, number>();
+    return {
+      state: { sand },
+      id: 'desert', name: 'Sinking Sands', killY: -3, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: ringSpawns(15, 5),
+      edgeDist: (p) => {
+        let d = rectEdgeDist(p, [{ x: 0, z: 0, w: W, d: D }]);
+        for (const c of pits) d = Math.min(d, rectDist(p, { x: c.x, z: c.z, w: T, d: T }) - (c.state === 1 ? 0.2 : 0));
+        return d;
+      },
+      outMsg: (v, by) => (by ? `${by} fed ${v} to the quicksand!` : `${v} sank in the quicksand!`),
+      netState: () => cells.map((c) => c.state),
+      applyNetState: (a) => cells.forEach((c, i) => setState(c, a[i] ?? 0)),
+      update(dt, t, fighters, fx) {
+        if (!fighters.length) return; // online players: the pits come in netState
+        const alive = fighters.filter((f) => f.alive && !f.removed);
+        // A new pit every 5 s (down to 2.5 s): it darkens for 1.5 s, then turns to quicksand for 12 s.
+        sand.timer -= dt;
+        if (sand.timer <= 0) {
+          sand.n++; sand.timer = Math.max(2.5, 5 - sand.n * 0.2);
+          const free = cells.filter((c) => c.state === 0 && Math.abs(c.x) < W / 2 - 1);
+          const c = free[Math.floor(Math.random() * free.length)];
+          if (c) { setState(c, 1); c.t = 1.5; }
+        }
+        for (const c of pits) {
+          c.t -= dt;
+          if (c.t > 0) continue;
+          if (c.state === 1) { setState(c, 2); c.t = 12; fx.sound('whoosh'); }
+          else if (!alive.some((f) => cellOf(f.pos()) === c)) setState(c, 0); // fills in once nobody's in it
+        }
+        // Quicksand: no standing up in it, you sink slowly and can barely move. Jumping (hopping) gets you out.
+        for (const f of alive) {
+          const c = cellOf(f.pos());
+          if (!c || c.state !== 2 || f.pos().y > 0.9) continue;
+          f.caughtT = 0.15;
+          for (const pt of f.parts) { const v = pt.rb.linvel(); pt.rb.setLinvel({ x: v.x * 0.9, y: Math.max(v.y, -0.55), z: v.z * 0.9 }, true); }
+        }
+        // Sandstorms: every 14 s a gust blows across the plateau for 3 s.
+        sand.stormT -= dt;
+        if (sand.stormT <= 0 && sand.storm <= 0) { sand.storm = 3; sand.stormDir = Math.random() < 0.5 ? -1 : 1; sand.stormT = 14; fx.announce(`🌪️ Sandstorm from the ${sand.stormDir > 0 ? 'left' : 'right'}!`); }
+        if (sand.storm > 0) {
+          sand.storm -= dt;
+          pushZone(fighters, b.props, () => 1, () => new THREE.Vector3(sand.stormDir * 9, 0, 0), dt);
+          if (Math.random() < dt * 20) fx.burst(new THREE.Vector3(-sand.stormDir * W / 2, 0.5 + Math.random() * 2, (Math.random() - 0.5) * D), 0xe8c27a, 2);
+        }
+        // Cacti prickle anyone who touches them.
+        for (const f of alive) {
+          if ((prick.get(f.id) ?? 0) > t) continue;
+          const p = f.pos();
+          for (const cc of cacti) {
+            const d = Math.hypot(p.x - cc.x, p.z - cc.z);
+            if (d > 0.95) continue;
+            prick.set(f.id, t + 1); f.takeHit(22, null);
+            f.applyImpulseAll(new THREE.Vector3(((p.x - cc.x) / (d || 1)) * 4, 2, ((p.z - cc.z) / (d || 1)) * 4));
+            fx.sound('punch');
+          }
+        }
+        recycleProps(b.props, -4, () => new THREE.Vector3((Math.random() - 0.5) * 6, 3, (Math.random() - 0.5) * 6));
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// ---------------- 33. Laser Grid (jump the low beams, duck the high ones) ----------------
+
+const lasers: ArenaDef = {
+  id: 'lasers', name: 'Laser Grid', hazard: 'Laser beams sweep across the deck: jump the low red ones, lie flat under the high blue ones',
+  sky: [0x0a0820, 0x2a1060, 0x120a30],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const W = 20, D = 14, LOW = 0.35, HIGH = 1.3;
+    const grid = canvasTex(256, 256, (g) => { g.fillStyle = '#16123a'; g.fillRect(0, 0, 256, 256); g.strokeStyle = '#5a3cff'; g.lineWidth = 3; for (let i = 0; i <= 256; i += 32) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 256); g.stroke(); g.beginPath(); g.moveTo(0, i); g.lineTo(256, i); g.stroke(); } });
+    grid.wrapS = grid.wrapT = THREE.RepeatWrapping; grid.repeat.set(5, 3.5);
+    b.box(0, -0.4, 0, W, 0.8, D, toyMaterial(0xffffff, { map: grid, emissive: 0xffffff, emissiveMap: grid, emissiveIntensity: 0.35, roughness: 0.3 }), { square: true });
+    const edge = new THREE.MeshBasicMaterial({ color: 0x40e0ff });
+    for (const [x, z, w, d] of [[0, -D / 2, W, 0.12], [0, D / 2, W, 0.12], [-W / 2, 0, 0.12, D], [W / 2, 0, 0.12, D]]) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, d), edge); m.position.set(x, 0.02, z); b.add(m); }
+    // Emitter posts on both sides that the beams run between.
+    const postMat = toyMaterial(0x30343c, { metalness: 0.6 });
+    for (const sx of [-1, 1]) for (const z of [-D / 2, D / 2]) { const p = b.cylinder(sx * (W / 2 + 0.4), 1, z, 0.3, 2, postMat, 12); withOutline(p, 0.02); }
+    for (let i = 0; i < 120; i++) { const st = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 4), new THREE.MeshBasicMaterial({ color: 0xffffff })); const a = Math.random() * Math.PI * 2, r = 30 + Math.random() * 30; st.position.set(Math.cos(a) * r, -10 + Math.random() * 40, Math.sin(a) * r - 10); b.add(st); }
+    // The beam: one glowing bar across the deck, low (red) or high (blue).
+    const beamMat = new THREE.MeshBasicMaterial({ color: 0xff2a2a });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, W + 1, 10), beamMat); beam.rotation.z = Math.PI / 2; beam.position.set(0, -100, 0); b.add(beam);
+    const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, W + 1, 10), new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0.25, depthWrite: false })); beam.add(glow);
+    b.crate(-4, 0.5, 2); b.crate(5, 0.5, -3, 0.6); b.ball(0, 0.6, -4, 0x40e0ff);
+    const L = { state: 'wait' as 'wait' | 'warn' | 'run', timer: 4, low: true, z: 0, prevZ: 0, dir: 1, id: 0, n: 0, hit: new Set<number>() };
+    const SPEED = 7;
+    const approaching = (p: THREE.Vector3, ahead: number) => L.state === 'run' && (p.z - L.z) * L.dir > -0.2 && (p.z - L.z) * L.dir < ahead;
+    return {
+      state: { L },
+      movers: [beam],
+      id: 'lasers', name: 'Laser Grid', killY: -6, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: ringSpawns(15, 4.5),
+      edgeDist: (p) => rectEdgeDist(p, [{ x: 0, z: 0, w: W, d: D }]),
+      outMsg: (v, by) => (by ? `${by} knocked ${v} off the grid!` : `${v} fell off the grid!`),
+      jumpNow: (p) => L.low && approaching(p, 1.1),
+      duckNow: (p) => (!L.low && (L.state === 'warn' || approaching(p, 4)) ? 200 + L.id : 0),
+      update(dt, t, fighters, fx) {
+        // Low beams are red, high ones blue (online players go by the height of the beam they're sent).
+        if (beam.position.y > -50) { beamMat.color.setHex(beam.position.y < 0.8 ? 0xff2a2a : 0x2a8cff); (glow.material as THREE.MeshBasicMaterial).color.copy(beamMat.color); }
+        if (!fighters.length) return; // online players: the beam is a mover
+        L.timer -= dt;
+        if (L.state === 'wait' && L.timer <= 0) {
+          L.state = 'warn'; L.timer = 1.2; L.low = Math.random() < 0.5; L.dir = Math.random() < 0.5 ? 1 : -1;
+          fx.announce(L.low ? '🔴 Low laser: jump!' : '🔵 High laser: lie down!'); fx.sound('beep');
+        } else if (L.state === 'warn' && L.timer <= 0) {
+          L.state = 'run'; L.z = L.prevZ = -L.dir * (D / 2 + 0.5); L.id++; L.hit.clear(); fx.sound('whoosh');
+        }
+        if (L.state === 'run') {
+          L.prevZ = L.z; L.z += L.dir * SPEED * (1 + Math.min(0.6, L.n * 0.05)) * dt;
+          const lo = Math.min(L.prevZ, L.z) - 0.25, hi = Math.max(L.prevZ, L.z) + 0.25;
+          for (const f of fighters) {
+            if (!f.alive || f.removed || L.hit.has(f.id)) continue;
+            // Low beam: hits your legs unless you're in the air. High beam: hits your head or body unless you're lying flat.
+            const hitParts = f.parts.filter((pt) => { const q = pt.rb.translation(); return q.z > lo && q.z < hi && (L.low ? q.y < LOW + 0.2 && q.y > LOW - 0.35 : q.y > HIGH - 0.25 && q.y < HIGH + 0.6); });
+            if (!hitParts.length) continue;
+            L.hit.add(f.id);
+            if (!f.isKO()) f.knockOut(2);
+            f.applyImpulseAll(new THREE.Vector3(0, 3, L.dir * 6));
+            fx.burst(f.pos(), L.low ? 0xff2a2a : 0x2a8cff, 12); fx.sound('crush');
+            fx.feed(`${L.low ? '🔴' : '🔵'} ${f.name} got zapped by a laser!`);
+          }
+          beam.position.set(0, L.low ? LOW : HIGH, L.z);
+          if (Math.abs(L.z) > D / 2 + 0.6) { L.state = 'wait'; L.n++; L.timer = Math.max(1.8, 4 - L.n * 0.12); beam.position.y = -100; }
+        }
+        recycleProps(b.props, -7, () => new THREE.Vector3((Math.random() - 0.5) * 6, 3, (Math.random() - 0.5) * 4));
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// ---------------- 34. Bowling Alley (you're the pins) ----------------
+
+const bowling: ArenaDef = {
+  id: 'bowling', name: 'Bowling Alley', hazard: 'You\'re the pins! A giant bowling ball rolls down one of three lanes (an arrow shows which): get out of the way, and stay out of the gutters',
+  sky: [0x2a1a40, 0x6a3c8a, 0x3a2050],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const LW = 4.4, GAP = 1.1, N = 3, LEN = 18; // lane width, gutter width, lanes, deck length
+    const W = N * LW + (N - 1) * GAP;
+    const laneX = (i: number) => -W / 2 + LW / 2 + i * (LW + GAP);
+    const maple = patternTexture('#e8c48a', '#d9b070', 10, 0.03, 'planks'); maple.repeat.set(1, 4);
+    const laneMat = toyMaterial(0xffffff, { map: maple, roughness: 0.2, clearcoat: 1 });
+    const lanes: Rect[] = [];
+    for (let i = 0; i < N; i++) {
+      const x = laneX(i); lanes.push({ x, z: 0, w: LW, d: LEN });
+      b.box(x, -0.5, 0, LW, 1, LEN, laneMat, { square: true });
+      for (let a = 0; a < 5; a++) { const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.5, 3), toyMaterial(0x30343c)); arrow.rotation.x = -Math.PI / 2; arrow.position.set(x - 1.2 + a * 0.6, 0.02, 2 - Math.abs(a - 2) * 0.4); b.add(arrow); }
+    }
+    // Gutters between and beside the lanes (drop in and you're out), the pit at the back.
+    const gutterMat = toyMaterial(0x30343c, { metalness: 0.5 });
+    for (let i = 0; i <= N; i++) { const x = -W / 2 - GAP / 2 + i * (LW + GAP); const g = new THREE.Mesh(new THREE.BoxGeometry(GAP * 0.9, 0.2, LEN), gutterMat); g.position.set(x, -1.6, 0); b.add(g); }
+    const pit = new THREE.Mesh(new THREE.BoxGeometry(W + 6, 0.2, 6), toyMaterial(0x1a1426)); pit.position.set(0, -4, -LEN / 2 - 3); b.add(pit);
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(W + 8, 8), new THREE.MeshBasicMaterial({ map: canvasTex(512, 256, (g) => {
+      const gr = g.createLinearGradient(0, 0, 512, 0); gr.addColorStop(0, '#ff5d73'); gr.addColorStop(0.5, '#ffd23f'); gr.addColorStop(1, '#4dabf7'); g.fillStyle = gr; g.fillRect(0, 0, 512, 256);
+      g.fillStyle = '#1a1426'; g.font = 'bold 90px sans-serif'; g.textAlign = 'center'; g.fillText('STRIKE!', 256, 160);
+    }) })); back.position.set(0, 4, -LEN / 2 - 6); b.add(back);
+    // A big pin or two to knock about (props).
+    const pinMat = toyMaterial(0xffffff, { roughness: 0.2, clearcoat: 1 });
+    for (const [x, z] of [[laneX(0), -5], [laneX(2), -4]]) b.block(x, 1.1, z, 0.7, 2.2, 0.7, pinMat, 3);
+    // The ball: rolls from the front of a lane to the back, knocking out everyone in its way.
+    const R = 1.3;
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(R, 32, 24), toyMaterial(0x7c2bd6, { roughness: 0.15, clearcoat: 1, metalness: 0.2 })); ball.castShadow = true; withOutline(ball, 0.04);
+    for (const [a, e] of [[0.3, 0.4], [0.6, 0.3], [0.45, 0.65]]) { const h = new THREE.Mesh(new THREE.CircleGeometry(0.16, 12), toyMaterial(0x1a1426)); h.position.set(Math.cos(a) * R * 0.98 * Math.cos(e), Math.sin(e) * R * 0.98, Math.sin(a) * R * 0.98 * Math.cos(e)); h.lookAt(h.position.clone().multiplyScalar(2)); ball.add(h); }
+    ball.position.set(0, -100, 0); b.add(ball);
+    const arrowMark = new THREE.Mesh(new THREE.ConeGeometry(0.9, 2, 3), new THREE.MeshBasicMaterial({ color: 0xff3b3b, transparent: true, opacity: 0.8 })); arrowMark.rotation.x = -Math.PI / 2; arrowMark.position.set(0, -100, 0); b.add(arrowMark);
+    const B = { state: 'wait' as 'wait' | 'warn' | 'roll', timer: 5, lane: 0, z: 0, n: 0, hit: new Set<number>() };
+    const inLane = (p: THREE.Vector3) => lanes.findIndex((r) => Math.abs(p.x - r.x) < r.w / 2 && Math.abs(p.z - r.z) < r.d / 2);
+    return {
+      state: { B },
+      movers: [ball, arrowMark],
+      id: 'bowling', name: 'Bowling Alley', killY: -3, center: new THREE.Vector3(0, 0, -2), props: b.props,
+      spawns: [0, 1, 2].flatMap((i) => [-6, -3, 0, 3, 6].map((z) => new THREE.Vector3(laneX(i) + (z % 2 ? 0.8 : -0.8), 0.1, z))),
+      // (Bots don't dodge the ball: getting out of its lane means jumping a gutter, and they'd fall in.)
+      edgeDist: (p) => rectEdgeDist(p, lanes),
+      outMsg: (v, by, how) => (how === 'ball' ? `${v} got bowled over!` : by ? `${by} knocked ${v} into the gutter!` : `${v} rolled into the gutter!`),
+      update(dt, t, fighters, fx) {
+        if (!fighters.length) return; // online players: ball and arrow are movers
+        B.timer -= dt;
+        if (B.state === 'wait' && B.timer <= 0) {
+          // Aim for the lane with the most people in it (or a random one).
+          const counts = lanes.map((_, i) => fighters.filter((f) => f.alive && !f.removed && inLane(f.pos()) === i).length);
+          const best = Math.max(...counts);
+          const pick = counts.map((c, i) => i).filter((i) => counts[i] === best);
+          B.lane = pick[Math.floor(Math.random() * pick.length)];
+          B.state = 'warn'; B.timer = 1.6;
+          arrowMark.position.set(lanes[B.lane].x, 0.6, LEN / 2 - 1.5);
+          fx.announce('🎳 Bowling ball coming!'); fx.sound('horn');
+        } else if (B.state === 'warn' && B.timer <= 0) {
+          B.state = 'roll'; B.z = LEN / 2 + 3; B.hit.clear(); arrowMark.position.y = -100; fx.sound('whoosh');
+        }
+        if (B.state === 'roll') {
+          const speed = 11 + Math.min(8, B.n * 0.6);
+          B.z -= speed * dt;
+          const x = lanes[B.lane].x;
+          ball.position.set(x, R, B.z); ball.rotation.x -= (speed * dt) / R;
+          for (const f of fighters) {
+            if (!f.alive || f.removed || B.hit.has(f.id)) continue;
+            const p = f.pos();
+            if (Math.abs(p.x - x) < R + 0.35 && Math.abs(p.z - B.z) < R + 0.4 && p.y < 2.6) {
+              B.hit.add(f.id);
+              if (!f.isKO()) f.knockOut(2.5);
+              // Sent flying back and off to the side, like a pin.
+              f.applyImpulseAll(new THREE.Vector3(Math.sign(p.x - x || (Math.random() - 0.5)) * 7, 6, -9));
+              fx.burst(p.clone(), 0xffffff, 14); fx.shake(0.45); fx.sound('crush');
+              fx.feed(`🎳 ${f.name} got bowled over!`);
+            }
+          }
+          for (const pr of b.props) { const q = pr.rb.translation(); if (Math.abs(q.x - x) < R + 0.5 && Math.abs(q.z - B.z) < R + 0.5) { const m = pr.rb.mass(); pr.rb.applyImpulse({ x: (Math.random() - 0.5) * 8 * m, y: 5 * m, z: -10 * m }, true); } }
+          if (B.z < -LEN / 2 - 4) { B.state = 'wait'; B.n++; B.timer = Math.max(3, 6.5 - B.n * 0.25); ball.position.y = -100; if (B.n % 3 === 0) fx.feed('🎳 STRIKE!'); }
+        }
+        recycleProps(b.props, -5, () => new THREE.Vector3(laneX(Math.floor(Math.random() * N)), 3, -2));
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, highway, spleef, cheese, nest, junk, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring, vinyl, seesaw, clawgame, pinball, bouncy, kitchen, rink, wrecking, balloons, pond, airlock, dominoes, desert, lasers, bowling];

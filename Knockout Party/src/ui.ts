@@ -12,7 +12,7 @@ import { NetHost, NetClient, Msg, packInput, findPublicGames } from './net';
 import { NetView, buildSnapshot } from './netview';
 import { Accounts, prettyCode, Friend, Invite, Stats, RecordEntry } from './account';
 import { Admin, verifyProof, AdminPrefs, tagProof, verifyTags } from './admin';
-import { ACHIEVEMENTS, ACHIEVEMENT_IDS, AchievementId, LOCKED, cleanAchievements, hasAll, isAchievement } from './achievements';
+import { ACHIEVEMENTS, ACHIEVEMENT_IDS, AchievementId, LOCKED, cleanAchievements, hasAll, isAchievement, stillMet } from './achievements';
 import { GRANT_IDS, TAGS, TAG_IDS, TagId, badges, cleanTags, isTag, TagStyle, loadTagStyle, saveTagStyle, cleanStyle, chatTagOf, trailOf } from './tags';
 
 const COLOR_NAMES: Record<number, string> = {
@@ -24,12 +24,12 @@ const PALETTE = [0xff5d73, 0xff9f43, 0xffd23f, 0x7bd389, 0x2ec4b6, 0x4dabf7, 0x7
 // Extra colors for whoever has the Completionist tag (every achievement earned on that computer).
 const EXTRA_COLORS = [0xd4a017, 0xb8c0cc, 0x2b2b36, 0xb3122e, 0x1f3a93, 0xb6ff3b, 0xff2fa3, 0x9fe7ff];
 const ALL_COLORS = [...PALETTE, ...EXTRA_COLORS];
-const colorsFor = (have: AchievementId[]) => (hasAll(have) ? ALL_COLORS : PALETTE);
+const colorsFor = (complete: boolean) => (complete ? ALL_COLORS : PALETTE); // Completionist's extra colors
 const BOT_NAMES = ['Bonkers', 'Wobbles', 'Noodle', 'Biscuit', 'Pudding', 'Turbo', 'Mochi', 'Gizmo'];
 const MAX = 8;
 const SUGGEST_EMAIL = 'ephraim.wahlstedt@icloud.com'; // where Recommendations go (visible in the page)
 
-interface LobbyPlayer { deviceId: string; remote?: string; name: string; custom: boolean; color: number; team: number; hat: Hat; face: Face; outfit: Outfit; bottom: Bottom; gloves: Gloves; suit: Suit; facial: Facial; slot: number; row: number; owner?: boolean; }
+interface LobbyPlayer { deviceId: string; remote?: string; name: string; custom: boolean; color: number; team: number; hat: Hat; face: Face; outfit: Outfit; bottom: Bottom; gloves: Gloves; suit: Suit; facial: Facial; slot: number; row: number; owner?: boolean; lookT?: number; }
 
 // Some pieces have to be earned first.
 const canWear = (slot: string, item: string, have: AchievementId[]) => { const need = LOCKED[`${slot}:${item}`]; return !need || have.includes(need); };
@@ -58,7 +58,7 @@ const BOT_LOOKS: { hat: Hat; face: Face; outfit: Outfit; bottom: Bottom; gloves:
 ];
 const cycle = <T,>(list: T[], v: T, dir = 1) => list[(list.indexOf(v) + dir + list.length) % list.length];
 
-type Screen = 'title' | 'lobby' | 'controls' | 'settings' | 'online' | 'game' | 'results' | 'netlobby' | 'suggest' | 'friends' | 'stats' | 'achievements';
+type Screen = 'maps' | 'title' | 'lobby' | 'controls' | 'settings' | 'online' | 'game' | 'results' | 'netlobby' | 'suggest' | 'friends' | 'stats' | 'achievements';
 
 // A simple focus list for a menu panel.
 class FocusList {
@@ -75,6 +75,7 @@ class FocusList {
     if (!it.length) return;
     if (d.menu.down) { this.i = (this.i + 1) % it.length; sfx.click(); }
     if (d.menu.up) { this.i = (this.i - 1 + it.length) % it.length; sfx.click(); }
+    if (d.menu.down || d.menu.up) it[this.i]?.scrollIntoView({ block: 'nearest' }); // long screens scroll along with the controller
     if (d.menu.confirm) { const el = it[this.i]; if (el) act(el.dataset.act!, el); }
     this.draw();
   }
@@ -89,6 +90,7 @@ export class UI {
     roundsToWin: Number(localStorage.getItem('kp-rounds') || 3),
     difficulty: (localStorage.getItem('kp-diff') as Difficulty) || 'normal',
     arena: localStorage.getItem('kp-arena') || 'random',
+    playlist: (() => { try { const v = JSON.parse(localStorage.getItem('kp-playlist') || 'null'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : ARENAS.map((a) => a.id); } catch { return ARENAS.map((a) => a.id); } })(),
     hillPoints: Number(localStorage.getItem('kp-hill') || 60),
   };
   bots = Number(localStorage.getItem('kp-bots') ?? 3);
@@ -115,13 +117,16 @@ export class UI {
   private publicBusy = false;
   controlsLayout: PadLayout = 'xbox';
   // Account and friends (see account.ts)
-  accounts = new Accounts();
+  accounts = Object.assign(new Accounts(), { mapCount: ARENAS.length }); // World Tour needs every map there is now
   // Developer master account (see admin.ts)
   admin = new Admin();
   private adminPeers = new Set<string>();                 // hosting: joined players who proved they hold the master key
   private peerTags = new Map<string, TagId[]>();          // ...and the tags joined players have proven
   private peerStyle = new Map<string, TagStyle>();       // joined players' picks: which tag colors their chat, which trail
   private tagStyle = loadTagStyle();
+  private lookTimer = 0;
+  private wasComplete: boolean | null = null; // Completionist the last time we checked (null = not checked yet)
+  private peerComplete = new Map<string, boolean>(); // joined players: whether they still meet every achievement (Completionist)
   private peerAch = new Map<string, AchievementId[]>();   // ...and the achievements they say they have (for unlocked faces)
   private mutedPeers = new Set<string>();                 // ...players a moderator or developer muted in chat
   private tagsFor: string | null = null;                  // Friends screen: whose tags the developer is editing
@@ -135,7 +140,7 @@ export class UI {
   private viewingStats: { name: string; code: string; stats: Stats | null } | null = null; // a friend's stats on the Stats screen
 
   constructor(public r: Renderer) {
-    for (const id of ['title', 'lobby', 'controls', 'settings', 'online', 'results', 'pause', 'netlobby', 'netpause', 'suggest', 'friends', 'stats', 'achievements']) {
+    for (const id of ['title', 'lobby', 'controls', 'settings', 'online', 'results', 'pause', 'netlobby', 'netpause', 'suggest', 'friends', 'stats', 'achievements', 'maps']) {
       this.panels[id] = this.el('scr-' + id);
       this.focus[id] = new FocusList(this.panels[id]);
     }
@@ -254,6 +259,7 @@ export class UI {
     if (s === 'friends') { this.renderFriends(); this.accounts.refresh(); }
     if (s === 'stats') this.renderStats();
     if (s === 'achievements') this.renderAchievements();
+    if (s === 'maps') this.renderMaps();
     this.focus[s]?.draw();
   }
 
@@ -301,6 +307,7 @@ export class UI {
     this.demo?.update(dt);
     if (this.screen === 'lobby') { this.lobbyInput(devs); return; }
     for (const d of devs) {
+      if (d.menu.back && this.screen === 'maps') { this.show('lobby'); sfx.click(); return; }
       if (d.menu.back && this.screen !== 'title') { this.show('title'); sfx.click(); return; }
       this.focus[this.screen]?.handle(d, (a, el) => this.action(a, el, d));
     }
@@ -344,6 +351,14 @@ export class UI {
       case 'controls': this.show('controls'); break;
       case 'friends': this.friendMsg = ''; this.show('friends'); break;
       case 'achievements': this.show('achievements'); break;
+      case 'maps': this.show('maps'); break;
+      case 'maps-done': this.show('lobby'); break;
+      case 'map-toggle': case 'maps-all': case 'maps-none': {
+        const id = el.dataset.id!, list = this.cfg.playlist ?? [];
+        this.cfg.playlist = act === 'maps-all' ? ARENAS.map((a) => a.id) : act === 'maps-none' ? [] : list.includes(id) ? list.filter((x) => x !== id) : ARENAS.map((a) => a.id).filter((x) => x === id || list.includes(x));
+        localStorage.setItem('kp-playlist', JSON.stringify(this.cfg.playlist));
+        this.renderMaps(); break;
+      }
       case 'stats': this.viewingStats = null; this.records = null; this.show('stats'); break;
       case 'stats-back': this.viewingStats = null; this.records = null; this.show('friends'); break;
       case 'records': {
@@ -370,7 +385,7 @@ export class UI {
         const v = (this.el('acct-restore-code') as HTMLInputElement).value;
         if (this.accounts.restore(v)) {
           this.friendMsg = 'Account loaded!';
-          const p = this.players.find((x) => x.owner), look = checkLook(this.accounts.acct?.look, this.admin.valid ? [...ACHIEVEMENT_IDS] : this.accounts.achievements(), colorsFor(this.accounts.achievements()));
+          const p = this.players.find((x) => x.owner), look = checkLook(this.accounts.acct?.look, this.admin.valid ? [...ACHIEVEMENT_IDS] : this.accounts.achievements(), colorsFor(this.accounts.complete()));
           if (p) { if (this.players.some((o) => o !== p && o.color === look.color)) delete look.color; Object.assign(p, look); }
         } else this.friendMsg = "That backup code didn't work.";
         this.renderFriends(); break;
@@ -405,7 +420,7 @@ export class UI {
       case 'acct-switch': {
         if (this.accounts.switchTo(el.dataset.code!)) {
           this.friendMsg = `Switched to ${this.accounts.acct?.name ?? 'that account'}.`;
-          const p = this.players.find((x) => x.owner), look = checkLook(this.accounts.acct?.look, this.admin.valid ? [...ACHIEVEMENT_IDS] : this.accounts.achievements(), colorsFor(this.accounts.achievements()));
+          const p = this.players.find((x) => x.owner), look = checkLook(this.accounts.acct?.look, this.admin.valid ? [...ACHIEVEMENT_IDS] : this.accounts.achievements(), colorsFor(this.accounts.complete()));
           if (p) { if (this.players.some((o) => o !== p && o.color === look.color)) delete look.color; Object.assign(p, look); }
         }
         this.renderFriends(); break;
@@ -558,9 +573,10 @@ export class UI {
       if (d.select && d.layout) { setLayout(d, cycle(PAD_LAYOUTS, d.layout)); sfx.click(); dirty = true; }
       // Costume: Y picks the next slot (head, face, top, bottom, gloves, suit), A / X change it forward / back.
       if (d.menu.x) { this.cycleLook(p, SLOTS[p.slot].key, -1, false); sfx.click(); dirty = true; }
-      if (d.menu.y) { p.slot = (p.slot + 1) % SLOTS.length; sfx.click(); dirty = true; }
+      if (d.menu.y) { p.slot = (p.slot + 1) % SLOTS.length; this.touchLook(p); sfx.click(); dirty = true; }
       if (d.menu.confirm) {
         if (row === 'start') { this.startMatch(); return; }
+        if (row === 'arena' && this.cfg.arena === 'playlist' && p === this.players.find((x) => !x.remote)) { this.show('maps'); return; }
         if (row === 'me') { this.cycleLook(p, SLOTS[p.slot].key, 1, false); sfx.click(); dirty = true; }
         else { this.changeSetting(row, 1); dirty = true; }
       }
@@ -575,7 +591,7 @@ export class UI {
     // The first player on this computer is the account owner: they get the account's name and saved look.
     const owner = !remote && !this.players.some((p) => p.owner);
     const acct = owner ? this.accounts.acct : null;
-    const look = checkLook(remote ? remoteLook : acct?.look, this.wardrobeOf(deviceId), colorsFor(this.achievementsOf(deviceId)));
+    const look = checkLook(remote ? remoteLook : acct?.look, this.wardrobeOf(deviceId), colorsFor(this.completeOf(deviceId)));
     const color = look.color !== undefined && !used.has(look.color) ? look.color : PALETTE.find((c) => !used.has(c)) ?? PALETTE[0];
     const teamCounts = [0, 1, 2, 3].map((t) => this.players.filter((p) => p.team === t).length);
     const team = teamCounts.indexOf(Math.min(...teamCounts.slice(0, Math.max(2, this.crewTeams))));
@@ -595,7 +611,7 @@ export class UI {
       // Skip colors other players already have: no two players share a color in Brawl (or King of the Hill).
       const taken = new Set(this.players.filter((o) => o !== p).map((o) => o.color));
       let c = p.color;
-      const colors = colorsFor(this.achievementsOf(p.deviceId));
+      const colors = colorsFor(this.completeOf(p.deviceId));
       for (let i = 0; i < colors.length; i++) { c = cycle(colors, c, dir); if (!taken.has(c)) break; }
       p.color = c;
       if (p.owner) this.accounts.saveLook({ color: c });
@@ -611,6 +627,11 @@ export class UI {
     const dev = deviceId.startsWith('net:') ? this.adminPeers.has(deviceId.split(':')[1]) : this.admin.valid;
     return dev ? [...ACHIEVEMENT_IDS] : this.achievementsOf(deviceId);
   }
+  private completeOf(deviceId: string): boolean {
+    if (!deviceId.startsWith('net:')) return this.accounts.complete();
+    const peer = deviceId.split(':')[1];
+    return hasAll(this.peerAch.get(peer) ?? []) && this.peerComplete.get(peer) !== false;
+  }
   private achievementsOf(deviceId: string): AchievementId[] { return deviceId.startsWith('net:') ? this.peerAch.get(deviceId.split(':')[1]) ?? [] : this.accounts.achievements(); }
   // Someone on this computer earned an achievement.
   private earn(id: AchievementId) {
@@ -618,7 +639,8 @@ export class UI {
     const a = ACHIEVEMENTS[id];
     this.notify(`${a.icon} Achievement: <b>${a.name}</b>!<br>You unlocked: ${a.reward}`, [['OK', 'notify-close']]);
     sfx.win();
-    if (hasAll(this.accounts.achievements())) this.notify(`🌟 You earned EVERY achievement! You got the ${badges(['completionist'])} tag: ${TAGS.completionist.perm}.`, [['OK', 'notify-close']]);
+    if (this.accounts.complete() && !this.wasComplete) this.notify(`🌟 You earned EVERY achievement! You got the ${badges(['completionist'])} tag: ${TAGS.completionist.perm}.`, [['OK', 'notify-close']]);
+    this.wasComplete = this.accounts.complete();
     if (this.screen === 'achievements') this.renderAchievements();
   }
   // Achievements that count things on the account.
@@ -629,7 +651,26 @@ export class UI {
       const p = ACHIEVEMENTS[id].progress?.(a, ARENAS.length);
       if (p && p[0] >= p[1] && !have.includes(id)) this.earn(id);
     }
+    // Completionist back after catching up on something new (like the new maps for World Tour).
+    const now = this.accounts.complete();
+    if (now && this.wasComplete === false) this.notify(`🌟 You're a ${badges(['completionist'])} again!`, [['OK', 'notify-close']]);
+    this.wasComplete = now;
   }
+  private playlist() { return (this.cfg.playlist ?? []).map((id) => ARENAS.find((a) => a.id === id)).filter((a): a is (typeof ARENAS)[number] => !!a); }
+  private arenaLabel() {
+    if (this.cfg.arena === 'random') return 'Random';
+    if (this.cfg.arena === 'playlist') { const n = this.playlist().length; return n ? `🔁 My maps (${n})` : '🔁 My maps (none)'; }
+    return ARENAS.find((a) => a.id === this.cfg.arena)?.name ?? 'Random';
+  }
+  // Pick several maps to cycle through, one per round (user request).
+  private renderMaps() {
+    const on = new Set(this.cfg.playlist ?? []);
+    this.panels.maps.innerHTML = `<h2>Pick maps</h2><div class="hint">The match goes through the picked maps in order, one per round${this.cfg.mode === 'horde' ? ' (one per wave)' : ''}, then starts over.</div>
+      <div class="map-pick">${ARENAS.map((a) => `<button class="ui-clickable map-opt${on.has(a.id) ? ' on' : ''}" data-act="map-toggle" data-id="${a.id}" title="${esc(a.hazard)}">${on.has(a.id) ? '✅' : '⬜'} ${esc(a.name)}</button>`).join('')}</div>
+      <div class="map-btns"><button class="ui-clickable tiny" data-act="maps-all">All</button><button class="ui-clickable tiny" data-act="maps-none">None</button><button class="ui-clickable big" data-act="maps-done">Done (${on.size} picked)</button></div>`;
+    this.focus.maps.draw();
+  }
+
   private renderAchievements() {
     const a = this.accounts.acct, have = this.accounts.achievements();
     // Completion: earned = 100%; counted ones show how far along you are; one-time ones are 0% until done.
@@ -638,11 +679,14 @@ export class UI {
       const p = a ? ACHIEVEMENTS[id].progress?.(a, ARENAS.length) : undefined;
       return p ? Math.min(99, Math.floor((p[0] / Math.max(1, p[1])) * 100)) : 0;
     };
-    const box = (icon: string, name: string, how: string, reward: string, got: boolean, done: number) => `<div class="stat-box ach${got ? ' got' : ''}"><div class="stat-title">${got ? '✅' : '🔒'} ${icon} ${name}</div><div>${got ? how : 'How to get it: ???'}</div><div><b>Unlocks: ${reward}</b></div><div class="ach-pct">${done}% complete</div></div>`;
+    const met = stillMet(have, a, ARENAS.length);
+    // Earned, but it's been made harder since (new maps for World Tour): still yours, but Completionist waits for it.
+    const behind = (id: AchievementId) => { if (!have.includes(id) || met.includes(id)) return ''; const p = ACHIEVEMENTS[id].progress!(a!, ARENAS.length); return `<div class="ach-pct">🆕 Something new to do: ${p[0]} of ${p[1]} for Completionist</div>`; };
+    const box = (icon: string, name: string, how: string, reward: string, got: boolean, done: number, extra = '') => `<div class="stat-box ach${got ? ' got' : ''}"><div class="stat-title">${got ? '✅' : '🔒'} ${icon} ${name}</div><div>${got ? how : 'How to get it: ???'}</div><div><b>Unlocks: ${reward}</b></div><div class="ach-pct">${done}% complete</div>${extra}</div>`;
     this.panels.achievements.innerHTML = `<h2>Achievements</h2><div>${have.length} of ${ACHIEVEMENT_IDS.length} earned</div>
       ${a ? '' : '<p>Make an account on the Friends screen: achievements that count things need one.</p>'}
-      <div class="stat-grid">${ACHIEVEMENT_IDS.map((id) => { const x = ACHIEVEMENTS[id]; return box(x.icon, x.name, x.how, x.reward, have.includes(id), pct(id)); }).join('')}
-      ${box('🌟', 'Completionist', 'Earn every achievement', badges(['completionist']) + ' tag: rainbow chat, a rainbow trail and 8 extra colors (gold, silver, black, crimson, navy, lime, magenta, sky)', hasAll(have), Math.floor((ACHIEVEMENT_IDS.filter((id) => have.includes(id)).length / ACHIEVEMENT_IDS.length) * 100))}</div>
+      <div class="stat-grid">${ACHIEVEMENT_IDS.map((id) => { const x = ACHIEVEMENTS[id]; return box(x.icon, x.name, x.how, x.reward, have.includes(id), pct(id), behind(id)); }).join('')}
+      ${box('🌟', 'Completionist', 'Earn every achievement', badges(['completionist']) + ' tag: rainbow chat, a rainbow trail and 8 extra colors (gold, silver, black, crimson, navy, lime, magenta, sky)', hasAll(met), Math.floor((ACHIEVEMENT_IDS.filter((id) => met.includes(id)).length / ACHIEVEMENT_IDS.length) * 100))}</div>
       <button class="ui-clickable back-btn" data-act="back">◀ Back</button>`;
     this.focus.achievements.draw();
   }
@@ -651,6 +695,7 @@ export class UI {
     const slot = SLOTS.find((x) => x.key === what);
     if (slot) (p as any)[slot.key] = cycle((slot.items as string[]).filter((x) => canWear(slot.key, x, this.wardrobeOf(p.deviceId))), (p as any)[slot.key], dir);
     if (p.owner) this.accounts.saveLook(costumeOf(p));
+    this.touchLook(p);
     if (render) this.renderLobby();
   }
 
@@ -661,7 +706,7 @@ export class UI {
     else if (key === 'rounds') this.cfg.roundsToWin = Math.max(1, Math.min(10, this.cfg.roundsToWin + dir));
     if (key === 'bots') this.bots = Math.max(0, Math.min(MAX - this.players.length, this.bots + dir));
     if (key === 'difficulty') this.cfg.difficulty = cyc<Difficulty>(['easy', 'normal', 'hard'], this.cfg.difficulty);
-    if (key === 'arena') this.cfg.arena = cyc(['random', ...ARENAS.map((a) => a.id)], this.cfg.arena);
+    if (key === 'arena') this.cfg.arena = cyc(['random', 'playlist', ...ARENAS.map((a) => a.id)], this.cfg.arena);
     if (key === 'public' && this.net) {
       const on = !this.net.publicPeer;
       this.publicBusy = true;
@@ -788,7 +833,7 @@ export class UI {
     const rows = this.rows();
     const cursorsOn = (row: string) => this.players.filter((p) => !p.remote && rows[p.row] === row)
       .map((p) => `<span class="cursor" style="--c:${hex(p.color)}">P${this.players.indexOf(p) + 1}</span>`).join('');
-    const arenaName = this.cfg.arena === 'random' ? 'Random' : ARENAS.find((a) => a.id === this.cfg.arena)?.name;
+    const arenaName = this.arenaLabel();
     const modeDesc = { brawl: 'Everyone for themselves. Last one standing wins the round.', crews: 'Up to 4 teams. Last crew standing wins the round.', horde: 'Team up against waves of goons. A boss every 5th wave.', hill: 'Stand on the hill alone to score a point a second. First to the target wins. The hill moves!' }[this.cfg.mode];
     const setting = (key: string, label: string, value: string) => `
       <div class="row" data-row="${key}">
@@ -815,6 +860,10 @@ export class UI {
     html += setting('difficulty', 'Bot difficulty', this.cfg.difficulty[0].toUpperCase() + this.cfg.difficulty.slice(1));
     if (this.cfg.mode === 'crews') html += setting('teams', 'Bot teams', `${this.crewTeams}`);
     html += setting('arena', 'Arena', arenaName ?? 'Random');
+    if (this.cfg.arena === 'playlist') {
+      const names = this.playlist().map((a) => a.name);
+      html += `<div class="mode-desc">${names.length ? `🔁 ${esc(names.slice(0, 4).join(', '))}${names.length > 4 ? ` +${names.length - 4} more` : ''}` : 'No maps picked: random ones'} <button class="tiny ui-clickable" data-act="maps">Pick maps…</button></div>`;
+    }
     if (this.net) html += setting('public', 'Public game', this.publicBusy ? '…' : this.net.publicPeer ? '🌍 On' : 'Off');
     html += `<div class="row start-row" data-row="start"><button class="big ui-clickable" data-act="start">Start match</button><span class="cursors">${cursorsOn('start')}</span></div>`;
     const prob = problem || this.startProblem();
@@ -823,16 +872,11 @@ export class UI {
     const bt = this.cfg.mode === 'crews' ? this.botTeams() : [];
     this.players.forEach((p, i) => {
       const color = this.cfg.mode === 'crews' ? TEAM_COLORS[p.team] : this.cfg.mode === 'horde' ? 0x3d8bff : p.color;
-      const teamLine = this.cfg.mode === 'crews' ? `<div class="team" style="color:${hex(TEAM_COLORS[p.team])}">${TEAM_NAMES[p.team]} Crew</div>` : '';
       const img = previewImage({ color, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial });
       html += `<div class="card" style="--c:${hex(color)}">
         <img class="avatar ui-clickable" data-act="me" data-dev="${p.deviceId}" src="${img}" alt="" />
         <input class="name ui-clickable" data-dev="${p.deviceId}" value="${esc(this.nameOf(p))}" data-auto="${esc(p.custom ? '' : this.nameOf(p))}" maxlength="16" />
-        ${this.isAdminPlayer(p) ? '<div class="royal dev-badge">🛡️ Developer</div>' : ''}${badges(this.tagsOf(p))}${p.remote && this.mutedPeers.has(p.deviceId.split(':')[1]) ? '<div class="dev">🔇 Muted</div>' : ''}${isRoyalName(this.nameOf(p)) ? '<div class="royal">👑 Royal headbutt unlocked</div>' : ''}${teamLine}${this.deviceLine(p.deviceId, i)}
-        <div class="looks">
-          ${this.costumeRows(p, (k) => `data-act="look" data-dev="${p.deviceId}" data-slot="${k}"`, !p.remote)}
-        </div>
-        <button class="tiny ui-clickable" data-act="leave" data-dev="${p.deviceId}">Leave</button>
+        ${this.isAdminPlayer(p) ? '<div class="royal dev-badge">🛡️ Developer</div>' : ''}${badges(this.tagsOf(p))}${p.remote && this.mutedPeers.has(p.deviceId.split(':')[1]) ? '<div class="dev">🔇 Muted</div>' : ''}${isRoyalName(this.nameOf(p)) ? '<div class="royal">👑 Royal headbutt unlocked</div>' : ''}${this.lookNow(p)}
       </div>`;
     });
     const usedColors = new Set(this.players.map((p) => p.color));
@@ -885,6 +929,19 @@ export class UI {
   }
 
   // One button per costume slot (icon + what's on). The selected slot is highlighted for local players.
+  // Under the name there's only the tags now (user request): while someone changes their look, one line shows which
+  // part and what it is for a couple of seconds, then it goes away again.
+  private lookNow(p: LobbyPlayer) {
+    if (!p.lookT || performance.now() - p.lookT > 2500) return '';
+    const sl = SLOTS[p.slot];
+    return `<div class="look-now">${sl.icon} ${sl.label}: <b>${sl.names[(p as any)[sl.key] ?? 'none'] ?? '?'}</b></div>`;
+  }
+  private touchLook(p: LobbyPlayer) {
+    p.lookT = performance.now();
+    clearTimeout(this.lookTimer);
+    this.lookTimer = window.setTimeout(() => { if (this.screen === 'lobby') this.renderLobby(); }, 2600);
+  }
+
   private costumeRows(p: { [k: string]: any; slot?: number }, attrs: (k: SlotKey) => string, showSel: boolean) {
     const suit = p.suit && p.suit !== 'none';
     return SLOTS.map((sl, i) => {
@@ -1006,7 +1063,7 @@ export class UI {
     net.onMessage = (peer, m) => this.hostMessage(peer, m);
     net.publicInfo = () => ({
       code: net.code, host: this.players[0] ? this.nameOf(this.players[0]) : 'Host', players: this.players.length + this.bots, max: MAX,
-      mode: this.cfg.mode, arena: this.cfg.arena === 'random' ? 'Random' : ARENAS.find((a) => a.id === this.cfg.arena)?.name ?? '?',
+      mode: this.cfg.mode, arena: this.arenaLabel(),
     });
     this.status('');
     this.show('lobby');
@@ -1033,7 +1090,7 @@ export class UI {
   }
   // A player's tag picks (chat color, trail): the computer's own for local players, what joined players sent.
   private styleOf(p: LobbyPlayer): TagStyle { return p.remote ? this.peerStyle.get(p.deviceId.split(':')[1]) ?? cleanStyle({}) : this.tagStyle; }
-  private tagsOfPeer(peer: string): TagId[] { return [...(this.peerTags.get(peer) ?? []), ...(hasAll(this.peerAch.get(peer) ?? []) ? ['completionist' as const] : [])]; }
+  private tagsOfPeer(peer: string): TagId[] { return [...(this.peerTags.get(peer) ?? []), ...(this.completeOf('net:' + peer) ? ['completionist' as const] : [])]; }
   // A moderator (or developer) may act on that player: not on developers, moderators or the host's own players.
   private modMay(peer: string, key: string) {
     if (!key.startsWith('net:')) return false;
@@ -1078,7 +1135,7 @@ export class UI {
   private hostMessage(peer: string, m: Msg) {
     const key = (i: number) => `net:${peer}:${i}`;
     if (m.t === 'acct') {
-      if (/^[A-Z]{8}$/.test(String(m.code ?? ''))) { this.accountPeers.add(peer); this.peerAch.set(peer, cleanAchievements(m.ach)); this.peerStyle.set(peer, cleanStyle(m.style)); }
+      if (/^[A-Z]{8}$/.test(String(m.code ?? ''))) { this.accountPeers.add(peer); this.peerAch.set(peer, cleanAchievements(m.ach)); if (typeof m.complete === 'boolean') this.peerComplete.set(peer, m.complete); this.peerStyle.set(peer, cleanStyle(m.style)); }
       return;
     } else if (m.t === 'join') {
       if (!this.accountPeers.has(peer)) { this.net?.send(peer, { t: 'need-account' }); return; }
@@ -1091,7 +1148,7 @@ export class UI {
       if (!p || this.screen !== 'lobby') return;
       const dir = m.dir === -1 ? -1 : 1;
       if (m.c === 'mine') this.changeMine(p, dir);
-      else if (m.c === 'slot') p.slot = (p.slot + 1) % SLOTS.length;
+      else if (m.c === 'slot') { p.slot = (p.slot + 1) % SLOTS.length; this.touchLook(p); }
       else if (m.c === 'item') this.cycleLook(p, SLOTS[p.slot].key, dir, false);
       else { const i = SLOTS.findIndex((x) => x.key === m.c); if (i >= 0) { p.slot = i; this.cycleLook(p, SLOTS[i].key, dir, false); } }
     } else if (m.t === 'admin-proof') {
@@ -1129,7 +1186,7 @@ export class UI {
     const shown = (p: LobbyPlayer) => (this.cfg.mode === 'crews' ? TEAM_COLORS[p.team] : this.cfg.mode === 'horde' ? 0x3d8bff : p.color);
     return {
       code: this.net?.code, mode: this.cfg.mode, rounds: this.cfg.roundsToWin, hillPoints: this.cfg.hillPoints, difficulty: this.cfg.difficulty,
-      arena: this.cfg.arena === 'random' ? 'Random' : ARENAS.find((a) => a.id === this.cfg.arena)?.name,
+      arena: this.arenaLabel(),
       problem: this.startProblem(),
       players: this.players.map((p) => ({ key: p.deviceId, name: this.nameOf(p), color: shown(p), team: p.team, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial, slot: p.slot, pick: p.color, admin: this.isAdminPlayer(p), tags: this.tagsOf(p), muted: !!p.remote && this.mutedPeers.has(p.deviceId.split(':')[1]),
         label: p.remote ? p.remote.replace(/^Online · /, '') : (allDevices().find((d) => d.id === p.deviceId)?.label ?? 'Host') + ' (host)' })),
@@ -1151,7 +1208,7 @@ export class UI {
     c.onMessage = (m) => this.clientMessage(m);
     c.onSnapshot = (buf) => this.view?.onSnapshot(buf);
     c.onClose = (why) => this.leaveOnline(why);
-    c.send({ t: 'acct', code: this.accounts.acct?.code ?? '', name: this.accounts.acct?.name ?? '', ach: this.accounts.achievements(), style: this.tagStyle }); // hosts only let players with an account in
+    c.send({ t: 'acct', code: this.accounts.acct?.code ?? '', name: this.accounts.acct?.name ?? '', ach: this.accounts.achievements(), complete: this.accounts.complete(), style: this.tagStyle }); // hosts only let players with an account in
     this.status('');
     this.show('netlobby');
   }
@@ -1186,7 +1243,7 @@ export class UI {
     if (!me || me.pick === undefined) return;
     const look = checkLook(me, this.admin.valid ? [...ACHIEVEMENT_IDS] : this.accounts.achievements());
     delete look.color;
-    this.accounts.saveLook({ ...(look as Record<string, string>), ...(this.clientColor && colorsFor(this.accounts.achievements()).includes(me.pick) ? { color: me.pick } : {}) });
+    this.accounts.saveLook({ ...(look as Record<string, string>), ...(this.clientColor && colorsFor(this.accounts.complete()).includes(me.pick) ? { color: me.pick } : {}) });
   }
 
   private clientMessage(m: Msg) {

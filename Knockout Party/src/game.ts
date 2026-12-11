@@ -36,7 +36,8 @@ export interface MatchConfig {
   mode: Mode;
   roundsToWin: number;
   difficulty: Difficulty;
-  arena: string;        // arena id or 'random'
+  arena: string;        // arena id, 'random', or 'playlist' (cycle through the maps picked in `playlist`)
+  playlist?: string[];  // arena ids picked for 'playlist' (user request: choose several maps to cycle through)
   hillPoints?: number;  // King of the Hill: points to win (1 point per second alone on the hill)
   demo?: boolean;       // title-screen background match
 }
@@ -116,7 +117,11 @@ export class Match {
   // ---------------- rounds / waves ----------------
 
   private pickArena(): ArenaDef {
-    if (this.cfg.arena !== 'random') return ARENAS.find((a) => a.id === this.cfg.arena) ?? ARENAS[0];
+    if (this.cfg.arena === 'playlist') {
+      // The picked maps in order, one per round (Horde: per wave), starting over after the last.
+      const list = (this.cfg.playlist ?? []).map((id) => ARENAS.find((a) => a.id === id)).filter((a): a is ArenaDef => !!a);
+      if (list.length) return list[(list.findIndex((a) => a.id === this.lastArena) + 1) % list.length];
+    } else if (this.cfg.arena !== 'random') return ARENAS.find((a) => a.id === this.cfg.arena) ?? ARENAS[0];
     const pool = ARENAS.filter((a) => a.id !== this.lastArena);
     return pool[Math.floor(Math.random() * pool.length)];
   }

@@ -25,6 +25,13 @@ export const ACHIEVEMENT_IDS = Object.keys(ACHIEVEMENTS) as AchievementId[];
 export const isAchievement = (s: unknown): s is AchievementId => ACHIEVEMENT_IDS.includes(s as AchievementId);
 export const cleanAchievements = (a: unknown): AchievementId[] => (Array.isArray(a) ? a.filter(isAchievement) : []);
 export const hasAll = (have: AchievementId[]) => ACHIEVEMENT_IDS.every((id) => have.includes(id)); // → the Completionist tag
+// Earned achievements whose requirement you still meet now. When we make one harder (new maps for World Tour) or add a
+// new achievement, the Completionist tag goes away until you've done the new part too (user request); the achievement
+// itself and its costume piece stay. Party Animal isn't rechecked (losing a friend shouldn't take it).
+export function stillMet(have: AchievementId[], a: Account | null | undefined, maps: number): AchievementId[] {
+  return have.filter((id) => { const p = a && id !== 'friendly' ? ACHIEVEMENTS[id].progress?.(a, maps) : undefined; return !p || p[0] >= p[1]; });
+}
+export const isComplete = (have: AchievementId[], a: Account | null | undefined, maps: number) => hasAll(stillMet(have, a, maps));
 // Costume pieces you have to earn ("slot:item").
 export const LOCKED: Record<string, AchievementId> = {
   'face:pacifier': 'mommysboy', 'face:starry': 'untouchable', 'gloves:golden': 'heavyweight', 'hat:laurel': 'winner', 'hat:pilot': 'flyer', 'hat:sharkfin': 'fishfood',

@@ -7,7 +7,7 @@
 import Peer, { DataConnection } from 'peerjs';
 import { Admin, TagKey, grantedTags, grantText, makeTagKey, revokeText, signTag, verifyProof } from './admin';
 import { TagId, cleanTags, isTag } from './tags';
-import { AchievementId, cleanAchievements, hasAll } from './achievements';
+import { AchievementId, cleanAchievements, hasAll, isComplete } from './achievements';
 
 const KEY = 'kp-account', ACH_KEY = 'kp-achievements';
 // Every account used in this browser, by friend code, so swapping accounts never loses one's friends
@@ -186,7 +186,10 @@ export class Accounts {
   }
   onProgress: () => void = () => {}; // something achievements count has changed
   // Every tag: the developer's, plus Completionist for earning every achievement.
-  allTags(): TagId[] { return [...this.tags, ...(hasAll(this.achievements()) ? ['completionist' as const] : [])]; }
+  mapCount = 0; // how many maps there are (set by the UI), for World Tour
+  // Completionist: every achievement earned, and still meeting each one's requirement as it is now.
+  complete() { return isComplete(this.achievements(), this.acct, this.mapCount); }
+  allTags(): TagId[] { return [...this.tags, ...(this.complete() ? ['completionist' as const] : [])]; }
   visit(arena: string) {
     if (!this.acct || this.acct.maps?.includes(arena)) return;
     this.acct.maps = [...(this.acct.maps ?? []), arena];

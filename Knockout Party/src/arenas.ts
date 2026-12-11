@@ -3521,14 +3521,60 @@ const seesaw: ArenaDef = {
 // ---------------- 22. Prize Grab (inside a giant claw machine) ----------------
 
 const clawgame: ArenaDef = {
-  id: 'claw', name: 'Prize Grab', hazard: 'You\'re the prizes! The claw picks someone (red ring): run! Grabbed? It drops you down the prize chute',
+  id: 'claw', name: 'Prize Grab', hazard: 'You\'re the prizes! The claw picks someone (red ring): run! Grabbed? Down the prize chute. Miss? It takes a toy from the floor and leaves a hole',
   sky: [0xff9ad5, 0xfff0fa, 0xffc4e6],
   build(physics, scene) {
     const b = new Builder(physics, scene);
-    const W = 18, D = 13, TOP_Y = 8.5;
-    const CHUTE: Rect = { x: W / 2 - 1.8, z: -D / 2 + 1.8, w: 3.6, d: 3.6 }; // the prize chute: a hole in the back right corner
-    const floorTex = patternTexture('#ffd6ec', '#ffc2e2', 10, 0.02, 'checker');
-    floorWithHoles(b, W, D, [CHUTE], floorTex);
+    const W = 18, D = 13.5, TOP_Y = 8.5, CELL = 1.5, COLS = 12, ROWS = 9;
+    const CHUTE: Rect = { x: W / 2 - CELL, z: -D / 2 + CELL, w: CELL * 2, d: CELL * 2 }; // the prize chute: a hole in the back right corner
+    // The floor is a carpet of giant toys (user request), one per 1.5 m square: ABC blocks, building bricks, plush
+    // cushions with button eyes and ball-pit trays. Each has its own collider, so the claw can take one and leave a hole.
+    type Cell = { x: number; z: number; g: THREE.Group; col: RAPIER.Collider | null; gone: boolean };
+    const cells: Cell[] = [];
+    const LETTERS = ['A', 'B', 'C', 'K', 'O', '★'], blockCols = ['#ff5d73', '#4dabf7', '#7cd67c', '#ffd23f', '#c77dff', '#ff9f43'];
+    const letterMats = LETTERS.map((L, k) => toyMaterial(0xffffff, { roughness: 0.5, map: canvasTex(128, 128, (g) => {
+      g.fillStyle = blockCols[k]; g.fillRect(0, 0, 128, 128); g.strokeStyle = '#fff'; g.lineWidth = 8; g.strokeRect(8, 8, 112, 112);
+      g.fillStyle = '#fff'; g.font = 'bold 84px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(L, 64, 70);
+    }) }));
+    const brickMats = [0xff5d73, 0x4dabf7, 0xffd23f, 0x7cd67c].map((col) => toyMaterial(col, { roughness: 0.3, clearcoat: 0.6 }));
+    const plushMats = [0xffb3c7, 0xa3d8ff, 0xc7f2a4, 0xfff1a8, 0xd7b8ff].map((col) => toyMaterial(col, { roughness: 0.95, clearcoat: 0 }));
+    const trayMat = toyMaterial(0x30a0c0, { roughness: 0.5 }), eyeMat = toyMaterial(0x1a1426);
+    const ballMats = [0xff5d73, 0x4dabf7, 0xffd23f, 0x7cd67c].map((col) => toyMaterial(col, { roughness: 0.3 }));
+    const blockGeo = new RoundedBoxGeometry(CELL - 0.04, 1, CELL - 0.04, 2, 0.08), plushGeo = new RoundedBoxGeometry(CELL - 0.02, 1, CELL - 0.02, 4, 0.3);
+    const studGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.1, 16), ballGeo = new THREE.SphereGeometry(0.2, 12, 8), eyeGeo = new THREE.SphereGeometry(0.07, 8, 6);
+    const makeToy = (k: number) => {
+      const g = new THREE.Group();
+      const type = k % 4;
+      if (type === 0) g.add(new THREE.Mesh(blockGeo, letterMats[k % letterMats.length]));
+      else if (type === 1) {
+        const mat = brickMats[k % brickMats.length]; g.add(new THREE.Mesh(blockGeo, mat));
+        for (const sx of [-0.37, 0.37]) for (const sz of [-0.37, 0.37]) { const st = new THREE.Mesh(studGeo, mat); st.position.set(sx, 0.55, sz); g.add(st); }
+      } else if (type === 2) {
+        g.add(new THREE.Mesh(plushGeo, plushMats[k % plushMats.length]));
+        for (const sx of [-0.2, 0.2]) { const e = new THREE.Mesh(eyeGeo, eyeMat); e.position.set(sx, 0.5, 0.3); g.add(e); }
+      } else {
+        g.add(new THREE.Mesh(blockGeo, trayMat));
+        for (let n = 0; n < 7; n++) { const bl = new THREE.Mesh(ballGeo, ballMats[n % 4]); bl.position.set(((n * 37) % 10) / 10 - 0.45, 0.42, ((n * 53) % 10) / 10 - 0.45); g.add(bl); }
+      }
+      g.traverse((o) => { (o as THREE.Mesh).receiveShadow = true; });
+      return g;
+    };
+    for (let r = 0; r < ROWS; r++) for (let cI = 0; cI < COLS; cI++) {
+      const x = -W / 2 + CELL / 2 + cI * CELL, z = -D / 2 + CELL / 2 + r * CELL;
+      if (Math.abs(x - CHUTE.x) < CHUTE.w / 2 && Math.abs(z - CHUTE.z) < CHUTE.d / 2) continue;
+      const g = makeToy((cI * 73 + r * 151) % 24); g.position.set(x, -0.5, z); b.add(g);
+      const col = physics.world.createCollider(RAPIER.ColliderDesc.cuboid(CELL / 2, 0.5, CELL / 2).setTranslation(x, -0.5, z).setFriction(0.9).setCollisionGroups(worldGroups()), physics.ground);
+      b.colliders.push(col);
+      cells.push({ x, z, g, col, gone: false });
+    }
+    const removeCell = (cell: Cell) => {
+      if (cell.col && physics.world.getCollider(cell.col.handle)) physics.world.removeCollider(cell.col, true);
+      cell.col = null; cell.gone = true; cell.g.visible = false;
+    };
+    const cellAt = (x: number, z: number) => cells.find((cl) => !cl.gone && Math.abs(cl.x - x) < CELL / 2 && Math.abs(cl.z - z) < CELL / 2) ?? null;
+    // The toy the claw is carrying (one look for all: a pink plush block), out of sight when it isn't carrying one.
+    const carried = makeToy(2); carried.position.set(0, -100, 0); b.add(carried);
+    let toyFallV = 0;
     room(b, W, D, toyMaterial(0xc77dff, { roughness: 0.5 }), toyMaterial(0xffd23f));
     // Striped hazard lip round the two open sides of the chute, low enough to be thrown over.
     const stripe = canvasTex(128, 16, (g) => { for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#1a1426' : '#ffd23f'; g.fillRect(i * 16, 0, 16, 16); } });
@@ -3567,7 +3613,7 @@ const clawgame: ArenaDef = {
     const ringMat = new THREE.MeshBasicMaterial({ color: 0xff3b3b, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false });
     const marker = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.35, 40), ringMat); marker.rotation.x = -Math.PI / 2; marker.position.set(0, -100, 0); b.add(marker);
     type ClawState = 'roam' | 'aim' | 'drop' | 'lift' | 'carry' | 'release' | 'home';
-    const c = { state: 'roam' as ClawState, timer: 7, pos: new THREE.Vector3(0, TOP_Y - 1, 0), goal: new THREE.Vector3(0, TOP_Y - 1, 0), victim: null as Fighter | null, target: null as Fighter | null, open: 1, slipAt: -1, drops: 0 };
+    const c = { toy: false, toyFalling: false, state: 'roam' as ClawState, timer: 7, pos: new THREE.Vector3(0, TOP_Y - 1, 0), goal: new THREE.Vector3(0, TOP_Y - 1, 0), victim: null as Fighter | null, target: null as Fighter | null, open: 1, slipAt: -1, drops: 0 };
     const chuteDrop = new Set<number>(); // fighters dropped over the chute: out when they fall in
     const MIN_X = -W / 2 + 1.5, MAX_X = W / 2 - 1.5, MIN_Z = -D / 2 + 1.5, MAX_Z = D / 2 - 1.5;
     const randomGoal = () => c.goal.set(MIN_X + Math.random() * (MAX_X - MIN_X), TOP_Y - 1, MIN_Z + Math.random() * (MAX_Z - MIN_Z));
@@ -3581,12 +3627,13 @@ const clawgame: ArenaDef = {
     const inChute = (p: THREE.Vector3) => Math.abs(p.x - CHUTE.x) < CHUTE.w / 2 && Math.abs(p.z - CHUTE.z) < CHUTE.d / 2;
     return {
       state: { claw: c },
-      movers: [claw, cable, marker],
+      movers: [claw, cable, marker, carried],
       id: 'claw', name: 'Prize Grab', killY: -6, center: new THREE.Vector3(-1, 0, 0.5), props: b.props, indoor: true,
       spawns: ringSpawns(15, 4.5, 0.1, -1.5, 0.8),
-      // Deadly: the chute, and while the claw is aiming, the red ring (bots run from it).
+      // Deadly: the chute, holes the claw left, and while the claw is aiming, the red ring (bots run from it).
       edgeDist: (p) => {
-        let d = -rectDist(p, CHUTE);
+        let d = rectDist(p, CHUTE);
+        for (const cl of cells) if (cl.gone) d = Math.min(d, rectDist(p, { x: cl.x, z: cl.z, w: CELL, d: CELL }));
         if ((c.state === 'aim' || c.state === 'drop') && marker.position.y > -50) d = Math.min(d, Math.hypot(p.x - marker.position.x, p.z - marker.position.z) - 1.6);
         return d;
       },
@@ -3633,13 +3680,18 @@ const clawgame: ArenaDef = {
                   fx.burst(best.headPos(), 0xff9ad5, 16); fx.shake(0.35); fx.sound('crush');
                   // Claw machines are famous for losing their grip: sometimes it drops you on the way.
                   c.slipAt = Math.random() < 0.3 ? 0.3 + Math.random() * 0.5 : -1;
-                } else fx.feed('🕹️ The claw missed!');
+                } else {
+                  // Missed everyone: it grabs the toy under it instead, and that leaves a hole in the floor (user request).
+                  const cl = cellAt(c.pos.x, c.pos.z);
+                  if (cl) { removeCell(cl); c.toy = true; c.slipAt = -1; fx.burst(new THREE.Vector3(cl.x, 0.2, cl.z), 0xff9ad5, 12); fx.sound('whoosh'); fx.feed('🕹️ The claw missed and took a toy: watch the hole!'); }
+                  else fx.feed('🕹️ The claw missed!');
+                }
               }
               break;
             }
             case 'lift': // up to the top, then over to the chute
               c.open = Math.max(0, c.open - dt * 4);
-              if (moveToward(tmp.set(c.pos.x, TOP_Y - 1, c.pos.z), 4, dt)) c.state = c.victim ? 'carry' : 'home';
+              if (moveToward(tmp.set(c.pos.x, TOP_Y - 1, c.pos.z), 4, dt)) c.state = c.victim || c.toy ? 'carry' : 'home';
               break;
             case 'carry': {
               const goal = tmp.set(CHUTE.x, TOP_Y - 1, CHUTE.z);
@@ -3652,11 +3704,12 @@ const clawgame: ArenaDef = {
             case 'release':
               c.open = Math.min(1, c.open + dt * 4);
               if (c.victim) { chuteDrop.add(c.victim.id); c.victim = null; fx.sound('whoosh'); }
+              if (c.toy) { c.toy = false; c.toyFalling = true; toyFallV = 0; }
               if (c.timer <= 0) c.state = 'home';
               break;
             case 'home':
               c.open = Math.max(0.4, c.open - dt);
-              c.victim = null;
+              c.victim = null; c.toy = false;
               randomGoal(); c.state = 'roam'; c.timer = Math.max(4, 9 - c.drops * 0.6);
               break;
           }
@@ -3674,6 +3727,9 @@ const clawgame: ArenaDef = {
           for (const f of alive) if (chuteDrop.has(f.id) && f.pos().y < -1.5) { chuteDrop.delete(f.id); fx.eliminate(f, 'claw'); }
           if (c.state !== 'aim' && c.state !== 'drop') marker.position.y = -100;
           claw.position.copy(c.pos);
+          // The toy it took hangs under the claw, then drops down the chute.
+          if (c.toy) carried.position.set(c.pos.x, c.pos.y - 1.9, c.pos.z);
+          else if (c.toyFalling) { toyFallV += 20 * dt; carried.position.y -= toyFallV * dt; if (carried.position.y < -8) { c.toyFalling = false; carried.position.set(0, -100, 0); } }
           for (const h of prongs) h.rotation.z = -0.15 + c.open * 0.55;
         }
         // The cable from the rail down to the claw (everyone draws it from where the claw is).
@@ -3681,6 +3737,8 @@ const clawgame: ArenaDef = {
         cable.scale.set(1, len, 1);
         cable.position.set(claw.position.x, claw.position.y + len / 2, claw.position.z);
       },
+      netState: () => cells.map((cl) => (cl.gone ? 1 : 0)),
+      applyNetState: (a) => cells.forEach((cl, i) => { if (a[i] === 1 && !cl.gone) removeCell(cl); }),
       dispose: () => b.dispose(),
     };
   },

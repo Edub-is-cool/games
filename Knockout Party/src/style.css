@@ -11,7 +11,10 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #000; font
 #loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 28px; background: #2a1d4a; z-index: 50; }
 
 /* ---------- screens ---------- */
-.screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; z-index: 10; }
+.screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 22px; z-index: 10; overflow-y: auto; padding-bottom: 30px; }
+/* Long screens scroll instead of squashing: a squashed list hid its last rows where you couldn't scroll to them
+   (the Friends list with the tag buttons, user report; the lobby cards before that). */
+.screen > * { flex-shrink: 0; }
 #scr-title { background: radial-gradient(ellipse at center, rgba(20, 10, 40, 0) 30%, rgba(20, 10, 40, 0.55) 100%); }
 .panel { background: rgba(22, 14, 40, 0.72); backdrop-filter: blur(6px); padding: 30px; }
 .panel.small { background: rgba(10, 6, 20, 0.55); }
@@ -74,12 +77,10 @@ button { font-family: var(--font); cursor: pointer; }
 .card.empty.first .plus { opacity: 0.4; }
 .problem { color: #ffb4b4; font-size: 14px; min-height: 18px; padding: 0 12px; }
 .lobby-grid .hint { text-align: left; padding: 0 12px; }
-/* Player cards side by side in one row (user request), sliding sideways when they don't all fit. */
-.cards { display: flex; flex-direction: row; flex-wrap: nowrap; gap: 12px; align-items: stretch; overflow-x: auto; overflow-y: hidden; padding-bottom: 8px; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; min-width: 0; }
-.cards > .card { flex: 0 0 150px; scroll-snap-align: start; }
-.cards::-webkit-scrollbar { height: 10px; }
-.cards::-webkit-scrollbar-thumb { background: rgba(255, 210, 63, 0.5); border-radius: 6px; }
+.cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; align-content: start; } /* two rows of four (back from one long row, user request) */
 .cards-col { min-width: 0; }
+.look-now { font-size: 12px; background: rgba(0, 0, 0, 0.3); border-radius: 8px; padding: 3px 8px; text-align: center; }
+.look-now b { color: #ffd23f; }
 .card { background: linear-gradient(180deg, color-mix(in srgb, var(--c, #444) 22%, transparent), rgba(255, 255, 255, 0.05)); border: 4px solid var(--c, #444); border-radius: 18px; padding: 10px; display: flex; flex-direction: column; align-items: center; gap: 5px; min-height: 200px; }
 .card.bot { opacity: 0.85; border-style: dashed; }
 .card.empty { border: 3px dashed rgba(255, 255, 255, 0.14); justify-content: center; background: rgba(255, 255, 255, 0.025); }
@@ -290,3 +291,15 @@ body:not(.guest) .guest-only { display: none; }
 .rec-row.me { background: rgba(255, 210, 63, 0.16); border-radius: 6px; padding-left: 6px; padding-right: 6px; }
 .rec-row small { opacity: 0.55; font-size: 11px; }
 .rec-note { font-size: 12px; opacity: 0.7; margin-bottom: 4px; }
+/* Title screen notes: controller recommended, and how to add the game as an app (Home Screen / install). */
+.title-notes { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.tip-chip { font-size: 15px; background: rgba(20, 12, 36, 0.72); border: 2px solid rgba(255, 210, 63, 0.6); border-radius: 14px; padding: 7px 14px; text-align: center; max-width: 92vw; }
+.tip-chip b { color: #ffd23f; }
+.tip-chip button { margin-left: 8px; }
+/* Pick maps (a playlist to cycle through) */
+#scr-maps { background: #241a3d; backdrop-filter: none; }
+.map-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; width: min(900px, 94vw); }
+.map-opt { font-family: var(--font); font-size: 15px; text-align: left; padding: 9px 12px; border-radius: 12px; border: 3px solid rgba(255, 255, 255, 0.15); background: rgba(255, 255, 255, 0.06); color: #fff; }
+.map-opt.on { border-color: #ffd23f; background: rgba(255, 210, 63, 0.16); }
+.map-opt.focus, .map-opt:hover { border-color: #fff; }
+.map-btns { display: flex; gap: 10px; align-items: center; }

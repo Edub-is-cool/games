@@ -9,6 +9,27 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
 }
 
+// Title screen: how to add the game as an app (hidden when it's already running as one).
+function installTip() {
+  const el = document.getElementById('install-tip');
+  if (!el) return;
+  const asApp = matchMedia('(display-mode: fullscreen)').matches || matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
+  if (asApp) return;
+  const show = (html: string) => { el.innerHTML = html; el.classList.remove('hidden'); };
+  const apple = /Apple/.test(navigator.vendor);
+  const touch = navigator.maxTouchPoints > 1;
+  if (apple && touch) show('📲 <b>Play it like an app:</b> tap Share <span aria-hidden="true">⬆️</span> then <b>Add to Home Screen</b>');
+  else if (apple) show('📲 <b>Play it like an app:</b> in Safari choose File → <b>Add to Dock</b>');
+  // Chrome and Edge: their own install button.
+  window.addEventListener('beforeinstallprompt', (e: any) => {
+    e.preventDefault();
+    show('📲 <b>Play it like an app</b> (full screen, works offline) <button class="tiny" id="install-btn">Install</button>');
+    document.getElementById('install-btn')?.addEventListener('click', async () => { e.prompt(); const r = await e.userChoice; if (r?.outcome === 'accepted') el.classList.add('hidden'); });
+  });
+  window.addEventListener('appinstalled', () => el.classList.add('hidden'));
+}
+installTip();
+
 async function boot() {
   const loading = document.getElementById('loading')!;
   await initPhysics();

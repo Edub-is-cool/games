@@ -1,3 +1,4 @@
+import { KIND_STATS } from './fighter';
 // Online: what a joined player sees. The host runs the real match; this draws the same arena
 // and fighters from the host's snapshots (smoothed), plus the host's effects, sounds and HUD.
 import * as THREE from 'three';
@@ -86,7 +87,7 @@ class FighterView {
   pos = new THREE.Vector3();
   dazeBar: HTMLElement;
   constructor(public id: number, public spec: FighterSpec, scene: THREE.Scene) {
-    const s = spec.kind === 'boss' ? 1.55 : spec.kind === 'goon' ? 0.95 : 1;
+    const s = KIND_STATS[spec.kind ?? 'normal'].s;
     this.visual = buildVisual({ color: spec.color, hat: spec.hat ?? 'none', face: spec.face ?? 'happy', outfit: spec.outfit ?? 'none', bottom: spec.bottom, gloves: spec.gloves, suit: spec.suit, facial: spec.facial, kind: spec.kind }, s);
     const v = this.visual;
     this.parts = [v.body, v.head, v.arms[0], v.arms[1], v.legs[0], v.legs[1]];
@@ -187,6 +188,7 @@ export class NetView {
     this.arena = def.build(this.physics, this.r.scene);
     this.r.setSky(...def.sky);
     this.r.camDir.copy(this.arena.cameraDir ?? Renderer.DEFAULT_CAM);
+    this.r.camMinY = this.arena.camMinY ?? -2;
     this.snaps = [];
   }
 

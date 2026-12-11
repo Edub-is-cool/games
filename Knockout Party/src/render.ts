@@ -28,6 +28,7 @@ export class Renderer {
   private camTarget = new THREE.Vector3(0, 0, 0);
   private camDist = 16;
   static DEFAULT_CAM = new THREE.Vector3(0, 0.78, 1).normalize();
+  camMinY = -2; // the camera won't follow the action lower than this (an arena can change it)
   camDir = Renderer.DEFAULT_CAM.clone(); // which way the camera looks from (an arena can change it)
   private shake = 0;
 
@@ -136,7 +137,7 @@ export class Renderer {
     for (const p of focus) { const d = p.clone().sub(c); spread = Math.max(spread, Math.hypot(d.dot(side), d.dot(fwd) * 1.4)); }
     const dist = THREE.MathUtils.clamp(minDist + spread * 1.2, minDist, 30);
     const k = snap ? 1 : 1 - Math.exp(-dt * 2.2);
-    c.y = Math.max(c.y, -2);
+    c.y = Math.max(c.y, this.camMinY);
     this.camTarget.lerp(c, k);
     this.camDist += (dist - this.camDist) * k;
     const dir = this.camDir;

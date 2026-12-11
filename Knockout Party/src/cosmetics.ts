@@ -21,7 +21,7 @@ export type Gloves = 'none' | 'boxing' | 'mittens' | 'rubber' | 'cartoon' | 'dri
 // Full-body animal onesies: they cover the top, bottom and hat slots (your face peeks out of the hood).
 export type Suit = 'none' | 'bear' | 'shark' | 'chicken' | 'frog' | 'cat' | 'dino' | 'penguin' | 'bunny' | 'lion' | 'robot' | 'builder' | 'knight';
 export type Facial = 'none' | 'mustache' | 'handlebar' | 'beard' | 'goatee' | 'sideburns';
-export type Kind = 'normal' | 'goon' | 'boss';
+export type Kind = 'normal' | 'goon' | 'boss' | 'baby' | 'bigman';
 
 export const HATS: Hat[] = ['party', 'cap', 'beanie', 'bow', 'tophat', 'cowboy', 'headphones', 'viking', 'chef', 'flower', 'propeller', 'hardhat', 'wizard', 'pirate', 'helmet', 'bunny', 'halo', 'bucket', 'crown', 'laurel', 'pilot', 'sharkfin', 'cheese', 'safari', 'robodome', 'flytrap', 'mystery', 'plunger', 'mushroom', 'cactus', 'owl', 'dragon', 'none'];
 export const FACES: Face[] = ['happy', 'grin', 'cool', 'angry', 'sleepy', 'surprised', 'pacifier', 'starry'];
@@ -210,9 +210,9 @@ export function buildVisual(look: Look, s = 1): Visual {
   // ---- head ----
   const hr = P.head.r * s;
   v.head.add(mesh(new THREE.SphereGeometry(hr, 40, 28), headMat, OL));
-  addFace(v.head, kind === 'normal' ? look.face : look.face === 'goonlash' ? 'goonlash' : 'goon', hr, s, look.color);
-  if (kind === 'normal' && look.facial && look.facial !== 'none') addFacial(v.head, look.facial, hr, s);
-  addHat(v, kind === 'boss' ? 'crown' : kind === 'goon' ? (look.hat === 'bow' ? 'bow' : 'brow') : look.hat, hr, s, look.color);
+  addFace(v.head, kind === 'normal' ? look.face : look.face === 'goonlash' || look.face === 'pacifier' ? look.face : 'goon', hr, s, look.color);
+  if ((kind === 'normal' || kind === 'bigman') && look.facial && look.facial !== 'none') addFacial(v.head, look.facial, hr, s);
+  addHat(v, kind === 'boss' ? 'crown' : kind === 'normal' ? look.hat : look.hat === 'bow' ? 'bow' : kind === 'baby' ? 'none' : 'brow', hr, s, look.color);
   if (suit && sd) addSuit(v, suit, sd, s, hr, bodyH, br);
   if (builder) addToolBelt(v, s, bodyH, br);
 

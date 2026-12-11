@@ -8,7 +8,15 @@ import { RAPIER, Physics, fighterGroups, GRAVITY, tag, BodyTag } from './physics
 import { FighterInput, emptyInput } from './input';
 import { P, buildVisual, setWear, Hat, Face, Outfit, Bottom, Gloves, Suit, Facial, Visual } from './cosmetics';
 
-export type FighterKind = 'normal' | 'goon' | 'boss';
+export type FighterKind = 'normal' | 'goon' | 'boss' | 'baby' | 'bigman';
+// Size, hitting power, daze resistance and walking speed of each kind (Horde has babies and big men too, user request).
+export const KIND_STATS: Record<FighterKind, { s: number; power: number; toughness: number; speed: number }> = {
+  normal: { s: 1, power: 1, toughness: 1, speed: 1 },
+  goon: { s: 0.95, power: 0.8, toughness: 0.9, speed: 1 },
+  boss: { s: 1.55, power: 1.8, toughness: 3, speed: 1 },
+  baby: { s: 0.6, power: 0.45, toughness: 0.55, speed: 1.45 },   // tiny, quick, weak and easy to throw
+  bigman: { s: 1.3, power: 1.4, toughness: 1.9, speed: 0.85 },  // big, slow, hits hard and takes a beating
+};
 export type { Hat, Face, Outfit };
 
 export interface FighterSpec {
@@ -144,9 +152,8 @@ export class Fighter {
     this.color = spec.color;
     this.isBot = spec.isBot;
     this.kind = spec.kind ?? 'normal';
-    this.s = this.kind === 'boss' ? 1.55 : this.kind === 'goon' ? 0.95 : 1;
-    this.power = this.kind === 'boss' ? 1.8 : this.kind === 'goon' ? 0.8 : 1;
-    this.toughness = this.kind === 'boss' ? 3 : this.kind === 'goon' ? 0.9 : 1;
+    const ks = KIND_STATS[this.kind];
+    this.s = ks.s; this.power = ks.power; this.toughness = ks.toughness;
     // Easter egg: a player named "Da (fake) Queen" has a super headbutt.
     // (Forgiving: only the letters count, so capitals, spaces and brackets don't matter.)
     this.superHeadbutt = !spec.isBot && (isRoyalName(spec.name) || !!spec.royal);
@@ -393,7 +400,7 @@ export class Fighter {
     const moving = move.lengthSq() > 0.02 && strength > 0;
     if (moving) this.facing.copy(move).normalize();
     const carrying = this.isHolding() ? 0.8 : 1;
-    const speed = (lying ? 1.0 : inp.sprint ? 4.3 : 3.0) * Math.sqrt(s) * carrying * (this.hbT >= HB_WIND + HB_STRIKE ? 0.45 : 1);
+    const speed = (lying ? 1.0 : inp.sprint ? 4.3 : 3.0) * Math.sqrt(s) * KIND_STATS[this.kind].speed * carrying * (this.hbT >= HB_WIND + HB_STRIKE ? 0.45 : 1);
     if (strength > 0 && !slamming) {
       const want = moving ? move.clone().multiplyScalar(speed) : new THREE.Vector3();
       // Standing on something that moves by itself (a truck, a raft): move along with it.

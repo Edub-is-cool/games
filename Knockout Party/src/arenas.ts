@@ -22,6 +22,7 @@ export interface ArenaInstance {
   escape?(p: THREE.Vector3): { to: THREE.Vector3; edge: number; falling: boolean } | null; // the ground under p is about to fall: where to jump (Lost & Found)
   climbOut?: boolean; // bots that end up below the floor (subway tracks, outside the boxing ring) climb back up
   floorY?: number;    // height of the main floor (the boxing ring is raised)
+  camMinY?: number; // lowest the camera follows the action (default -2; Snow Spleef's bottom floor is lower)
   cameraDir?: THREE.Vector3; // which way the camera looks from (default: from the front, above)
   waypoint?(from: THREE.Vector3, to: THREE.Vector3): THREE.Vector3 | null; // a spot to walk to first (The Recycler's bridges)
   diggable?: boolean; // the floor breaks when kicked (Snow Spleef): bots kick more when close to someone
@@ -2416,13 +2417,17 @@ const spleef: ArenaDef = {
       }
     });
     const cracked = toyMaterial(0xffffff, { map: crackTex, roughness: 0.85, clearcoat: 0.1 });
+    // The top floor's blocks can turn see-through, so the camera shows the bottom floor once anyone is down there.
+    const topSnow = snow.clone(), topCracked = cracked.clone();
+    for (const m of [topSnow, topCracked]) m.transparent = true;
+    let seeThrough = 0, bottomBusy = false;
     const geo = new RoundedBoxGeometry(TILE - GAPT, TH, TILE - GAPT, 3, 0.1);
     type Tile = { mesh: THREE.Mesh; col: RAPIER.Collider | null; x: number; y: number; z: number; layer: number; state: number; fallT: number; hitCd: number };
     const tiles: Tile[] = [];
     layers.forEach((L, li) => {
       for (let i = 0; i < L.n; i++) for (let j = 0; j < L.n; j++) {
         const x = (i - (L.n - 1) / 2) * TILE, z = (j - (L.n - 1) / 2) * TILE, y = L.y - TH / 2;
-        const mesh = new THREE.Mesh(geo, snow); mesh.position.set(x, y, z); mesh.castShadow = true; mesh.receiveShadow = true; b.add(mesh);
+        const mesh = new THREE.Mesh(geo, li === 0 ? topSnow : snow); mesh.position.set(x, y, z); mesh.castShadow = true; mesh.receiveShadow = true; b.add(mesh);
         const col = physics.world.createCollider(RAPIER.ColliderDesc.cuboid(TILE / 2, TH / 2, TILE / 2).setTranslation(x, y, z).setFriction(0.8).setCollisionGroups(worldGroups()), physics.ground);
         b.colliders.push(col);
         tiles.push({ mesh, col, x, y, z, layer: li, state: 0, fallT: 0, hitCd: 0 });
@@ -2452,7 +2457,7 @@ const spleef: ArenaDef = {
     const setState = (t: Tile, s: number) => {
       if (t.state === s) return;
       t.state = s;
-      if (s === 1) t.mesh.material = cracked;
+      if (s === 1) t.mesh.material = t.layer === 0 ? topCracked : cracked;
       if (s === 2) {
         t.fallT = 0.0001;
         if (t.col) { physics.world.removeCollider(t.col, true); t.col = null; }
@@ -2485,9 +2490,15 @@ const spleef: ArenaDef = {
       id: 'spleef', name: 'Snow Spleef', killY: -12, center: new THREE.Vector3(0, 0, 0), props: b.props,
       spawns, edgeDist, diggable: true, state: { tiles },
       outMsg: (v, by) => (by ? `${by} spleefed ${v}!` : `${v} fell through the floor!`),
-      netState: () => tiles.map((t) => t.state),
-      applyNetState: (a) => { a.forEach((s, i) => { const t = tiles[i]; if (t) setState(t, s); }); },
+      camMinY: -5,
+      cameraDir: new THREE.Vector3(0, 0.62, 1).normalize(), // a bit lower than usual, to look across at the bottom floor
+      netState: () => [...tiles.map((t) => t.state), bottomBusy ? 1 : 0],
+      applyNetState: (a) => { a.forEach((s, i) => { const t = tiles[i]; if (t) setState(t, s); }); if (a.length > tiles.length) bottomBusy = a[tiles.length] === 1; },
       update(dt, t, fighters, fx) {
+        // Someone on the bottom floor: fade the top floor so the camera can see them (online players get the flag).
+        if (fighters.length) bottomBusy = fighters.some((f) => f.alive && !f.removed && f.pos().y < -2.5 && f.pos().y > -8);
+        seeThrough += ((bottomBusy ? 1 : 0) - seeThrough) * Math.min(1, dt * 4);
+        for (const m of [topSnow, topCracked]) { m.opacity = 1 - seeThrough * 0.65; m.depthWrite = seeThrough < 0.05; }
         // Kicks (and low punches / headbutts) break the block in front of you: one hit cracks it, the next breaks it.
         for (const f of fighters) for (const sp of f.strikePoints()) {
           const li = layerOf(sp.y), tile = tileAt(sp.x, sp.z, li);

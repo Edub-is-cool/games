@@ -231,6 +231,7 @@ export class Match {
     this.emit?.({ t: 'round', arena: this.arenaDef.id });
     this.r.setSky(...this.arenaDef.sky);
     this.r.camDir.copy(this.arena.cameraDir ?? Renderer.DEFAULT_CAM);
+    this.r.camMinY = this.arena.camMinY ?? -2;
     this.simT = 0; this.roundT = 0; this.acc = 0; this.crowAt = -99;
     const spawns = [...this.arena.spawns].sort(() => Math.random() - 0.5);
     this.roster.forEach((e, i) => {
@@ -302,10 +303,16 @@ export class Match {
     const enemyNames = ['Grumble', 'Lump', 'Knuckles', 'Bonk', 'Sludge', 'Moss', 'Grit', 'Thud', 'Wobble', 'Clod'];
     // About 2 in 5 goons are girls: a pink bow and giant eyelashes (user request).
     const girlNames = ['Gertie', 'Bertha', 'Madge', 'Brunhilda', 'Mildred', 'Ethel', 'Dot', 'Gladys'];
+    // From wave 2 some goons are babies (tiny, quick, weak, with a pacifier), from wave 4 some are big men
+    // (big, slow, hit hard, with a beard): user request.
     for (let i = 0; i < goons; i++) {
-      const girl = Math.random() < 0.4;
-      const name = girl ? girlNames[(i + this.wave) % girlNames.length] : enemyNames[i % enemyNames.length];
-      this.spawn({ name, color: 0x84a35c, team: 1, isBot: true, kind: 'goon', hat: girl ? 'bow' : 'brow', face: girl ? 'goonlash' : 'goon' }, edgeSpawns[i % edgeSpawns.length], -1, 5 + i * 0.6);
+      const r = Math.random();
+      const kind = this.wave >= 4 && r < 0.18 ? 'bigman' : this.wave >= 2 && r < 0.45 ? 'baby' : 'goon';
+      const girl = kind !== 'bigman' && Math.random() < 0.4;
+      const base = girl ? girlNames[(i + this.wave) % girlNames.length] : enemyNames[i % enemyNames.length];
+      const name = kind === 'baby' ? `Lil' ${base}` : kind === 'bigman' ? `Big ${base}` : base;
+      const color = kind === 'baby' ? 0xa6c97a : kind === 'bigman' ? 0x5f7d3e : 0x84a35c;
+      this.spawn({ name, color, team: 1, isBot: true, kind, hat: girl ? 'bow' : kind === 'baby' ? 'none' : 'brow', face: girl ? 'goonlash' : kind === 'baby' ? 'pacifier' : 'goon', facial: kind === 'bigman' ? 'beard' : undefined }, edgeSpawns[i % edgeSpawns.length], -1, 5 + i * 0.6);
     }
     if (boss) this.spawn({ name: 'Big Boss Brute', color: 0x7a3cc2, team: 1, isBot: true, kind: 'boss', hat: 'crown', face: 'goon' }, this.arena.center.clone().add(new THREE.Vector3(0, 0, -1)), -1, 7);
     this.setPhase('countdown');
@@ -540,7 +547,7 @@ export class Match {
   // The Sim button: decide the bots' fight right now. Every bot still in is one "ticket" for its side (a boss is three).
   sim() {
     if (!this.canSim()) return;
-    const tickets = this.fighters.filter((f) => f.alive).flatMap((f) => Array(f.spec.kind === 'boss' ? 3 : 1).fill(f.team) as number[]);
+    const tickets = this.fighters.filter((f) => f.alive).flatMap((f) => Array(f.spec.kind === 'boss' ? 3 : f.spec.kind === 'bigman' ? 2 : 1).fill(f.team) as number[]);
     const winner = tickets[Math.floor(Math.random() * tickets.length)];
     this.log('⏩ Skipped the bots\' fight');
     if (this.cfg.mode !== 'horde') { this.finishRound(winner); return; }

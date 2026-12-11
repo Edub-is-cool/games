@@ -3,7 +3,7 @@
 import type { Account } from './account';
 
 export type AchievementId = 'mommysboy' | 'heavyweight' | 'winner' | 'untouchable' | 'survivor' | 'hilltop' | 'flyer' | 'fishfood' | 'bigcheese' | 'friendly' | 'tourist'
-  | 'pinwizard' | 'toasty' | 'grandprize' | 'scratched' | 'skyhigh' | 'hordehero' | 'marathon' | 'unstoppable' | 'comeback';
+  | 'pinwizard' | 'toasty' | 'grandprize' | 'scratched' | 'skyhigh' | 'hordehero' | 'marathon' | 'unstoppable' | 'comeback' | 'flagbearer';
 interface Achievement {
   name: string; icon: string; how: string; reward: string;
   // Ones that count something from the account: [how many so far, how many it takes].
@@ -30,6 +30,7 @@ export const ACHIEVEMENTS: Record<AchievementId, Achievement> = {
   hordehero: { name: 'Horde Hero', icon: '🏆', how: 'Survive 20 waves in one Horde game', reward: 'Trophy hat', progress: (a) => [a.stats.horde.bestWave, 20] },
   marathon: { name: 'Marathon', icon: '🏃', how: 'Play 100 matches', reward: 'Sweatband', progress: (a) => [a.stats.matches, 100] },
   unstoppable: { name: 'Unstoppable', icon: '🔥', how: 'Land 250 knockouts', reward: 'Flame hat', progress: (a) => [a.stats.kos, 250] },
+  flagbearer: { name: 'Flag Bearer', icon: '🚩', how: 'Capture 5 flags in Capture the Flag', reward: 'Pennant hat', progress: (a) => [a.stats.caps ?? 0, 5] },
   comeback: { name: 'Comeback Kid', icon: '🍀', how: 'Win a Brawl or Crews round after being knocked out 3 times in it', reward: 'Lucky clover' },
 };
 export const ACHIEVEMENT_IDS = Object.keys(ACHIEVEMENTS) as AchievementId[];
@@ -47,5 +48,5 @@ export const isComplete = (have: AchievementId[], a: Account | null | undefined,
 export const LOCKED: Record<string, AchievementId> = {
   'face:pacifier': 'mommysboy', 'face:starry': 'untouchable', 'gloves:golden': 'heavyweight', 'hat:laurel': 'winner', 'hat:pilot': 'flyer', 'hat:sharkfin': 'fishfood',
   'hat:cheese': 'bigcheese', 'hat:safari': 'tourist', 'suit:knight': 'survivor', 'outfit:royalcape': 'hilltop', 'bottom:disco': 'friendly',
-  'hat:pinball': 'pinwizard', 'hat:toast': 'toasty', 'hat:teddy': 'grandprize', 'hat:vinyl': 'scratched', 'hat:balloon': 'skyhigh', 'hat:trophy': 'hordehero', 'hat:sweatband': 'marathon', 'hat:flame': 'unstoppable', 'hat:clover': 'comeback',
+  'hat:pinball': 'pinwizard', 'hat:toast': 'toasty', 'hat:teddy': 'grandprize', 'hat:vinyl': 'scratched', 'hat:balloon': 'skyhigh', 'hat:trophy': 'hordehero', 'hat:sweatband': 'marathon', 'hat:flame': 'unstoppable', 'hat:clover': 'comeback', 'hat:pennant': 'flagbearer',
 };

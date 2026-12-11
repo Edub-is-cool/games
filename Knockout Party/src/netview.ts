@@ -9,7 +9,8 @@ import { Renderer, Particles } from './render';
 import { buildVisual, setWear, Visual } from './cosmetics';
 import type { FighterSpec } from './fighter';
 import type { Match } from './game';
-import { showBanner, feedLog, showAlert } from './game';
+import { showBanner, feedLog, showAlert, TEAM_COLORS } from './game';
+import { makeFlag, waveFlag, pulseBase, disposeFlag, FlagMesh } from './ctf';
 import { namesHeld } from './input';
 import { sfx } from './sfx';
 import type { Msg } from './net';
@@ -152,6 +153,7 @@ export class NetView {
       case 'alert': showAlert(m.text, !!m.snd); break;
       case 'hud': document.getElementById('hud')!.innerHTML = m.html; break;
       case 'zone': this.showZone(m); break;
+      case 'flags': this.showFlags(m); break;
     }
   }
 
@@ -178,6 +180,22 @@ export class NetView {
     this.zoneK = m.k;
     this.zoneMats[1].opacity = m.k ? 0.2 : 0.1;
   }
+  // Capture the Flag: the two flags and bases where the host says (state 0 home, 1 carried, 2 dropped).
+  private flagMeshes: FlagMesh[] = [];
+  private flagStates = [0, 0];
+  private showFlags(m: Msg) {
+    if (!this.flagMeshes.length) this.flagMeshes = [0, 1].map((t) => makeFlag(TEAM_COLORS[t], this.r.scene));
+    this.flagMeshes.forEach((fm, t) => {
+      fm.base.position.set(m.b[t * 3], m.b[t * 3 + 1], m.b[t * 3 + 2]);
+      const o = t * 5;
+      fm.group.position.set(m.f[o], m.f[o + 1], m.f[o + 2]);
+      this.flagStates[t] = m.f[o + 3];
+      fm.group.rotation.z = m.f[o + 3] === 1 ? 0.35 : 0;
+      if (m.f[o + 3] === 1) fm.group.rotation.y = m.f[o + 4];
+    });
+  }
+  private clearFlags() { for (const fm of this.flagMeshes) disposeFlag(fm, this.r.scene); this.flagMeshes = []; }
+
   private clearZone() {
     if (!this.zone) return;
     this.r.scene.remove(this.zone);
@@ -199,6 +217,7 @@ export class NetView {
 
   private clearWorld() {
     this.clearZone();
+    this.clearFlags();
     for (const v of this.views.values()) v.dispose(this.r.scene);
     this.views.clear();
     this.arena?.dispose();
@@ -209,6 +228,8 @@ export class NetView {
 
   update(dt: number) {
     if (!this.arena || !this.physics) { this.r.render(); return; }
+    const ft = performance.now() / 1000;
+    this.flagMeshes.forEach((fm, t) => { waveFlag(fm, ft, this.flagStates[t] === 1); pulseBase(fm, ft, this.flagStates[t] === 0); });
     const renderAt = performance.now() - DELAY;
     // Find the two snapshots around renderAt.
     let a = this.snaps[0], b = this.snaps[0];

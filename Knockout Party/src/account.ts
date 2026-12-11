@@ -48,14 +48,15 @@ export interface Stats {
   rounds: number;                              // rounds won (Brawl / Crews)
   kos: number;                                 // knockouts you landed
   outs: number;                                // times you were knocked off / out
-  brawl: ModeStats; crews: ModeStats; hill: ModeStats;
+  brawl: ModeStats; crews: ModeStats; hill: ModeStats; ctf: ModeStats;
+  caps: number;                                // flags captured (Capture the Flag)
   horde: { matches: number; bestWave: number };
 }
 export function emptyStats(): Stats {
-  return { matches: 0, wins: 0, rounds: 0, kos: 0, outs: 0, brawl: { matches: 0, wins: 0 }, crews: { matches: 0, wins: 0 }, hill: { matches: 0, wins: 0 }, horde: { matches: 0, bestWave: 0 } };
+  return { matches: 0, wins: 0, rounds: 0, kos: 0, outs: 0, brawl: { matches: 0, wins: 0 }, crews: { matches: 0, wins: 0 }, hill: { matches: 0, wins: 0 }, ctf: { matches: 0, wins: 0 }, caps: 0, horde: { matches: 0, bestWave: 0 } };
 }
 // Older accounts only had matches/wins: fill in the rest.
-const fixStats = (s: any): Stats => { const e = emptyStats(); return { ...e, ...(s ?? {}), brawl: { ...e.brawl, ...(s?.brawl ?? {}) }, crews: { ...e.crews, ...(s?.crews ?? {}) }, hill: { ...e.hill, ...(s?.hill ?? {}) }, horde: { ...e.horde, ...(s?.horde ?? {}) } }; };
+const fixStats = (s: any): Stats => { const e = emptyStats(); return { ...e, ...(s ?? {}), brawl: { ...e.brawl, ...(s?.brawl ?? {}) }, crews: { ...e.crews, ...(s?.crews ?? {}) }, hill: { ...e.hill, ...(s?.hill ?? {}) }, ctf: { ...e.ctf, ...(s?.ctf ?? {}) }, horde: { ...e.horde, ...(s?.horde ?? {}) } }; };
 export interface Account {
   code: string;        // 8 letters, your friend code
   name: string;
@@ -247,11 +248,11 @@ export class Accounts {
     s.matches++;
     if (won) s.wins++;
     if (mode === 'horde') { s.horde.matches++; s.horde.bestWave = Math.max(s.horde.bestWave, wave); }
-    else if (mode === 'brawl' || mode === 'crews' || mode === 'hill') { s[mode].matches++; if (won) s[mode].wins++; }
+    else if (mode === 'brawl' || mode === 'crews' || mode === 'hill' || mode === 'ctf') { s[mode].matches++; if (won) s[mode].wins++; }
     this.save(); this.onProgress();
   }
   // Little things counted during a match (only for the account owner's fighter).
-  count(what: 'kos' | 'outs' | 'rounds') { if (!this.acct) return; this.acct.stats[what]++; this.save(); this.onProgress(); }
+  count(what: 'kos' | 'outs' | 'rounds' | 'caps') { if (!this.acct) return; this.acct.stats[what]++; this.save(); this.onProgress(); }
 
   // ---------------- being online ----------------
 

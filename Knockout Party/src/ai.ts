@@ -35,6 +35,9 @@ export class Bot {
   climbCd = 0;
   blockT = 0;
   ledge: THREE.Vector3 | null = null;
+  // Capture the Flag (set by the match every frame): a spot to head for, someone to hunt, and `run` = carrying their
+  // flag home (don't stop to fight).
+  ctf: { goal: THREE.Vector3 | null; chase: Fighter | null; run: boolean; press?: boolean } | null = null; // press: on a mission (their flag): only fight someone right in the way
   hill: { pos: THREE.Vector3; r: number } | null = null; // King of the Hill: where the hill is (set by the match) // a spot at the edge above someone hanging on: stand there and punch down
   boost = 1;                              // comeback balance: < 1 when ahead, > 1 when behind
   winsOf: (f: Fighter) => number = () => 0; // round wins of a fighter's side (set by the match)
@@ -129,7 +132,7 @@ export class Bot {
     const koNear = fighters.some((o) => o !== f && o.alive && !o.removed && o.team !== f.team && o.isKO() && !arena.ignore?.(o) && o.pos().distanceTo(me) < 5);
     if (koNear) { this.antic = 'none'; this.pauseT = 0; if (!this.target?.isKO()) this.think = Math.min(this.think, 0.1); } // and notice them right away
     // Dumb, risky stunts now and then (more often on lower difficulties).
-    else if (this.antics(dt, fighters, arena, T.dumb)) return;
+    else if (!this.ctf && this.antics(dt, fighters, arena, T.dumb)) return; // (no stunts in Capture the Flag: bots there have a job)
 
     // Chasing a bot that's wandered off while a human is still around? Think again soon (bots prefer people).
     if (this.target?.isBot && this.target.pos().distanceTo(me) > 3 && this.think > 0.3 && fighters.some((o) => !o.isBot && o.alive && !o.removed && o.team !== f.team)) this.think = 0.3;
@@ -138,6 +141,8 @@ export class Bot {
       this.think = (T.react / this.boost) * (0.7 + Math.random() * 0.6);
       this.pickTarget(fighters, arena);
     }
+    // Capture the Flag: hunt whoever the plan says (the enemy carrying our flag, an intruder at our base...).
+    if (this.ctf?.chase && this.ctf.chase.alive && !this.ctf.chase.removed) this.target = this.ctf.chase;
     // Sometimes stop and hang back for a moment instead of attacking nonstop.
     this.pauseT -= dt;
     if (this.pauseT <= 0 && !koNear && Math.random() < T.pause * dt) this.pauseT = 0.6 + Math.random() * 1.2;
@@ -317,6 +322,24 @@ export class Bot {
           inp.moveX = d.x; inp.moveY = -d.z; inp.sprint = T.sprint && dist > 3;
           inp.armL = inp.armR = false;
         } else { inp.moveX = inp.moveY = 0; } // hold the hill
+      }
+    }
+    // Capture the Flag: head for the plan's spot (their flag, our dropped flag, our base when carrying), unless there's
+    // a fight right here (carriers don't stop to fight). Bridges and the like through the arena's waypoint.
+    // (Goes by the edge right now, not by `plan`: 'recover' stays set after a bot steps back from an edge, and used to
+    // leave attackers standing at Twin Forts' moat for good.)
+    if (this.ctf && this.ctf.goal && !holding && (edge > 0.9 || this.ctf.run) && !this.climbing) {
+      const tNear = this.target && this.target.alive && !this.target.removed && this.target.pos().distanceTo(me) < (this.ctf.press ? 1.1 : 2.2);
+      if (this.ctf.run || !tNear) {
+        let g = this.ctf.goal;
+        const wp = arena.waypoint?.(me, g); if (wp) g = wp;
+        const d = g.clone().sub(me).setY(0), dist = d.length();
+        if (dist > 0.5) {
+          d.normalize();
+          if (edge < 2.2 && !this.crossing) d.lerp(safeDir(arena, me), ((2.2 - edge) / 2.2) * 0.6).normalize();
+          inp.moveX = d.x; inp.moveY = -d.z; inp.sprint = (T.sprint || this.ctf.run) && dist > 2.5;
+          if (this.ctf.run || !holding) { inp.armL = inp.armR = false; inp.lift = false; }
+        } else { inp.moveX = inp.moveY = 0; }
       }
     }
     // Walls count like edges: steer away from any wall close by (but keep going if the goal is right there).

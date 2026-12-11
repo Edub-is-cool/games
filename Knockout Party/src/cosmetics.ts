@@ -13,7 +13,7 @@ export const P = {
   leg: { r: 0.11, half: 0.13, mass: 0.7, hx: 0.14, hy: -0.42, top: 0.24 },
 };
 
-export type Hat = 'none' | 'party' | 'cap' | 'beanie' | 'bow' | 'tophat' | 'cowboy' | 'headphones' | 'viking' | 'chef' | 'flower' | 'propeller' | 'crown' | 'brow' | 'hardhat' | 'wizard' | 'pirate' | 'helmet' | 'bunny' | 'halo' | 'bucket' | 'laurel' | 'pilot' | 'sharkfin' | 'cheese' | 'safari' | 'robodome' | 'flytrap' | 'mystery' | 'plunger' | 'mushroom' | 'cactus' | 'owl' | 'dragon' | 'knighthelm' | 'pinball' | 'toast' | 'teddy' | 'vinyl' | 'balloon' | 'trophy' | 'sweatband' | 'flame' | 'clover';
+export type Hat = 'none' | 'party' | 'cap' | 'beanie' | 'bow' | 'tophat' | 'cowboy' | 'headphones' | 'viking' | 'chef' | 'flower' | 'propeller' | 'crown' | 'brow' | 'hardhat' | 'wizard' | 'pirate' | 'helmet' | 'bunny' | 'halo' | 'bucket' | 'laurel' | 'pilot' | 'sharkfin' | 'cheese' | 'safari' | 'robodome' | 'flytrap' | 'mystery' | 'plunger' | 'mushroom' | 'cactus' | 'owl' | 'dragon' | 'knighthelm' | 'pinball' | 'toast' | 'teddy' | 'vinyl' | 'balloon' | 'trophy' | 'sweatband' | 'flame' | 'clover' | 'pennant';
 export type Face = 'happy' | 'grin' | 'cool' | 'angry' | 'sleepy' | 'surprised' | 'pacifier' | 'starry' | 'goon' | 'goonlash';
 // "Outfit" is the top (upper body) slot.
 export type Outfit = 'none' | 'tshirt' | 'hoodie' | 'jersey' | 'tank' | 'sweater' | 'hawaiian' | 'vest' | 'apron' | 'labcoat' | 'tux' | 'raincoat' | 'overalls' | 'stripes' | 'bowtie' | 'cape' | 'scarf' | 'belt' | 'safety' | 'armor' | 'royalcape';
@@ -24,14 +24,14 @@ export type Suit = 'none' | 'bear' | 'shark' | 'chicken' | 'frog' | 'cat' | 'din
 export type Facial = 'none' | 'mustache' | 'handlebar' | 'beard' | 'goatee' | 'sideburns';
 export type Kind = 'normal' | 'goon' | 'boss' | 'baby' | 'bigman';
 
-export const HATS: Hat[] = ['party', 'cap', 'beanie', 'bow', 'tophat', 'cowboy', 'headphones', 'viking', 'chef', 'flower', 'propeller', 'hardhat', 'wizard', 'pirate', 'helmet', 'bunny', 'halo', 'bucket', 'crown', 'laurel', 'pilot', 'sharkfin', 'cheese', 'safari', 'robodome', 'flytrap', 'mystery', 'plunger', 'mushroom', 'cactus', 'owl', 'dragon', 'pinball', 'toast', 'teddy', 'vinyl', 'balloon', 'trophy', 'sweatband', 'flame', 'clover', 'none'];
+export const HATS: Hat[] = ['party', 'cap', 'beanie', 'bow', 'tophat', 'cowboy', 'headphones', 'viking', 'chef', 'flower', 'propeller', 'hardhat', 'wizard', 'pirate', 'helmet', 'bunny', 'halo', 'bucket', 'crown', 'laurel', 'pilot', 'sharkfin', 'cheese', 'safari', 'robodome', 'flytrap', 'mystery', 'plunger', 'mushroom', 'cactus', 'owl', 'dragon', 'pinball', 'toast', 'teddy', 'vinyl', 'balloon', 'trophy', 'sweatband', 'flame', 'clover', 'pennant', 'none'];
 export const FACES: Face[] = ['happy', 'grin', 'cool', 'angry', 'sleepy', 'surprised', 'pacifier', 'starry'];
 export const OUTFITS: Outfit[] = ['none', 'tshirt', 'hoodie', 'jersey', 'tank', 'sweater', 'hawaiian', 'vest', 'apron', 'labcoat', 'tux', 'raincoat', 'overalls', 'stripes', 'bowtie', 'cape', 'scarf', 'belt', 'safety', 'royalcape'];
 export const BOTTOMS: Bottom[] = ['none', 'jeans', 'shorts', 'sweats', 'cargo', 'trunks', 'skirt', 'tutu', 'plaid', 'disco'];
 export const GLOVES: Gloves[] = ['none', 'boxing', 'mittens', 'rubber', 'cartoon', 'driving', 'oven', 'garden', 'golden'];
 export const SUITS: Suit[] = ['none', 'bear', 'shark', 'chicken', 'frog', 'cat', 'dino', 'penguin', 'bunny', 'lion', 'robot', 'builder', 'knight'];
 export const FACIALS: Facial[] = ['none', 'mustache', 'handlebar', 'beard', 'goatee', 'sideburns'];
-export const HAT_NAMES: Record<Hat, string> = { none: 'No hat', party: 'Party hat', cap: 'Cap', beanie: 'Beanie', bow: 'Bow', tophat: 'Top hat', cowboy: 'Cowboy hat', headphones: 'Headphones', viking: 'Viking helmet', chef: 'Chef hat', flower: 'Flower', propeller: 'Propeller cap', crown: 'Crown', brow: 'Brow', hardhat: 'Hard hat', wizard: 'Wizard hat', pirate: 'Pirate hat', helmet: 'Bike helmet', bunny: 'Bunny ears', halo: 'Halo', bucket: 'Bucket hat', laurel: 'Laurel wreath', pilot: 'Aviator cap', sharkfin: 'Shark fin hat', cheese: 'Cheese hat', safari: 'Explorer hat', robodome: 'Copper robot hat', flytrap: 'Flytrap hat', mystery: 'Mystery box hat', plunger: 'Plunger hat', mushroom: 'Glow mushroom hat', cactus: 'Cactus hat', owl: 'Night owl hat', dragon: 'Baby dragon hat', knighthelm: 'Knight helmet', pinball: 'Pinball hat', toast: 'Toast hat', teddy: 'Teddy bear hat', vinyl: 'Record beret', balloon: 'Balloon hat', trophy: 'Trophy hat', sweatband: 'Sweatband', flame: 'Flame hat', clover: 'Lucky clover' };
+export const HAT_NAMES: Record<Hat, string> = { none: 'No hat', party: 'Party hat', cap: 'Cap', beanie: 'Beanie', bow: 'Bow', tophat: 'Top hat', cowboy: 'Cowboy hat', headphones: 'Headphones', viking: 'Viking helmet', chef: 'Chef hat', flower: 'Flower', propeller: 'Propeller cap', crown: 'Crown', brow: 'Brow', hardhat: 'Hard hat', wizard: 'Wizard hat', pirate: 'Pirate hat', helmet: 'Bike helmet', bunny: 'Bunny ears', halo: 'Halo', bucket: 'Bucket hat', laurel: 'Laurel wreath', pilot: 'Aviator cap', sharkfin: 'Shark fin hat', cheese: 'Cheese hat', safari: 'Explorer hat', robodome: 'Copper robot hat', flytrap: 'Flytrap hat', mystery: 'Mystery box hat', plunger: 'Plunger hat', mushroom: 'Glow mushroom hat', cactus: 'Cactus hat', owl: 'Night owl hat', dragon: 'Baby dragon hat', knighthelm: 'Knight helmet', pinball: 'Pinball hat', toast: 'Toast hat', teddy: 'Teddy bear hat', vinyl: 'Record beret', balloon: 'Balloon hat', trophy: 'Trophy hat', sweatband: 'Sweatband', flame: 'Flame hat', clover: 'Lucky clover', pennant: 'Pennant hat' };
 export const FACE_NAMES: Record<Face, string> = { goonlash: 'Goon (lashes)', happy: 'Happy', grin: 'Big grin', cool: 'Shades', angry: 'Angry', sleepy: 'Sleepy', surprised: 'Surprised', pacifier: 'Pacifier', starry: 'Star eyes', goon: 'Goon' };
 export const OUTFIT_NAMES: Record<Outfit, string> = { none: 'No top', tshirt: 'T-shirt', hoodie: 'Hoodie', jersey: 'Jersey', tank: 'Tank top', sweater: 'Sweater', hawaiian: 'Hawaiian shirt', vest: 'Puffer vest', apron: 'Apron', labcoat: 'Lab coat', tux: 'Tuxedo', raincoat: 'Raincoat', overalls: 'Overalls', stripes: 'Striped shirt', bowtie: 'Bow tie', cape: 'Cape', scarf: 'Scarf', belt: 'Belt', safety: 'Safety vest', armor: 'Knight armor', royalcape: 'Royal cape' };
 export const BOTTOM_NAMES: Record<Bottom, string> = { none: 'No bottoms', jeans: 'Jeans', shorts: 'Shorts', sweats: 'Sweatpants', cargo: 'Cargo pants', trunks: 'Swim trunks', skirt: 'Skirt', tutu: 'Tutu', plaid: 'Plaid shorts', disco: 'Disco pants' };
@@ -742,6 +742,14 @@ function addHat(v: Visual, hat: Hat, r: number, s: number, color: number) {
       for (const [rr, hh, col, y] of [[0.13, 0.3, 0xff5a1f, 0.12], [0.09, 0.24, 0xffa62b, 0.1], [0.05, 0.16, 0xfff08a, 0.08]] as const) {
         const fl = mesh(new THREE.ConeGeometry(rr * s, hh * s, 18), softMat(col, { emissive: col, emissiveIntensity: 0.9, sheen: 0 })); fl.position.y = top + y * s; add(fl);
       }
+      break;
+    }
+    case 'pennant': {
+      // A little team pennant on a pole stuck in a cap (Flag Bearer).
+      const cap = mesh(new THREE.SphereGeometry(r * 1.05, 32, 16, 0, Math.PI * 2, 0, RIM), softMat(0xffffff), ol); add(cap);
+      const pole = mesh(new THREE.CylinderGeometry(0.012 * s, 0.012 * s, 0.4 * s, 8), softMat(0xd9dde3, { metalness: 0.6, roughness: 0.3, sheen: 0 })); pole.position.set(0.04 * s, top + 0.2 * s, -0.02 * s); add(pole);
+      const flag = mesh(new THREE.ConeGeometry(0.08 * s, 0.22 * s, 3), softMat(0xff4d4d), ol * 0.6); flag.rotation.z = -Math.PI / 2; flag.scale.z = 0.2; flag.position.set(0.04 * s + 0.11 * s, top + 0.33 * s, -0.02 * s); add(flag);
+      const knob = mesh(new THREE.SphereGeometry(0.025 * s, 10, 8), softMat(0xffc93c, { metalness: 0.7, roughness: 0.25, sheen: 0 })); knob.position.set(0.04 * s, top + 0.41 * s, -0.02 * s); add(knob);
       break;
     }
     case 'clover': {

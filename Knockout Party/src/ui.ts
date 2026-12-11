@@ -2,7 +2,7 @@
 // Everything works with a controller alone, a keyboard, or the mouse.
 import { allDevices, Device, setLayout, PAD_LAYOUTS, LAYOUT_NAMES, BUTTON_NAMES, PadLayout, KEY_ACTIONS, KbId, KeyAction, bindKey, captureKey, keyOf, resetKeys, namesOn, toggleNames, PAD_ACTIONS, PadMap, padMapOf, setPadMap, hasCustomMap, capturePadButton } from './input';
 import { isRoyalName } from './fighter';
-import { Match, MatchConfig, Mode, RosterEntry, TEAM_COLORS, TEAM_NAMES, esc } from './game';
+import { Match, MatchConfig, Mode, RosterEntry, TEAM_COLORS, TEAM_NAMES, esc, teamMode } from './game';
 import { Renderer, Quality } from './render';
 import { ARENAS } from './arenas';
 import type { Difficulty } from './ai';
@@ -92,6 +92,7 @@ export class UI {
     arena: localStorage.getItem('kp-arena') || 'random',
     playlist: (() => { try { const v = JSON.parse(localStorage.getItem('kp-playlist') || 'null'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : ARENAS.map((a) => a.id); } catch { return ARENAS.map((a) => a.id); } })(),
     hillPoints: Number(localStorage.getItem('kp-hill') || 60),
+    ctfCaps: Number(localStorage.getItem('kp-ctf') || 3),
     takeover: localStorage.getItem('kp-takeover') === '1',
   };
   bots = Number(localStorage.getItem('kp-bots') ?? 3);
@@ -546,7 +547,7 @@ export class UI {
     if (this.cfg.mode !== 'horde') r.push('rounds');
     // Same order as the rows on screen, so up / down on a controller visits every one of them.
     r.push('bots', 'difficulty');
-    if (this.cfg.mode !== 'hill') r.push('takeover');
+    if (this.cfg.mode !== 'hill' && this.cfg.mode !== 'ctf') r.push('takeover');
     if (this.cfg.mode === 'crews') r.push('teams');
     r.push('arena');
     if (this.net) r.push('public');
@@ -627,6 +628,8 @@ export class UI {
       if (p.owner) this.accounts.saveLook({ color: c });
     } else if (this.cfg.mode === 'crews') {
       p.team = (p.team + dir + 4) % 4;
+    } else if (this.cfg.mode === 'ctf') {
+      p.team = (p.team + 1) % 2; // Red or Blue
     }
     this.renderLobby();
   }
@@ -711,12 +714,17 @@ export class UI {
 
   private changeSetting(key: string, dir: number) {
     const cyc = <T,>(list: T[], v: T) => list[(list.indexOf(v) + dir + list.length) % list.length];
-    if (key === 'mode') this.cfg.mode = cyc<Mode>(['brawl', 'crews', 'horde', 'hill'], this.cfg.mode);
-    if (key === 'rounds' && this.cfg.mode === 'hill') { this.cfg.hillPoints = cyc([30, 45, 60, 90, 120], this.cfg.hillPoints ?? 60); localStorage.setItem('kp-hill', String(this.cfg.hillPoints)); }
+    if (key === 'mode') {
+      this.cfg.mode = cyc<Mode>(['brawl', 'crews', 'ctf', 'horde', 'hill'], this.cfg.mode);
+      // Capture the Flag: only Red and Blue, and only maps that stay put.
+      if (this.cfg.mode === 'ctf') { for (const p of this.players) p.team %= 2; this.botTeamOverride = this.botTeamOverride.map((t) => t % 2); const a = ARENAS.find((x) => x.id === this.cfg.arena); if (a && a.ctf === false) this.cfg.arena = 'random'; }
+    }
+    if (key === 'rounds' && this.cfg.mode === 'ctf') { this.cfg.ctfCaps = Math.max(1, Math.min(10, (this.cfg.ctfCaps ?? 3) + dir)); localStorage.setItem('kp-ctf', String(this.cfg.ctfCaps)); }
+    else if (key === 'rounds' && this.cfg.mode === 'hill') { this.cfg.hillPoints = cyc([30, 45, 60, 90, 120], this.cfg.hillPoints ?? 60); localStorage.setItem('kp-hill', String(this.cfg.hillPoints)); }
     else if (key === 'rounds') this.cfg.roundsToWin = Math.max(1, Math.min(10, this.cfg.roundsToWin + dir));
     if (key === 'bots') this.bots = Math.max(0, Math.min(MAX - this.players.length, this.bots + dir));
     if (key === 'difficulty') this.cfg.difficulty = cyc<Difficulty>(['easy', 'normal', 'hard'], this.cfg.difficulty);
-    if (key === 'arena') this.cfg.arena = cyc(['random', 'playlist', ...ARENAS.map((a) => a.id)], this.cfg.arena);
+    if (key === 'arena') this.cfg.arena = cyc(['random', 'playlist', ...ARENAS.filter((a) => this.cfg.mode !== 'ctf' || a.ctf !== false).map((a) => a.id)], this.cfg.arena);
     if (key === 'public' && this.net) {
       const on = !this.net.publicPeer;
       this.publicBusy = true;
@@ -735,21 +743,22 @@ export class UI {
 
   private cycleBotTeam(i: number) {
     const teams = this.botTeams();
-    this.botTeamOverride[i] = (teams[i] + 1) % 4;
+    this.botTeamOverride[i] = (teams[i] + 1) % (this.cfg.mode === 'ctf' ? 2 : 4);
     this.renderLobby();
   }
 
   // Bot teams in Crews: manual picks first, then fill whichever team is smallest.
   private botTeams(): number[] {
     const counts = [0, 0, 0, 0];
-    for (const p of this.players) counts[p.team]++;
+    for (const p of this.players) counts[this.cfg.mode === 'ctf' ? p.team % 2 : p.team]++;
     const allowed = new Set<number>();
-    for (let t = 0; t < this.crewTeams; t++) allowed.add(t);
-    for (const p of this.players) allowed.add(p.team);
+    const nTeams = this.cfg.mode === 'ctf' ? 2 : this.crewTeams; // Capture the Flag: always Red and Blue
+    for (let t = 0; t < nTeams; t++) allowed.add(t);
+    for (const p of this.players) allowed.add(this.cfg.mode === 'ctf' ? p.team % 2 : p.team);
     const out: number[] = [];
     for (let i = 0; i < this.bots; i++) if (this.botTeamOverride[i] !== undefined) counts[this.botTeamOverride[i]]++;
     for (let i = 0; i < this.bots; i++) {
-      if (this.botTeamOverride[i] !== undefined) { out.push(this.botTeamOverride[i]); continue; }
+      if (this.botTeamOverride[i] !== undefined) { out.push(this.cfg.mode === 'ctf' ? this.botTeamOverride[i] % 2 : this.botTeamOverride[i]); continue; }
       let best = -1;
       for (const t of allowed) if (best < 0 || counts[t] < counts[best]) best = t;
       counts[best]++;
@@ -769,6 +778,7 @@ export class UI {
     }
     if (this.cfg.mode === 'brawl' || this.cfg.mode === 'hill') roster.forEach((e, i) => (e.team = i)); // everyone for themselves
     if (this.cfg.mode === 'horde') roster.forEach((e) => (e.team = 0));
+    if (this.cfg.mode === 'ctf') roster.forEach((e) => (e.team %= 2));
     return roster;
   }
 
@@ -779,6 +789,10 @@ export class UI {
     if (this.cfg.mode === 'crews') {
       const teams = new Set(this.buildRoster().map((e) => e.team));
       if (teams.size < 2) return 'Crews needs at least 2 teams with someone on them';
+    }
+    if (this.cfg.mode === 'ctf') {
+      const teams = new Set(this.buildRoster().map((e) => e.team));
+      if (teams.size < 2) return 'Capture the Flag needs someone on Red and on Blue (add a computer player)';
     }
     return '';
   }
@@ -845,7 +859,7 @@ export class UI {
     const cursorsOn = (row: string) => this.players.filter((p) => !p.remote && rows[p.row] === row)
       .map((p) => `<span class="cursor" style="--c:${hex(p.color)}">P${this.players.indexOf(p) + 1}</span>`).join('');
     const arenaName = this.arenaLabel();
-    const modeDesc = { brawl: 'Everyone for themselves. Last one standing wins the round.', crews: 'Up to 4 teams. Last crew standing wins the round.', horde: 'Team up against waves of goons. A boss every 5th wave.', hill: 'Stand on the hill alone to score a point a second. First to the target wins. The hill moves!' }[this.cfg.mode];
+    const modeDesc = { brawl: 'Everyone for themselves. Last one standing wins the round.', crews: 'Up to 4 teams. Last crew standing wins the round.', ctf: 'Red vs Blue. Grab the other team\'s flag and bring it to your base while your own flag is home. Knocked out of the arena? You\'re back at your base in 5 s.', horde: 'Team up against waves of goons. A boss every 5th wave.', hill: 'Stand on the hill alone to score a point a second. First to the target wins. The hill moves!' }[this.cfg.mode];
     const setting = (key: string, label: string, value: string) => `
       <div class="row" data-row="${key}">
         <span class="lbl">${label}</span>
@@ -860,17 +874,18 @@ export class UI {
     const same = local.length > 0 && local.every((k) => k.hat === local[0].hat && k.face === local[0].face && k.outfit === local[0].outfit);
     const chip = (k: 'hat' | 'face' | 'outfit', what: string) => `<span class="hint-chip">${same ? `<kbd>${local[0][k]}</kbd>` : ''}${what}</span>`; // hat key = change, face key = back, outfit key = next part
     html += `<div class="row me-row" data-row="me"><span class="lbl">Your fighter</span><span class="chips">${
-      this.cfg.mode === 'horde' ? '<span class="hint-chip">Everyone is blue</span>' : `<span class="hint-chip">◀ ▶ ${this.cfg.mode === 'crews' ? 'team' : 'color'}</span>`}${chip('outfit', 'next part')}${chip('hat', 'change')}${chip('face', 'back')}</span><span class="cursors">${cursorsOn('me')}</span></div>`;
+      this.cfg.mode === 'horde' ? '<span class="hint-chip">Everyone is blue</span>' : `<span class="hint-chip">◀ ▶ ${teamMode(this.cfg.mode) ? 'team' : 'color'}</span>`}${chip('outfit', 'next part')}${chip('hat', 'change')}${chip('face', 'back')}</span><span class="cursors">${cursorsOn('me')}</span></div>`;
     const p1 = this.players.find((x) => !x.remote);
     if (this.players.filter((x) => !x.remote).length > 1 && p1) html += `<div class="mode-desc">Only P${this.players.indexOf(p1) + 1} can change the settings below.</div>`;
-    html += setting('mode', 'Mode', { brawl: 'Brawl', crews: 'Crews', horde: 'Horde', hill: 'King of the Hill' }[this.cfg.mode]);
+    html += setting('mode', 'Mode', { brawl: 'Brawl', crews: 'Crews', ctf: 'Capture the Flag', horde: 'Horde', hill: 'King of the Hill' }[this.cfg.mode]);
     html += `<div class="mode-desc">${modeDesc}</div>`;
     if (this.cfg.mode === 'hill') html += setting('rounds', 'Points to win', String(this.cfg.hillPoints ?? 60));
+    else if (this.cfg.mode === 'ctf') html += setting('rounds', 'Captures to win', String(this.cfg.ctfCaps ?? 3));
     else if (this.cfg.mode !== 'horde') html += setting('rounds', 'Rounds to win', String(this.cfg.roundsToWin));
     html += setting('bots', 'Bots', `${this.bots}`);
     html += setting('difficulty', 'Bot difficulty', this.cfg.difficulty[0].toUpperCase() + this.cfg.difficulty.slice(1));
-    if (this.cfg.mode !== 'hill') html += setting('takeover', 'Take over a bot', this.cfg.takeover ? '🎮 On' : 'Off');
-    if (this.cfg.mode !== 'hill' && this.cfg.takeover) html += `<div class="mode-desc">When you're out, you take over a bot that's still in${this.cfg.mode === 'brawl' ? '' : ' on your side'}.</div>`;
+    if (this.cfg.mode !== 'hill' && this.cfg.mode !== 'ctf') html += setting('takeover', 'Take over a bot', this.cfg.takeover ? '🎮 On' : 'Off');
+    if (this.cfg.mode !== 'hill' && this.cfg.mode !== 'ctf' && this.cfg.takeover) html += `<div class="mode-desc">When you're out, you take over a bot that's still in${this.cfg.mode === 'brawl' ? '' : ' on your side'}.</div>`;
     if (this.cfg.mode === 'crews') html += setting('teams', 'Bot teams', `${this.crewTeams}`);
     html += setting('arena', 'Arena', arenaName ?? 'Random');
     if (this.cfg.arena === 'playlist') {
@@ -882,9 +897,9 @@ export class UI {
     const prob = problem || this.startProblem();
     html += `<div class="problem">${esc(prob)}</div>`;
     html += `</div><div class="cards-col"><div class="cards">`;
-    const bt = this.cfg.mode === 'crews' ? this.botTeams() : [];
+    const bt = teamMode(this.cfg.mode) ? this.botTeams() : [];
     this.players.forEach((p, i) => {
-      const color = this.cfg.mode === 'crews' ? TEAM_COLORS[p.team] : this.cfg.mode === 'horde' ? 0x3d8bff : p.color;
+      const color = teamMode(this.cfg.mode) ? TEAM_COLORS[this.cfg.mode === 'ctf' ? p.team % 2 : p.team] : this.cfg.mode === 'horde' ? 0x3d8bff : p.color;
       const img = previewImage({ color, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial });
       html += `<div class="card" style="--c:${hex(color)}">
         <img class="avatar ui-clickable" data-act="me" data-dev="${p.deviceId}" src="${img}" alt="" />
@@ -896,8 +911,8 @@ export class UI {
     const usedColors = new Set(this.players.map((p) => p.color));
     const free = PALETTE.filter((c) => !usedColors.has(c));
     for (let i = 0; i < this.bots; i++) {
-      const color = this.cfg.mode === 'crews' ? TEAM_COLORS[bt[i]] : this.cfg.mode === 'horde' ? 0x3d8bff : free[i] ?? PALETTE[i];
-      const teamLine = this.cfg.mode === 'crews' ? `<button class="team tiny ui-clickable" data-act="bot-team" data-i="${i}" style="color:${hex(TEAM_COLORS[bt[i]])}">${TEAM_NAMES[bt[i]]} Crew ⟳</button>` : '';
+      const color = teamMode(this.cfg.mode) ? TEAM_COLORS[bt[i]] : this.cfg.mode === 'horde' ? 0x3d8bff : free[i] ?? PALETTE[i];
+      const teamLine = teamMode(this.cfg.mode) ? `<button class="team tiny ui-clickable" data-act="bot-team" data-i="${i}" style="color:${hex(TEAM_COLORS[bt[i]])}">${TEAM_NAMES[bt[i]]} ${this.cfg.mode === 'ctf' ? 'Team' : 'Crew'} ⟳</button>` : '';
       const img = previewImage({ color, ...BOT_LOOKS[i] });
       html += `<div class="card bot" style="--c:${hex(color)}"><img class="avatar" src="${img}" alt="" />
         <div class="name">${BOT_NAMES[i]}</div>${teamLine}<div class="dev">Computer · ${this.cfg.difficulty}</div></div>`;
@@ -926,7 +941,7 @@ export class UI {
   // A player's name: what they typed, or else their color ("Pink"; in Crews the team: "Red", "Red 2").
   nameOf(p: LobbyPlayer): string {
     if (p.custom && p.name.trim()) return p.name;
-    if (this.cfg.mode === 'crews') {
+    if (teamMode(this.cfg.mode)) {
       const mates = this.players.filter((o) => o.team === p.team && !(o.custom && o.name.trim()));
       const i = mates.indexOf(p);
       return TEAM_NAMES[p.team] + (i > 0 ? ' ' + (i + 1) : '');
@@ -1195,17 +1210,17 @@ export class UI {
   }
 
   private lobbyState() {
-    const bt = this.cfg.mode === 'crews' ? this.botTeams() : [];
+    const bt = teamMode(this.cfg.mode) ? this.botTeams() : [];
     const used = new Set(this.players.map((p) => p.color));
     const free = PALETTE.filter((c) => !used.has(c));
-    const shown = (p: LobbyPlayer) => (this.cfg.mode === 'crews' ? TEAM_COLORS[p.team] : this.cfg.mode === 'horde' ? 0x3d8bff : p.color);
+    const shown = (p: LobbyPlayer) => (teamMode(this.cfg.mode) ? TEAM_COLORS[this.cfg.mode === 'ctf' ? p.team % 2 : p.team] : this.cfg.mode === 'horde' ? 0x3d8bff : p.color);
     return {
-      code: this.net?.code, mode: this.cfg.mode, rounds: this.cfg.roundsToWin, hillPoints: this.cfg.hillPoints, difficulty: this.cfg.difficulty,
+      code: this.net?.code, mode: this.cfg.mode, rounds: this.cfg.mode === 'ctf' ? this.cfg.ctfCaps ?? 3 : this.cfg.roundsToWin, hillPoints: this.cfg.hillPoints, difficulty: this.cfg.difficulty,
       arena: this.arenaLabel(),
       problem: this.startProblem(),
       players: this.players.map((p) => ({ key: p.deviceId, name: this.nameOf(p), color: shown(p), team: p.team, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial, slot: p.slot, pick: p.color, admin: this.isAdminPlayer(p), tags: this.tagsOf(p), muted: !!p.remote && this.mutedPeers.has(p.deviceId.split(':')[1]),
         label: p.remote ? p.remote.replace(/^Online · /, '') : (allDevices().find((d) => d.id === p.deviceId)?.label ?? 'Host') + ' (host)' })),
-      bots: Array.from({ length: this.bots }, (_, i) => ({ name: BOT_NAMES[i], color: this.cfg.mode === 'crews' ? TEAM_COLORS[bt[i]] : this.cfg.mode === 'horde' ? 0x3d8bff : free[i] ?? PALETTE[i], team: bt[i] ?? 0, ...BOT_LOOKS[i] })),
+      bots: Array.from({ length: this.bots }, (_, i) => ({ name: BOT_NAMES[i], color: teamMode(this.cfg.mode) ? TEAM_COLORS[bt[i]] : this.cfg.mode === 'horde' ? 0x3d8bff : free[i] ?? PALETTE[i], team: bt[i] ?? 0, ...BOT_LOOKS[i] })),
     };
   }
 
@@ -1360,7 +1375,7 @@ export class UI {
     const el = this.panels.netlobby;
     if (!st || !c) { el.innerHTML = `<h2>Joining…</h2>`; return; }
     const mine = new Set([...this.clientLocal.values()].map((i) => `net:${c.peer.id}:${i}`));
-    const modeName = { brawl: 'Brawl', crews: 'Crews', horde: 'Horde', hill: 'King of the Hill' }[st.mode as Mode];
+    const modeName = { brawl: 'Brawl', crews: 'Crews', ctf: 'Capture the Flag', horde: 'Horde', hill: 'King of the Hill' }[st.mode as Mode];
     let html = `<h2>Online lobby</h2><div class="room">Room code<b>${esc(st.code ?? c.code)}</b>· the host picks the settings and starts the match</div>`;
     html += `<div class="netinfo">${modeName}${st.mode === 'hill' ? ` · first to ${st.hillPoints ?? 60} points` : st.mode !== 'horde' ? ` · first to ${st.rounds}` : ''} · ${st.bots.length} computer players (${st.difficulty}) · Arena: ${esc(st.arena ?? 'Random')}</div>`;
     html += `<div class="cards wide-cards">`;
@@ -1373,7 +1388,7 @@ export class UI {
         ${p.admin ? '<div class="royal dev-badge">🛡️ Developer</div>' : ''}${badges(cleanTags(p.tags))}${p.muted ? '<div class="dev">🔇 Muted</div>' : ''}<div class="dev">P${i + 1} · ${esc(p.label)}${isMine ? ' · you' : ''}</div>
         ${!isMine && !p.admin && (this.admin.valid || (this.accounts.tags.has('moderator') && p.key.startsWith('net:') && !cleanTags(p.tags).includes('moderator'))) ? `<button class="ui-clickable tiny" data-act="admin-kick" data-key="${esc(p.key)}">🔨 Kick</button>${p.key.startsWith('net:') ? `<button class="ui-clickable tiny" data-act="admin-mute" data-key="${esc(p.key)}">${p.muted ? '🔊 Unmute' : '🔇 Mute'}</button>` : ''}` : ''}
         ${isMine ? `<div class="looks">
-          ${st.mode === 'horde' ? '' : `<div class="mine-row"><button class="arrow ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="mine" data-dir="-1">◀</button><span>${st.mode === 'crews' ? 'Team' : 'Color'}</span><button class="arrow ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="mine" data-dir="1">▶</button></div>`}
+          ${st.mode === 'horde' ? '' : `<div class="mine-row"><button class="arrow ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="mine" data-dir="-1">◀</button><span>${st.mode === 'crews' || st.mode === 'ctf' ? 'Team' : 'Color'}</span><button class="arrow ui-clickable" data-act="net-cmd" data-i="${idx}" data-c="mine" data-dir="1">▶</button></div>`}
           ${this.costumeRows(p, (k) => `data-act="net-cmd" data-i="${idx}" data-c="${k}"`, true)}
         </div>` : ''}
       </div>`;
@@ -1483,6 +1498,7 @@ ${this.tagStyleHtml()}
         ${box('Brawl', '🥊', mode(s.brawl))}
         ${box('Crews', '👥', mode(s.crews))}
         ${box('King of the Hill', '⛰️', mode(s.hill))}
+        ${box('Capture the Flag', '🚩', [...mode(s.ctf), ['Flags captured', s.caps]])}
         ${box('Horde', '🧟', [['Games', s.horde.matches], ['Best wave', s.horde.bestWave]])}
       </div>
       ${v ? '' : `<button class="ui-clickable tiny" data-act="records">🏅 Records: you vs your friends</button>`}
@@ -1521,6 +1537,7 @@ ${this.tagStyleHtml()}
         ${board('Best win rate', '📈', (s) => (s.matches ? s.wins / s.matches : 0), (n) => `${Math.round(n * 100)}%`, (s) => s.matches >= MIN, `${MIN}+ games to count.${need}`)}
         ${board('Most knockouts', '💥', (s) => s.kos, (n) => `${n}`)}
         ${board('Most rounds won', '🎯', (s) => s.rounds, (n) => `${n}`)}
+        ${board('Most flags captured', '🚩', (s) => s.caps, (n) => `${n}`)}
         ${board('Most games played', '🎮', (s) => s.matches, (n) => `${n}`)}
       </div>
       <p class="hint">Friends who keep their stats private aren't shown. Offline friends show the stats they had the last time you saw them. A true world record would need a server, which the game doesn't have.</p>

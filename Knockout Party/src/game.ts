@@ -1,6 +1,7 @@
-// Match flow: rounds for Brawl and Crews, waves for Horde.
+// Match flow: rounds for Brawl and Crews, waves for Horde, captures for Capture the Flag.
 import * as THREE from 'three';
-import { Physics, STEP, MAX_FIGHTERS, GRAVITY } from './physics';
+import { Physics, STEP, MAX_FIGHTERS, GRAVITY, RAPIER, worldGroups } from './physics';
+import { makeFlag, waveFlag, pulseBase, disposeFlag, FlagMesh } from './ctf';
 import { Fighter, FighterContext, FighterSpec } from './fighter';
 import { TagId } from './tags';
 import { AchievementId, isAchievement } from './achievements';
@@ -11,7 +12,9 @@ import { Renderer, Particles } from './render';
 import { device, namesHeld, FighterInput } from './input';
 import { sfx } from './sfx';
 
-export type Mode = 'brawl' | 'crews' | 'horde' | 'hill';
+export type Mode = 'brawl' | 'crews' | 'ctf' | 'horde' | 'hill';
+// Modes with teams of people and bots (Crews: up to 4; Capture the Flag: Red and Blue).
+export const teamMode = (m: Mode) => m === 'crews' || m === 'ctf';
 
 export interface RosterEntry {
   name: string;
@@ -37,8 +40,9 @@ export interface MatchConfig {
   roundsToWin: number;
   difficulty: Difficulty;
   arena: string;        // arena id, 'random', or 'playlist' (cycle through the maps picked in `playlist`)
-  playlist?: string[];
-  takeover?: boolean;   // when a person is out, they take over one of the bots still in (user request)  // arena ids picked for 'playlist' (user request: choose several maps to cycle through)
+  playlist?: string[];  // arena ids picked for 'playlist' (user request: choose several maps to cycle through)
+  takeover?: boolean;   // when a person is out, they take over one of the bots still in (user request)
+  ctfCaps?: number;     // Capture the Flag: captures to win
   hillPoints?: number;  // King of the Hill: points to win (1 point per second alone on the hill)
   demo?: boolean;       // title-screen background match
 }
@@ -87,11 +91,17 @@ export class Match {
   private hudT = 0;
   private respawns: { i: number; t: number }[] = [];
   private zoneState = { color: 0xffffff, contested: false };
+  // Capture the Flag (user request): one flag per team at its base; grab theirs, bring it home while yours is home.
+  bases: THREE.Vector3[] = [];
+  flags: { team: number; pos: THREE.Vector3; state: 'home' | 'carried' | 'dropped'; carrier: Fighter | null; droppedT: number; fm: FlagMesh; vy: number }[] = [];
+  private flagSig = '';
+  private flagSendT = 0;
+  private noScoreHint = new Map<number, number>();
   // Account stats: called with a fighter's device when it lands a knockout, gets knocked out of the round, or its side wins a round.
   // A fighter earned an achievement (see achievements.ts).
   onAchieve?: (id: AchievementId, deviceId: string) => void;
   private crowAt = -99; // round time when Mama Crow last took someone (Crow's Nest)
-  onStat?: (what: 'kos' | 'outs' | 'rounds', deviceId: string | undefined) => void;
+  onStat?: (what: 'kos' | 'outs' | 'rounds' | 'caps', deviceId: string | undefined) => void;
   private banner: HTMLElement;
   private feed: HTMLElement;
 
@@ -118,12 +128,13 @@ export class Match {
   // ---------------- rounds / waves ----------------
 
   private pickArena(): ArenaDef {
+    const ok = (a: ArenaDef) => this.cfg.mode !== 'ctf' || a.ctf !== false; // Capture the Flag skips maps that move or fall apart
     if (this.cfg.arena === 'playlist') {
       // The picked maps in order, one per round (Horde: per wave), starting over after the last.
-      const list = (this.cfg.playlist ?? []).map((id) => ARENAS.find((a) => a.id === id)).filter((a): a is ArenaDef => !!a);
+      const list = (this.cfg.playlist ?? []).map((id) => ARENAS.find((a) => a.id === id)).filter((a): a is ArenaDef => !!a && ok(a));
       if (list.length) return list[(list.findIndex((a) => a.id === this.lastArena) + 1) % list.length];
     } else if (this.cfg.arena !== 'random') return ARENAS.find((a) => a.id === this.cfg.arena) ?? ARENAS[0];
-    const pool = ARENAS.filter((a) => a.id !== this.lastArena);
+    const pool = ARENAS.filter((a) => a.id !== this.lastArena && ok(a));
     return pool[Math.floor(Math.random() * pool.length)];
   }
 
@@ -137,6 +148,8 @@ export class Match {
     this.particles.clear();
     if (this.zoneMesh) { this.r.scene.remove(this.zoneMesh); this.zoneMesh.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } }); }
     this.zoneMesh = null; this.zone = null; this.respawns = [];
+    for (const fl of this.flags) disposeFlag(fl.fm, this.r.scene);
+    this.flags = []; this.bases = [];
   }
 
   // ---------------- King of the Hill ----------------
@@ -210,6 +223,168 @@ export class Match {
     }
   }
 
+  // ---------------- Capture the Flag ----------------
+
+  // Where the two bases go: the arena's own (Twin Forts), or else the two standing spots farthest apart (Red on the left).
+  private setupCtf() {
+    const a = this.arena;
+    let bases = a.bases?.map((b) => b.clone());
+    if (!bases) {
+      const cands = [a.center.clone(), ...a.spawns.map((p) => p.clone())].filter((p) => a.edgeDist(p.clone().setY(p.y + 0.5)) > 1.5);
+      const pool = cands.length >= 2 ? cands : [a.center.clone().add(new THREE.Vector3(-4, 0, 0)), a.center.clone().add(new THREE.Vector3(4, 0, 0))];
+      let best: THREE.Vector3[] = [pool[0], pool[1]], bd = -1;
+      for (let i = 0; i < pool.length; i++) for (let j = i + 1; j < pool.length; j++) {
+        const d = Math.hypot(pool[i].x - pool[j].x, pool[i].z - pool[j].z);
+        if (d > bd) { bd = d; best = [pool[i], pool[j]]; }
+      }
+      bases = best.sort((p, q) => p.x - q.x || p.z - q.z).map((p) => p.clone().setY(p.y - 0.1)); // spawn spots are 0.1 above the floor
+    }
+    this.bases = bases;
+    this.flags = [0, 1].map((t) => {
+      const fm = makeFlag(TEAM_COLORS[t], this.r.scene);
+      fm.base.position.copy(bases![t]); fm.group.position.copy(bases![t]);
+      return { team: t, pos: bases![t].clone(), state: 'home' as const, carrier: null, droppedT: 0, fm, vy: 0 };
+    });
+  }
+
+  // A spawn spot near a team's base (the k-th closest of the ones on its side).
+  private nearBase(team: number, k: number): THREE.Vector3 {
+    const mine = this.bases[team], theirs = this.bases[1 - team];
+    const hd = (p: THREE.Vector3, q: THREE.Vector3) => Math.hypot(p.x - q.x, p.z - q.z);
+    let side = this.arena.spawns.filter((p) => hd(p, mine) < hd(p, theirs) && hd(p, mine) > 1.2);
+    if (!side.length) side = [...this.arena.spawns];
+    side.sort((p, q) => hd(p, mine) - hd(q, mine));
+    return side[k % side.length].clone();
+  }
+
+  // Where the floor is under a point (or null if there's nothing there: the flag fell off the map).
+  private groundBelow(p: THREE.Vector3): number | null {
+    const ray = new RAPIER.Ray({ x: p.x, y: p.y + 0.6, z: p.z }, { x: 0, y: -1, z: 0 });
+    const hit = this.physics.world.castRay(ray, 6, true, undefined, (0xffff << 16) | 0x0001, undefined, undefined, (c) => !c.isSensor() && !c.parent()?.isDynamic());
+    return hit ? p.y + 0.6 - hit.timeOfImpact : null;
+  }
+
+  private returnFlag(fl: (typeof this.flags)[number], by: Fighter | null, quiet = false) {
+    if (fl.carrier) fl.carrier.speedMul = 1;
+    fl.state = 'home'; fl.carrier = null; fl.droppedT = 0; fl.pos.copy(this.bases[fl.team]);
+    if (by) { this.log(`🏳️ ${by.name} returned the ${TEAM_NAMES[fl.team]} flag!`); this.snd('beep', true); }
+    else if (!quiet) this.log(`🏳️ The ${TEAM_NAMES[fl.team]} flag went back home`);
+  }
+
+  // The carrier was knocked out or went out: the flag falls where they were (or goes home if that's off the map).
+  private dropFlag(fl: (typeof this.flags)[number], c: Fighter | null) {
+    const at = c ? c.pos() : fl.pos.clone();
+    if (c) c.speedMul = 1;
+    fl.carrier = null;
+    const g = c && c.alive && !c.removed ? this.groundBelow(at) : null;
+    if (g === null || this.arena.edgeDist(at) < -0.2) { this.returnFlag(fl, null); return; }
+    fl.state = 'dropped'; fl.droppedT = 0; fl.pos.set(at.x, g, at.z);
+    this.log(`⚠️ ${c?.name ?? 'Someone'} dropped the ${TEAM_NAMES[fl.team]} flag!`);
+  }
+
+  private ctfBannerT = 0;
+  private updateCtf(dt: number) {
+    if (this.flags.length < 2) return;
+    const t = this.simT;
+    const live = this.fighters.filter((f) => f.alive && !f.removed);
+    const hd = (p: THREE.Vector3, q: THREE.Vector3) => Math.hypot(p.x - q.x, p.z - q.z);
+    for (const fl of this.flags) {
+      // Carried: it rides on the carrier's back; dropped if they're knocked out or go out.
+      if (fl.state === 'carried') {
+        const c = fl.carrier;
+        if (!c || !c.alive || c.removed || c.isKO()) this.dropFlag(fl, c);
+        else { const p = c.pos(); fl.pos.set(p.x - c.facing.x * 0.35, p.y + 0.15, p.z - c.facing.z * 0.35); }
+      }
+      // Dropped: it goes home by itself after 15 s.
+      if (fl.state === 'dropped') { fl.droppedT += dt; if (fl.droppedT > 15) this.returnFlag(fl, null); }
+      // Touching a flag that's lying about or at its base: the other team takes it, your own team returns it.
+      if (fl.state !== 'carried') {
+        for (const f of live) {
+          if (f.isKO()) continue;
+          const p = f.pos();
+          if (hd(p, fl.pos) > 1.3 || p.y < fl.pos.y - 0.6 || p.y > fl.pos.y + 2.6) continue;
+          if (f.team !== fl.team) {
+            fl.state = 'carried'; fl.carrier = f; fl.droppedT = 0; f.speedMul = 0.9;
+            this.alert(`🚩 ${f.name} has the ${TEAM_NAMES[fl.team]} flag!`);
+            break;
+          } else if (fl.state === 'dropped') { this.returnFlag(fl, f); break; }
+        }
+      }
+    }
+    // Scoring: bring their flag to your base while your own flag is home.
+    for (const fl of this.flags) {
+      const c = fl.carrier;
+      if (fl.state !== 'carried' || !c) continue;
+      const base = this.bases[c.team], p = c.pos();
+      if (hd(p, base) > 2.0 || Math.abs(p.y - base.y) > 2.6) continue;
+      if (this.flags[c.team].state !== 'home') {
+        if ((this.noScoreHint.get(c.id) ?? 0) < t) { this.noScoreHint.set(c.id, t + 4); this.log(`🚩 ${c.name}: get your own flag back home to score!`, true); }
+        continue;
+      }
+      const team = c.team;
+      this.wins[team]++;
+      this.returnFlag(fl, null, true);
+      this.log(`🚩 ${c.name} captured the ${TEAM_NAMES[fl.team]} flag!`);
+      if (!c.isBot && !c.controlledBy) this.onStat?.('caps', c.spec.deviceId);
+      this.snd('win'); this.shake(0.4);
+      this.particles.burst(base.clone().setY(base.y + 1.5), TEAM_COLORS[team], 30, 7);
+      if (this.wins[team] >= (this.cfg.ctfCaps ?? 3)) {
+        this.setPhase('matchEnd');
+        this.setBanner(`${TEAM_NAMES[team]} Team wins!`, 'win');
+        setTimeout(() => this.endMatch(team), 2600);
+      } else { this.setBanner(`🚩 ${TEAM_NAMES[team]} scores! ${this.wins[0]} – ${this.wins[1]}`, 'go'); this.ctfBannerT = 2.2; }
+      this.renderHud();
+    }
+    if (this.ctfBannerT > 0) { this.ctfBannerT -= dt; if (this.ctfBannerT <= 0 && this.phase === 'fight') this.setBanner(''); }
+    // Looks: flags flutter, carried ones lean back; a base pulses while its flag is away.
+    for (const fl of this.flags) {
+      fl.fm.group.position.copy(fl.pos);
+      fl.fm.group.rotation.z = fl.state === 'carried' ? 0.35 : 0;
+      if (fl.state === 'carried' && fl.carrier) fl.fm.group.rotation.y = Math.atan2(-fl.carrier.facing.x, -fl.carrier.facing.z) + Math.PI / 2;
+      waveFlag(fl.fm, t, fl.state === 'carried');
+      pulseBase(fl.fm, t, fl.state === 'home');
+    }
+    // HUD when a flag changes hands, and online players' flags ten times a second.
+    const sig = this.flags.map((fl) => fl.state + (fl.carrier?.id ?? '')).join(',');
+    if (sig !== this.flagSig) { this.flagSig = sig; this.renderHud(); }
+    this.flagSendT -= dt;
+    if (this.flagSendT <= 0) {
+      this.flagSendT = 0.1;
+      this.emit?.({ t: 'flags', b: this.bases.flatMap((b) => [b.x, b.y, b.z]), f: this.flags.flatMap((fl) => [fl.pos.x, fl.pos.y, fl.pos.z, fl.state === 'home' ? 0 : fl.state === 'carried' ? 1 : 2, fl.carrier ? Math.atan2(-fl.carrier.facing.x, -fl.carrier.facing.z) + Math.PI / 2 : 0]) });
+    }
+    this.planCtfBots();
+  }
+
+  // What each bot does: run home with their flag, hunt whoever has ours, pick ours up, escort our carrier,
+  // or (by turns) attack their flag / guard our base.
+  private planCtfBots() {
+    const live = this.fighters.filter((f) => f.alive && !f.removed);
+    const hd = (p: THREE.Vector3, q: THREE.Vector3) => Math.hypot(p.x - q.x, p.z - q.z);
+    for (const team of [0, 1]) {
+      const mine = this.flags[team], theirs = this.flags[1 - team], base = this.bases[team];
+      const bots = [...this.bots.entries()].filter(([f]) => f.alive && !f.removed && f.team === team).sort((a, b) => a[0].id - b[0].id);
+      const enemies = live.filter((f) => f.team !== team && !f.isKO());
+      bots.forEach(([f, bot], i) => {
+        let plan: { goal: THREE.Vector3 | null; chase: Fighter | null; run: boolean; press?: boolean } = { goal: null, chase: null, run: false };
+        if (theirs.carrier === f) plan = { goal: base.clone(), chase: null, run: true };
+        else if (mine.state === 'carried' && mine.carrier && (i % 2 === 0 || hd(f.pos(), mine.carrier.pos()) < 7)) plan = { goal: null, chase: mine.carrier, run: false }; // about half the team hunts the carrier (more made scoring nearly impossible)
+        else if (mine.state === 'dropped') plan = { goal: mine.pos.clone(), chase: null, run: false, press: true };
+        else if (theirs.state === 'carried' && theirs.carrier && i % 2 === 1) {
+          // Escort our carrier: stay close and fight whoever comes near them.
+          const c = theirs.carrier.pos();
+          const near = enemies.filter((e) => hd(e.pos(), c) < 4).sort((a, b) => hd(a.pos(), c) - hd(b.pos(), c))[0] ?? null;
+          plan = near ? { goal: null, chase: near, run: false } : { goal: c.clone(), chase: null, run: false };
+        } else if (bots.length > 1 && i % 2 === 1) {
+          // Guard: stay near our base, fight anyone who comes close to it.
+          const intruder = enemies.filter((e) => hd(e.pos(), base) < 7).sort((a, b) => hd(a.pos(), base) - hd(b.pos(), base))[0] ?? null;
+          const toMid = this.bases[1 - team].clone().sub(base).setY(0).normalize().multiplyScalar(2.5);
+          plan = intruder ? { goal: null, chase: intruder, run: false } : { goal: base.clone().add(toMid), chase: null, run: false };
+        } else plan = { goal: theirs.state === 'carried' ? null : theirs.pos.clone(), chase: null, run: false, press: true }; // attack: go for their flag
+        bot.ctf = plan;
+      });
+    }
+  }
+
   // King of the Hill: fallen fighters come back after a few seconds.
   private updateRespawns(dt: number) {
     for (const rs of [...this.respawns]) {
@@ -220,8 +395,9 @@ export class Match {
       if (old && !old.removed) old.destroy(this.r.scene);
       this.fighters = this.fighters.filter((x) => x !== old);
       const spawns = this.arena.spawns.filter((p) => !this.zone || p.distanceTo(this.zone.pos) > 2.5);
-      const at = (spawns.length ? spawns : this.arena.spawns)[Math.floor(Math.random() * (spawns.length ? spawns.length : this.arena.spawns.length))];
-      this.spawn({ name: e.name, color: e.color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags, trail: e.trail }, at, rs.i, 2);
+      // Capture the Flag: back in near your own base.
+      const at = this.cfg.mode === 'ctf' && this.bases.length ? this.nearBase(e.team, Math.floor(Math.random() * 4)) : (spawns.length ? spawns : this.arena.spawns)[Math.floor(Math.random() * (spawns.length ? spawns.length : this.arena.spawns.length))];
+      this.spawn({ name: e.name, color: this.cfg.mode === 'ctf' ? TEAM_COLORS[e.team] : e.color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags, trail: e.trail }, at, rs.i, 2);
       this.renderHud();
     }
   }
@@ -241,9 +417,12 @@ export class Match {
     this.r.camMinY = this.arena.camMinY ?? -2;
     this.simT = 0; this.roundT = 0; this.acc = 0; this.crowAt = -99;
     const spawns = [...this.arena.spawns].sort(() => Math.random() - 0.5);
+    if (this.cfg.mode === 'ctf') this.setupCtf();
+    const perTeam = [0, 0];
     this.roster.forEach((e, i) => {
-      const color = this.cfg.mode === 'crews' ? TEAM_COLORS[e.team] : this.cfg.mode === 'horde' ? HORDE_BLUE : e.color;
-      this.spawn({ name: e.name, color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags, trail: e.trail }, spawns[i % spawns.length], i);
+      const color = teamMode(this.cfg.mode) ? TEAM_COLORS[e.team] : this.cfg.mode === 'horde' ? HORDE_BLUE : e.color;
+      const at = this.cfg.mode === 'ctf' ? this.nearBase(e.team, perTeam[e.team]++) : spawns[i % spawns.length]; // Capture the Flag: each team starts at its base
+      this.spawn({ name: e.name, color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags, trail: e.trail }, at, i);
     });
     if (this.cfg.mode === 'horde') {
       this.wave = 0;
@@ -284,9 +463,9 @@ export class Match {
       this.bots.set(f, bot);
       if (rosterIndex >= 0 && this.cfg.mode !== 'horde') {
         // Compare this bot's side with the average of all bot sides.
-        const sides = this.roster.map((e, i) => (e.isBot ? (this.cfg.mode === 'crews' ? this.wins[e.team] : this.wins[i]) : null)).filter((x): x is number => x !== null);
+        const sides = this.roster.map((e, i) => (e.isBot ? (teamMode(this.cfg.mode) ? this.wins[e.team] : this.wins[i]) : null)).filter((x): x is number => x !== null);
         const avg = sides.reduce((a, b) => a + b, 0) / Math.max(1, sides.length);
-        const mine = this.cfg.mode === 'crews' ? this.wins[spec.team] : this.wins[rosterIndex];
+        const mine = teamMode(this.cfg.mode) ? this.wins[spec.team] : this.wins[rosterIndex];
         bot.setBoost(THREE.MathUtils.clamp(1 - 0.15 * (mine - avg), 0.55, 1.25));
       }
     }
@@ -394,7 +573,8 @@ export class Match {
         roundTime: () => this.roundT,
         horde: () => this.cfg.mode === 'horde',
         calm: () => this.betweenWaves(),
-        sound: (name) => this.snd(name as keyof typeof sfx),
+        // Map sounds come with no settings; 'punch' needs a strength (it crashed the game without one: user report).
+        sound: (name) => this.snd(name as keyof typeof sfx, ...(name === 'punch' ? [0.7] : [])),
         draw: () => { if (this.phase === 'fight' && this.cfg.mode !== 'horde') this.finishRound(undefined); },
         splash: (at, big) => { this.particles.burst(at, 0xdff4ff, big ? 16 : 6, big ? 5 : 2.5, 'puff'); },
         burst: (at, color, n) => this.particles.burst(at, color, n, 4),
@@ -482,7 +662,7 @@ export class Match {
   // Round wins of a fighter's side (0 in Horde or for fighters not in the roster).
   winsFor(f: Fighter): number {
     if (this.cfg.mode === 'horde') return 0;
-    if (this.cfg.mode === 'crews') return this.wins[f.team] ?? 0;
+    if (teamMode(this.cfg.mode)) return this.wins[f.team] ?? 0;
     if (this.cfg.mode === 'hill') { const i = this.rosterIndexOf(f); return i >= 0 ? Math.floor(this.hillScore[i] / 15) : 0; } // bots gang up on whoever's ahead
     for (const [i, rf] of this.rosterFighter) if (rf === f) return this.wins[i] ?? 0;
     return 0;
@@ -496,7 +676,7 @@ export class Match {
     for (const o of this.fighters) o.dropFighter(f);
     f.dropAll();
     f.label.visible = false;
-    if (this.cfg.mode === 'hill') { const i = this.rosterIndexOf(f); if (i >= 0) this.respawns.push({ i, t: 5 }); }
+    if (this.cfg.mode === 'hill' || this.cfg.mode === 'ctf') { const i = this.rosterIndexOf(f); if (i >= 0) this.respawns.push({ i, t: 5 }); }
     if (!this.cfg.demo) this.onStat?.('outs', f.spec.deviceId);
     if (!this.cfg.demo && !quiet) {
       this.snd('gong'); // every time someone is out
@@ -504,7 +684,7 @@ export class Match {
       this.log(this.arena.outMsg ? this.arena.outMsg(f.name, by?.name ?? null, how) : by ? `${by.name} sent ${f.name} flying!` : `${f.name} fell off!`);
     }
     this.renderHud();
-    if (this.cfg.takeover && !this.cfg.demo && !f.isBot && f.spec.deviceId && this.phase === 'fight' && this.cfg.mode !== 'hill') this.takeOverBot(f);
+    if (this.cfg.takeover && !this.cfg.demo && !f.isBot && f.spec.deviceId && this.phase === 'fight' && this.cfg.mode !== 'hill' && this.cfg.mode !== 'ctf') this.takeOverBot(f);
   }
 
   // The person who just went out takes over a bot that's still in: any bot in Brawl, one on their own side in Crews
@@ -532,7 +712,7 @@ export class Match {
     const demo = this.cfg.demo;
     if (this.phase === 'countdown') {
       const n = 3 - Math.floor(this.phaseT / 0.8);
-      const word = this.cfg.mode === 'horde' ? `Wave ${this.wave}` : this.cfg.mode === 'hill' ? 'TAKE THE HILL!' : 'BRAWL!';
+      const word = this.cfg.mode === 'horde' ? `Wave ${this.wave}` : this.cfg.mode === 'hill' ? 'TAKE THE HILL!' : this.cfg.mode === 'ctf' ? 'CAPTURE THE FLAG!' : 'BRAWL!';
       if (!demo) this.setBanner(n > 0 ? String(n) : word, n > 0 ? '' : 'go');
       if (!demo && Math.floor(this.phaseT / 0.8) !== Math.floor((this.phaseT - dt) / 0.8) && n >= 0) this.snd('beep', n === 0);
       if (this.phaseT > 3.0) { this.setPhase('fight'); this.setBanner(''); }
@@ -548,6 +728,7 @@ export class Match {
         return;
       }
       if (this.cfg.mode === 'hill') { this.updateHill(dt); this.updateRespawns(dt); return; }
+      if (this.cfg.mode === 'ctf') { this.updateCtf(dt); this.updateRespawns(dt); return; }
       const sides = this.aliveSides();
       if (sides.length <= 1) {
         this.endCheckT += dt;
@@ -571,7 +752,7 @@ export class Match {
   // Only bots left fighting (every person is out), so there's something to skip.
   // Not in King of the Hill, where people come back after a few seconds.
   canSim(): boolean {
-    if (this.cfg.demo || this.paused || this.phase !== 'fight' || this.cfg.mode === 'hill') return false;
+    if (this.cfg.demo || this.paused || this.phase !== 'fight' || this.cfg.mode === 'hill' || this.cfg.mode === 'ctf') return false;
     return !this.fighters.some((f) => f.alive && !f.isBot) && this.aliveSides().length > 1;
   }
   // The Sim button: decide the bots' fight right now. Every bot still in is one "ticket" for its side (a boss is three).
@@ -589,6 +770,7 @@ export class Match {
 
   private sideName(team: number) {
     if (this.cfg.mode === 'crews') return `${TEAM_NAMES[team]} Crew`;
+    if (this.cfg.mode === 'ctf') return `${TEAM_NAMES[team]} Team`;
     const i = this.roster.findIndex((e) => e.team === team);
     return this.roster[i]?.name ?? '?';
   }
@@ -642,6 +824,8 @@ export class Match {
     const lines: string[] = [];
     if (this.cfg.mode === 'crews') {
       for (let t = 0; t < 4; t++) if (this.roster.some((e) => e.team === t)) lines.push(`${TEAM_NAMES[t]} Crew — ${this.wins[t]}`);
+    } else if (this.cfg.mode === 'ctf') {
+      for (let t = 0; t < 2; t++) lines.push(`${TEAM_NAMES[t]} Team — ${this.wins[t]} capture${this.wins[t] === 1 ? '' : 's'}`);
     } else if (this.cfg.mode === 'hill') {
       this.roster.map((e, i) => ({ e, w: Math.floor(this.hillScore[i]) })).sort((a, b) => b.w - a.w).forEach(({ e, w }) => lines.push(`${e.name} — ${w} points`));
     } else {
@@ -692,6 +876,12 @@ export class Match {
         const alive = this.fighters.filter((f) => f.alive && f.team === t).length;
         html += chip(`${TEAM_NAMES[t]} (${alive})`, TEAM_COLORS[t], '★'.repeat(this.wins[t]) || '–', alive === 0);
       }
+      html += '</div>';
+    } else if (this.cfg.mode === 'ctf') {
+      // Scores, and where each team's flag is.
+      const where = (t: number) => { const fl = this.flags[t]; return !fl ? '' : fl.state === 'home' ? '🏠 home' : fl.state === 'carried' ? `🏃 ${esc(fl.carrier?.name ?? '?')}` : '⚠️ dropped'; };
+      html = `<div class="hud-title">Capture the Flag · first to ${this.cfg.ctfCaps ?? 3}</div><div class="chips">`;
+      for (let t = 0; t < 2; t++) html += `<div class="chip" style="--c:#${TEAM_COLORS[t].toString(16).padStart(6, '0')}"><span class="dot"></span>${TEAM_NAMES[t]} 🚩 ${where(t)}<b>${this.wins[t]}</b></div>`;
       html += '</div>';
     } else if (this.cfg.mode === 'hill') {
       const goal = this.cfg.hillPoints ?? 60;

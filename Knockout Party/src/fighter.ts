@@ -142,6 +142,7 @@ export class Fighter {
   waterT = 0;       // seconds spent in the water (swim, then drown)
   swimming = false; // set by ocean arenas each step
   liftedT = 0;
+  speedMul = 1;     // set by the match (Capture the Flag: carrying a flag slows you a little)
   lastHitBy: Fighter | null = null;
   totalMass = 0;
   private visual!: Visual;
@@ -403,7 +404,7 @@ export class Fighter {
     const moving = move.lengthSq() > 0.02 && strength > 0;
     if (moving) this.facing.copy(move).normalize();
     const carrying = this.isHolding() ? 0.8 : 1;
-    const speed = (lying ? 1.0 : inp.sprint ? 4.3 : 3.0) * Math.sqrt(s) * KIND_STATS[this.kind].speed * carrying * (this.hbT >= HB_WIND + HB_STRIKE ? 0.45 : 1);
+    const speed = (lying ? 1.0 : inp.sprint ? 4.3 : 3.0) * Math.sqrt(s) * KIND_STATS[this.kind].speed * carrying * this.speedMul * (this.hbT >= HB_WIND + HB_STRIKE ? 0.45 : 1);
     if (strength > 0 && !slamming) {
       const want = moving ? move.clone().multiplyScalar(speed) : new THREE.Vector3();
       // Standing on something that moves by itself (a truck, a raft): move along with it.

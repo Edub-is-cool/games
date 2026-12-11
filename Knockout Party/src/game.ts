@@ -270,6 +270,12 @@ export class Match {
     const pos = at.clone(); pos.y += drop;
     const yaw = Math.atan2(this.arena.center.x - pos.x, this.arena.center.z - pos.z);
     const f = new Fighter(this.physics, this.r.scene, spec, slot, pos, yaw);
+    // A person coming back (next Horde wave) stops driving any bot they took over: it goes back to its own brain.
+    if (!spec.isBot && spec.deviceId) for (const o of this.fighters) if (o.controlledBy === spec.deviceId) {
+      o.giveBack();
+      const bot = new Bot(o, this.cfg.difficulty, true); bot.winsOf = (x) => this.winsFor(x); this.bots.set(o, bot);
+      this.emit?.({ t: 'rename', id: o.id, name: o.name, color: o.color });
+    }
     this.fighters.push(f);
     this.emit?.({ t: 'spawn', id: f.id, spec: { ...spec, deviceId: undefined } });
     if (spec.isBot) {
@@ -383,7 +389,7 @@ export class Match {
         shake: (n) => this.shake(n),
         hazardHit: (f, at) => { this.particles.burst(at, 0xffffff, 14, 5); this.snd('crush'); this.shake(0.6); this.log(`${f.name} got squashed!`); },
         feed: (t) => { if (!this.cfg.demo) this.log(t, true); }, // knockouts by the map: a small kill-feed line
-        achieve: (f, id) => { if (!this.cfg.demo && !f.isBot && f.spec.deviceId && isAchievement(id)) this.onAchieve?.(id, f.spec.deviceId); },
+        achieve: (f, id) => { if (!this.cfg.demo && !f.isBot && !f.controlledBy && f.spec.deviceId && isAchievement(id)) this.onAchieve?.(id, f.spec.deviceId); },
         announce: (t) => { if (!this.cfg.demo) this.alert(t); }, // map alerts: big, on the right, with an alarm
         roundTime: () => this.roundT,
         horde: () => this.cfg.mode === 'horde',
@@ -509,14 +515,10 @@ export class Match {
     const up = pool.filter((b) => !b.isKO());
     const list = up.length ? up : pool;
     const b = list[Math.floor(Math.random() * list.length)];
-    const botName = b.name;
     this.bots.delete(b);
     b.takeOver(f);
-    const mine = this.rosterIndexOf(f), theirs = this.rosterIndexOf(b);
-    if (theirs >= 0) this.rosterFighter.delete(theirs);
-    if (mine >= 0) this.rosterFighter.set(mine, b);
-    this.emit?.({ t: 'rename', id: b.id, name: f.name, color: f.color });
-    this.log(`🎮 ${f.name} took over ${botName}!`);
+    this.emit?.({ t: 'rename', id: b.id, name: `${b.name} (${f.name})`, color: b.color });
+    this.log(`🎮 ${f.name} took over ${b.name}!`);
     this.renderHud();
   }
 
@@ -598,13 +600,13 @@ export class Match {
       this.setPhase('roundEnd');
       return;
     }
-    if (this.arenaDef.id === 'cheese') for (const f of this.fighters) if (f.alive && f.team === team && !f.isBot && f.spec.deviceId) this.onAchieve?.('bigcheese', f.spec.deviceId);
-    if (this.arenaDef.id === 'pinball') for (const f of this.fighters) if (f.alive && f.team === team && !f.isBot && f.spec.deviceId) this.onAchieve?.('pinwizard', f.spec.deviceId);
+    if (this.arenaDef.id === 'cheese') for (const f of this.fighters) if (f.alive && f.team === team && !f.isBot && !f.controlledBy && f.spec.deviceId) this.onAchieve?.('bigcheese', f.spec.deviceId);
+    if (this.arenaDef.id === 'pinball') for (const f of this.fighters) if (f.alive && f.team === team && !f.isBot && !f.controlledBy && f.spec.deviceId) this.onAchieve?.('pinwizard', f.spec.deviceId);
     // Comeback Kid: won the round after being knocked out 3+ times in it.
-    for (const f of this.fighters) if (f.alive && f.team === team && !f.isBot && f.spec.deviceId && f.koCount >= 3) this.onAchieve?.('comeback', f.spec.deviceId);
+    for (const f of this.fighters) if (f.alive && f.team === team && !f.isBot && !f.controlledBy && f.spec.deviceId && f.koCount >= 3) this.onAchieve?.('comeback', f.spec.deviceId);
     // Mama Crow just decided the round: whoever she left standing is a Mommy's Boy.
     if (this.roundT - this.crowAt < 2) {
-      for (const f of this.fighters) if (f.alive && f.team === team && !f.isBot && f.spec.deviceId) { this.log(`🍼 ${f.name} is a Mommy's Boy!`); this.onAchieve?.('mommysboy', f.spec.deviceId); }
+      for (const f of this.fighters) if (f.alive && f.team === team && !f.isBot && !f.controlledBy && f.spec.deviceId) { this.log(`🍼 ${f.name} is a Mommy's Boy!`); this.onAchieve?.('mommysboy', f.spec.deviceId); }
     }
     const idx = this.cfg.mode === 'crews' ? team : this.roster.findIndex((e) => e.team === team);
     this.wins[idx]++;

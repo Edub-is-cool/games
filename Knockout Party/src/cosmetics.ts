@@ -892,7 +892,11 @@ function buildArm(g: THREE.Group, side: number, s: number, skin: THREE.Material,
   const gloveColor: Record<Gloves, number> = { none: 0, boxing: 0xd62828, mittens: 0xffffff, rubber: 0xffd23f, cartoon: 0xffffff, driving: 0x7a4a2a, oven: 0xffffff, garden: 0x6abf4b, golden: 0xffc93c };
   if (gloves !== 'none') {
     v.hand.color.setHex(gloveColor[gloves]);
-    if (gloves === 'golden') { v.hand.metalness = 0.75; v.hand.roughness = 0.25; }
+    if (gloves === 'golden') {
+    // Real shiny gold (user report: they didn't look golden): like the gold fighter color, no clay texture.
+    v.hand.color.setHex(0xffc23a); v.hand.metalness = 0.95; v.hand.roughness = 0.2; v.hand.clearcoat = 0.8; v.hand.clearcoatRoughness = 0.15;
+    v.hand.sheen = 0; v.hand.bumpMap = null; v.hand.envMapIntensity = 2.8; v.hand.needsUpdate = true;
+  }
     if (gloves === 'mittens') v.hand.map = stripeTexture('#e53935', '#ffffff', 6);
     if (gloves === 'oven') v.hand.map = stripeTexture('#e53935', '#ffffff', 8, true);
   }

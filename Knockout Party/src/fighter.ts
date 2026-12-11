@@ -879,15 +879,21 @@ export class Fighter {
     }
   }
 
-  // "Take over a bot" (lobby setting, user request): a person who's out takes this bot's body. From now on it's theirs:
-  // their controller, their side (so its wins count for them), their name tag and strength.
+  // "Take over a bot" (lobby setting, user request): a person who's out drives this bot. It stays the bot: its name,
+  // side, strength and wins (user request: the win counts for the bot, you just happen to be controlling it).
+  controlledBy: string | null = null; // the device driving this bot, if a person took it over
   takeOver(from: Fighter) {
     this.isBot = false;
-    this.spec = { ...this.spec, isBot: false, deviceId: from.spec.deviceId, name: from.name };
-    this.name = from.name; this.team = from.team;
-    this.power = from.power; this.throwPower = from.throwPower; this.throwAim = from.throwAim; this.superHeadbutt = from.superHeadbutt;
-    this.labelEl.querySelector('.nt-name')!.textContent = from.name;
-    this.labelEl.style.setProperty('--c', '#' + from.color.toString(16).padStart(6, '0'));
+    this.controlledBy = from.spec.deviceId ?? null;
+    this.spec = { ...this.spec, deviceId: from.spec.deviceId };
+    this.labelEl.querySelector('.nt-name')!.textContent = `${this.name} (${from.name})`;
+  }
+  // Back to being a plain bot (its driver came back in the next Horde wave).
+  giveBack() {
+    this.isBot = true;
+    this.controlledBy = null;
+    this.spec = { ...this.spec, deviceId: undefined };
+    this.labelEl.querySelector('.nt-name')!.textContent = this.name;
   }
 
   // Let go of anything belonging to `body` (used when it gets removed from the world).

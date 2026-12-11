@@ -46,8 +46,9 @@ export class Bot {
   duckFor = 0;      // which hazard (arena.duckNow id) this bot last decided about
   duckMiss = false; // ...and whether it forgot to duck for it
 
-  constructor(public f: Fighter, public diff: Difficulty) {
-    if (f.kind === 'normal') f.power *= TUNING[diff].power;
+  // `again`: a bot getting its body back after a person drove it (its strength was already set).
+  constructor(public f: Fighter, public diff: Difficulty, again = false) {
+    if (f.kind === 'normal' && !again) f.power *= TUNING[diff].power;
     f.throwPower = TUNING[diff].throwPower;
     f.throwAim = TUNING[diff].throwAim;
   }

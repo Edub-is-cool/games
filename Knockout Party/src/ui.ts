@@ -307,6 +307,14 @@ export class UI {
     this.demo?.update(dt);
     if (this.screen === 'lobby') { this.lobbyInput(devs); return; }
     for (const d of devs) {
+      // Screens that are mostly things to read (achievements, stats, records, controls): up / down scroll them, since
+      // there's almost nothing to move the focus to (user report: couldn't scroll the achievements with a controller).
+      if (['achievements', 'stats', 'controls'].includes(this.screen) && (d.menu.up || d.menu.down)) {
+        this.panels[this.screen].scrollBy({ top: d.menu.down ? 220 : -220, behavior: 'smooth' });
+        d.menu.up = d.menu.down = false;
+      }
+      // ...and left / right move between their buttons instead.
+      if (['achievements', 'stats', 'controls'].includes(this.screen) && (d.menu.left || d.menu.right)) { d.menu.down = d.menu.right; d.menu.up = d.menu.left; }
       if (d.menu.back && this.screen === 'maps') { this.show('lobby'); sfx.click(); return; }
       if (d.menu.back && this.screen !== 'title') { this.show('title'); sfx.click(); return; }
       this.focus[this.screen]?.handle(d, (a, el) => this.action(a, el, d));

@@ -50,9 +50,19 @@ async function boot() {
     if (document.getElementById('kp-error')) return;
     const box = document.createElement('div');
     box.id = 'kp-error';
-    box.innerHTML = `<b>Oops, something went wrong.</b><br><small></small><br><button class="tiny">Reload the game</button> <button class="tiny">Close</button>`;
+    box.innerHTML = `<b>Oops, something went wrong.</b><br><small></small><br><button class="tiny">Copy error</button> <button class="tiny">Reload the game</button> <button class="tiny">Close</button>`;
     box.querySelector('small')!.textContent = String((e as Error)?.stack ?? e).split('\n').slice(0, 3).join(' · ');
-    const [reload, close] = box.querySelectorAll('button');
+    const [copy, reload, close] = box.querySelectorAll('button');
+    // Copy error (user request): the whole error, plus where it happened, ready to paste to the developer.
+    const full = `Knockout Party error\n${String((e as Error)?.stack ?? e)}\nScreen: ${(window as any).kp?.screen ?? '?'} · Map: ${(window as any).kp?.match?.arenaDef?.id ?? '-'}\n${navigator.userAgent}`;
+    copy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(full); copy.textContent = 'Copied!'; }
+      catch {
+        // No clipboard access: select the text so it can be copied by hand.
+        const ta = document.createElement('textarea'); ta.value = full; ta.style.cssText = 'width:100%;height:90px;font-size:11px;margin-top:6px'; box.appendChild(ta); ta.select();
+        copy.textContent = 'Select and copy it below';
+      }
+    });
     reload.addEventListener('click', () => location.reload());
     close.addEventListener('click', () => box.remove());
     document.body.appendChild(box);

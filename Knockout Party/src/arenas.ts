@@ -4099,15 +4099,14 @@ const kitchen: ArenaDef = {
           fx.sound('whoosh'); fx.shake(0.3);
         } else if (toast.state === 'up' && toast.timer <= 0) { toast.state = 'down'; toast.timer = 1.5; }
         else if (toast.state === 'down' && toast.timer <= 0) { toast.state = 'wait'; toast.n++; toast.timer = Math.max(5, 9 - toast.n * 0.5); }
-        // The toaster's metal is hot: touch it anywhere (sides or top) and you're knocked out and pushed off (user request).
+        // The toaster's metal is hot: touch it anywhere (sides or top) and you're knocked out (user request; no knockback).
         for (const f of alive) {
           if ((hotCd.get(f.id) ?? 0) > t) continue;
           const touching = f.parts.some((pt) => { const q = pt.rb.translation(); return Math.abs(q.x - TX) < 2.1 + 0.3 && Math.abs(q.z - TZ) < 1.4 + 0.3 && q.y < TH + 0.35 && q.y > -0.2; });
           if (!touching) continue;
           hotCd.set(f.id, t + 2.5);
-          const p = f.pos(), away = new THREE.Vector3(p.x - TX, 0, p.z - TZ).normalize();
-          if (!f.isKO()) f.knockOut(2);
-          f.applyImpulseAll(new THREE.Vector3(away.x * 6, 4, away.z * 6));
+          const p = f.pos();
+          if (!f.isKO()) f.knockOut(2); // no knockback (user request): you just drop where you are
           fx.burst(p.clone(), 0xff6a00, 10); fx.sound('crush');
           fx.feed(`🔥 ${f.name} touched the hot toaster!`);
         }

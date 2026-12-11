@@ -127,6 +127,14 @@ class Builder {
     return this.prop(mesh, RAPIER.ColliderDesc.ball(0.4).setMass(1.2).setRestitution(0.6), x, y, z);
   }
 
+  // A loose box of any size and weight (Domino Table's dominoes).
+  block(x: number, y: number, z: number, w: number, h: number, d: number, mat: THREE.Material, mass: number) {
+    const mesh = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 2, Math.min(w, h, d) * 0.15), mat);
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    withOutline(mesh, 0.025);
+    return this.prop(mesh, RAPIER.ColliderDesc.cuboid(w / 2, h / 2, d / 2).setMass(mass), x, y, z);
+  }
+
   // A ball of any size and weight (Flipper Frenzy's steel pinball).
   sphere(x: number, y: number, z: number, r: number, mat: THREE.Material, mass: number, bounce = 0.4) {
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 32, 20), mat);
@@ -4107,6 +4115,8 @@ const kitchen: ArenaDef = {
           hotCd.set(f.id, t + 2.5);
           const p = f.pos();
           if (!f.isKO()) f.knockOut(2); // no knockback (user request): you just drop where you are
+          // ...even if you ran or were thrown into it: stop dead instead of bouncing off.
+          for (const pt of f.parts) { const v = pt.rb.linvel(); pt.rb.setLinvel({ x: 0, y: Math.min(0, v.y), z: 0 }, true); pt.rb.setAngvel({ x: 0, y: 0, z: 0 }, true); }
           fx.burst(p.clone(), 0xff6a00, 10); fx.sound('crush');
           fx.feed(`🔥 ${f.name} touched the hot toaster!`);
         }
@@ -4425,4 +4435,284 @@ const balloons: ArenaDef = {
   },
 };
 
-export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, highway, spleef, cheese, nest, junk, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring, vinyl, seesaw, clawgame, pinball, bouncy, kitchen, rink, wrecking, balloons];
+// ---------------- 29. Lily Pond (lily pads that sink, and a big frog) ----------------
+
+const pond: ArenaDef = {
+  id: 'pond', name: 'Lily Pond', hazard: 'Lily pads on a murky pond: too many on one pad and it sinks, and the big frog flattens whoever it lands next to',
+  sky: [0x7fc8a9, 0xf4ffe0, 0xcfeccf],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const WATER = -0.45;
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), toyMaterial(0x3d6b4f, { roughness: 0.2, clearcoat: 1 })); water.rotation.x = -Math.PI / 2; water.position.y = WATER; b.add(water);
+    const padMat = toyMaterial(0x5cbf4a, { roughness: 0.6, clearcoat: 0.3 }), rimMat = toyMaterial(0x3f9a35, { roughness: 0.6 });
+    const layout: [number, number, number][] = [[0, 0, 3.2], [-5.6, -1.2, 2.4], [5.4, -1.6, 2.5], [-3.2, 4.4, 2.3], [3.6, 4.6, 2.4], [-2.4, -5.6, 2.2], [3, -5.8, 2.3], [-8.4, 3.6, 2.0], [8.6, 3.2, 2.1]];
+    const pads = layout.map(([x, z, r], i) => {
+      const g = new THREE.Group(); g.position.set(x, 0, z); b.add(g);
+      const notch = 0.5, start = (i * 1.3) % (Math.PI * 2);
+      const top = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.3, 40, 1, false, start + notch / 2, Math.PI * 2 - notch), padMat); top.position.y = -0.15; top.castShadow = true; top.receiveShadow = true; g.add(top);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(r - 0.05, 0.08, 8, 40, Math.PI * 2 - notch), rimMat); rim.rotation.x = Math.PI / 2; rim.rotation.z = -(start + notch / 2) - Math.PI / 2; rim.position.y = -0.02; g.add(rim);
+      if (i % 3 === 0) { const flower = new THREE.Mesh(new THREE.SphereGeometry(0.35, 12, 8), toyMaterial(0xffb3d9)); flower.scale.y = 0.6; flower.position.set(r * 0.5, 0.15, -r * 0.3); g.add(flower); }
+      const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, 0, z));
+      rb.userData = { kind: 'world' } satisfies BodyTag; b.bodies.push(rb);
+      physics.world.createCollider(RAPIER.ColliderDesc.cylinder(0.15, r).setTranslation(0, -0.15, 0).setFriction(1).setCollisionGroups(worldGroups()), rb);
+      return { x, z, r, g, rb, sink: 0, load: 0 };
+    });
+    // Reeds and cattails round the edge, and lily flowers floating about.
+    for (let i = 0; i < 40; i++) {
+      const a = Math.random() * Math.PI * 2, d = 14 + Math.random() * 10;
+      const reed = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 2.5 + Math.random() * 2, 6), toyMaterial(0x4f8a3c, { clearcoat: 0 })); reed.position.set(Math.cos(a) * d, WATER + 1.2, Math.sin(a) * d - 3); reed.rotation.z = (Math.random() - 0.5) * 0.3; b.add(reed);
+      if (i % 2) { const tip = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.5, 4, 8), toyMaterial(0x6b4a2a)); tip.position.set(reed.position.x, WATER + 2.8, reed.position.z); b.add(tip); }
+    }
+    // The frog: sits on a pad, hops to another (a shadow ring marks where), and flattens anyone near where it lands.
+    const frog = new THREE.Group(); b.add(frog);
+    const green = toyMaterial(0x4caf50, { roughness: 0.5 }), belly = toyMaterial(0xd9f2b0);
+    const fb = new THREE.Mesh(new THREE.SphereGeometry(1.1, 24, 16), green); fb.scale.set(1.2, 0.8, 1); fb.position.y = 0.8; fb.castShadow = true; withOutline(fb, 0.04); frog.add(fb);
+    const bel = new THREE.Mesh(new THREE.SphereGeometry(0.85, 20, 12), belly); bel.scale.set(1, 0.7, 0.6); bel.position.set(0, 0.65, 0.55); frog.add(bel);
+    for (const sx of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 12), toyMaterial(0xffffff)); eye.position.set(sx * 0.5, 1.55, 0.35); frog.add(eye);
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 8), toyMaterial(0x1a1426)); pupil.position.set(sx * 0.52, 1.58, 0.62); frog.add(pupil);
+      const leg = new THREE.Mesh(new THREE.SphereGeometry(0.45, 14, 10), green); leg.scale.set(0.7, 0.5, 1.3); leg.position.set(sx * 1.05, 0.35, -0.2); frog.add(leg);
+    }
+    const mark = new THREE.Mesh(new THREE.RingGeometry(1.3, 1.6, 36), new THREE.MeshBasicMaterial({ color: 0xff3b3b, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }));
+    mark.rotation.x = -Math.PI / 2; mark.position.set(0, -100, 0); b.add(mark);
+    const fr = { pad: 7, from: new THREE.Vector3(), to: new THREE.Vector3(), t: 0, state: 'sit' as 'sit' | 'aim' | 'hop', timer: 6, n: 0, toPad: 0 };
+    const padTop = (pd: (typeof pads)[number]) => -pd.sink;
+    frog.position.set(pads[7].x, 0, pads[7].z);
+    b.ball(-5.6, 0.6, -1.2, 0xffd23f); b.ball(5.4, 0.6, -1.6, 0xff5d73);
+    const onPad = (p: THREE.Vector3, pd: (typeof pads)[number]) => Math.hypot(p.x - pd.x, p.z - pd.z) < pd.r && p.y > padTop(pd) - 0.5 && p.y < padTop(pd) + 2.2;
+    const spawns: THREE.Vector3[] = [];
+    pads.forEach((pd, i) => { if (i === 7) return; spawns.push(new THREE.Vector3(pd.x + pd.r * 0.4, 0.1, pd.z), new THREE.Vector3(pd.x - pd.r * 0.4, 0.1, pd.z)); });
+    return {
+      state: { pads, fr },
+      movers: [...pads.map((pd) => pd.g), frog, mark],
+      id: 'pond', name: 'Lily Pond', killY: -1.8, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: spawns.slice(0, 15),
+      // Standing room on the best pad; a pad that's sinking counts as less, and so does the frog's landing spot.
+      edgeDist: (p) => {
+        let d = Math.max(...pads.map((pd) => pd.r - Math.hypot(p.x - pd.x, p.z - pd.z) - (pd.load >= 3 ? 1.5 : 0)));
+        if (fr.state !== 'sit') d = Math.min(d, Math.hypot(p.x - fr.to.x, p.z - fr.to.z) - 2);
+        return d;
+      },
+      outMsg: (v, by) => (by ? `${by} dunked ${v} in the pond!` : `${v} sank in the pond!`),
+      update(dt, t, fighters, fx) {
+        if (!fighters.length) return; // online players: pads, frog and ring are movers
+        const alive = fighters.filter((f) => f.alive && !f.removed);
+        // Each pad sinks while three or more are on it (props count half), and floats back up when it's lighter.
+        for (const pd of pads) {
+          pd.load = alive.filter((f) => onPad(f.pos(), pd)).length + b.props.filter((pr) => { const q = pr.rb.translation(); return onPad(new THREE.Vector3(q.x, q.y, q.z), pd); }).length * 0.5;
+          const want = pd.load >= 3 ? 3 : pd.load >= 2 ? 0.25 : 0;
+          pd.sink += THREE.MathUtils.clamp(want - pd.sink, -0.5 * dt, (pd.load >= 3 ? 0.3 : 0.5) * dt);
+          pd.g.position.y = -pd.sink; pd.rb.setNextKinematicTranslation({ x: pd.x, y: -pd.sink, z: pd.z });
+        }
+        // The frog.
+        fr.timer -= dt;
+        if (fr.state === 'sit') {
+          frog.position.set(pads[fr.pad].x, padTop(pads[fr.pad]), pads[fr.pad].z);
+          if (fr.timer <= 0) {
+            // Hop toward whoever's around (a random pad that has someone on it, if any).
+            const busy = pads.map((pd, i) => i).filter((i) => i !== fr.pad && alive.some((f) => onPad(f.pos(), pads[i])));
+            const pool = busy.length ? busy : pads.map((_, i) => i).filter((i) => i !== fr.pad);
+            fr.toPad = pool[Math.floor(Math.random() * pool.length)];
+            const pd = pads[fr.toPad];
+            const ang = Math.random() * Math.PI * 2, off = Math.random() * (pd.r - 1.2);
+            fr.to.set(pd.x + Math.cos(ang) * off, 0, pd.z + Math.sin(ang) * off);
+            fr.from.copy(frog.position);
+            fr.state = 'aim'; fr.timer = 1.1; mark.position.set(fr.to.x, padTop(pd) + 0.05, fr.to.z); fx.sound('beep');
+          }
+        } else if (fr.state === 'aim') {
+          frog.scale.y = 1 - Math.sin(t * 20) * 0.08;
+          if (fr.timer <= 0) { fr.state = 'hop'; fr.t = 0; frog.scale.y = 1; fx.sound('whoosh'); }
+        } else {
+          fr.t += dt / 0.75;
+          const k = Math.min(1, fr.t);
+          frog.position.lerpVectors(fr.from, fr.to, k); frog.position.y += Math.sin(k * Math.PI) * 4;
+          frog.rotation.y = Math.atan2(fr.to.x - fr.from.x, fr.to.z - fr.from.z);
+          if (k >= 1) {
+            // SPLAT: everyone close by is knocked out and thrown off it.
+            for (const f of alive) {
+              const p = f.pos(), d = Math.hypot(p.x - fr.to.x, p.z - fr.to.z);
+              if (d > 1.9 || p.y > 2.5) continue;
+              if (!f.isKO()) f.knockOut(2);
+              f.applyImpulseAll(new THREE.Vector3(((p.x - fr.to.x) / (d || 1)) * 7, 4, ((p.z - fr.to.z) / (d || 1)) * 7));
+              fx.feed(`🐸 ${f.name} got squashed by the frog!`);
+            }
+            fx.shake(0.35); fx.sound('crush'); fx.burst(fr.to.clone().setY(0.3), 0x7cd67c, 14);
+            fr.pad = fr.toPad; fr.n++; fr.state = 'sit'; fr.timer = Math.max(2.5, 5 - fr.n * 0.2); mark.position.y = -100;
+            const pd = pads[fr.pad]; fr.to.x = pd.x; fr.to.z = pd.z; // sit in the middle of its pad again
+          }
+        }
+        recycleProps(b.props, -4, () => { const pd = pads[Math.floor(Math.random() * pads.length)]; return new THREE.Vector3(pd.x, 3, pd.z); });
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// ---------------- 30. Airlock (a space station room that opens to space) ----------------
+
+const airlock: ArenaDef = {
+  id: 'airlock', name: 'Airlock', hazard: 'A space station: when the airlock opens, everything gets sucked out into space. Grab a pole or a rail and hold on!',
+  sky: [0x05030f, 0x1a1040, 0x0a0820],
+  gravity: -14,
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const W = 24, D = 14, H = 5, DOOR = 4.4;
+    const floorTex = patternTexture('#9aa3ad', '#8a939d', 8, 0.02, 'tiles'); floorTex.repeat.set(5, 3);
+    b.box(0, -0.5, 0, W, 1, D, toyMaterial(0xffffff, { map: floorTex, metalness: 0.5, roughness: 0.4 }), { square: true });
+    const wall = toyMaterial(0xdfe5ec, { metalness: 0.3, roughness: 0.45 });
+    b.box(0, H / 2, -D / 2 - 0.25, W + 1, H, 0.5, wall);
+    b.box(-W / 2 - 0.25, H / 2, 0, 0.5, H, D + 1, wall);
+    // The right wall has the airlock in the middle.
+    const side = (D - DOOR) / 2;
+    b.box(W / 2 + 0.25, H / 2, -(DOOR / 2 + side / 2), 0.5, H, side, wall);
+    b.box(W / 2 + 0.25, H / 2, DOOR / 2 + side / 2, 0.5, H, side, wall);
+    b.box(0, 0.45, D / 2 + 0.25, W + 1, 0.9, 0.5, toyMaterial(0x30343c), { outline: true });
+    b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cuboid(W / 2 + 0.5, 4, 0.25).setTranslation(0, 4, D / 2 + 0.25).setCollisionGroups(worldGroups()), physics.ground));
+    // Windows with stars, a hazard-striped door frame and a flashing light.
+    const stars = canvasTex(256, 128, (g) => { g.fillStyle = '#05030f'; g.fillRect(0, 0, 256, 128); for (let i = 0; i < 90; i++) { g.fillStyle = '#fff'; g.globalAlpha = Math.random(); g.fillRect(Math.random() * 256, Math.random() * 128, 2, 2); } g.globalAlpha = 1; g.fillStyle = '#4dabf7'; g.beginPath(); g.arc(200, 90, 30, 0, Math.PI * 2); g.fill(); });
+    for (const x of [-7, 0, 7]) { const win = new THREE.Mesh(new THREE.PlaneGeometry(4.5, 2.2), new THREE.MeshBasicMaterial({ map: stars })); win.position.set(x, 2.8, -D / 2 + 0.01); b.add(win); }
+    const stripe = canvasTex(128, 16, (g) => { for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#1a1426' : '#ffd23f'; g.fillRect(i * 16, 0, 16, 16); } });
+    stripe.wrapS = THREE.RepeatWrapping; stripe.repeat.set(3, 1);
+    b.box(W / 2 - 0.05, H - 0.2, 0, 0.2, 0.4, DOOR + 0.4, toyMaterial(0xffffff, { map: stripe }), { collide: false });
+    b.box(W / 2 - 1.2, 0.02, 0, 2.2, 0.04, DOOR, toyMaterial(0xffffff, { map: stripe }), { collide: false });
+    const lampMat = new THREE.MeshBasicMaterial({ color: 0x551111 });
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.35, 14, 10), lampMat); lamp.position.set(W / 2 - 0.3, H - 0.7, -DOOR / 2 - 0.6); b.add(lamp);
+    // Poles to hold on to, and a rail along the back wall.
+    const metal = toyMaterial(0xffd23f, { metalness: 0.6, roughness: 0.3 });
+    for (const [x, z] of [[-7, -3], [-7, 3], [-1, 0], [4, -4], [4, 4], [8.5, 0]]) { const pole = b.cylinder(x, 1.6, z, 0.14, 3.2, metal, 14); withOutline(pole, 0.02); }
+    b.box(0, 1.3, -D / 2 + 0.15, W - 2, 0.15, 0.15, metal);
+    // The door: slides up into the ceiling when the airlock opens.
+    const door = new THREE.Mesh(new RoundedBoxGeometry(0.4, H, DOOR, 2, 0.08), toyMaterial(0x8a939d, { metalness: 0.6, roughness: 0.35 }));
+    door.position.set(W / 2 + 0.25, H / 2, 0);
+    const drb = b.kinematic(door, RAPIER.ColliderDesc.cuboid(0.2, H / 2, DOOR / 2));
+    // Space outside, past the door: stars and a planet.
+    for (let i = 0; i < 200; i++) { const st = new THREE.Mesh(new THREE.SphereGeometry(0.08 + Math.random() * 0.1, 6, 4), new THREE.MeshBasicMaterial({ color: 0xffffff })); const a = Math.random() * Math.PI * 2, e = Math.random() * Math.PI - Math.PI / 2; st.position.set(Math.cos(a) * Math.cos(e) * 70, Math.sin(e) * 70, Math.sin(a) * Math.cos(e) * 70); b.add(st); }
+    const planet = new THREE.Mesh(new THREE.SphereGeometry(14, 32, 24), toyMaterial(0x4dabf7, { roughness: 0.6 })); planet.position.set(50, -20, -40); b.add(planet);
+    b.crate(-4, 0.5, 2); b.crate(2, 0.5, -3, 0.6); b.barrel(-9, 0.6, -4, 0xd6372e); b.ball(0, 0.6, 3, 0xffd23f);
+    const CYCLE = 17, WARN_AT = 11, OPEN_AT = 13.5, CLOSE_AT = 16.5;
+    const lock = { phase: 0, warned: false, lift: 0 };
+    const DOOR_POS = new THREE.Vector3(W / 2 + 0.5, 1, 0);
+    const open = () => lock.phase >= OPEN_AT && lock.phase < CLOSE_AT;
+    return {
+      state: { lock },
+      movers: [door],
+      id: 'airlock', name: 'Airlock', killY: -6, center: new THREE.Vector3(-2, 0, 0), props: b.props, indoor: true,
+      spawns: ringSpawns(15, 4.5, 0.1, -3, 0),
+      // While the airlock is about to open (or open), the door counts as a deadly edge, farther out the closer it is.
+      edgeDist: (p) => {
+        const d = Math.min(W / 2 - p.x + 0.2, 99);
+        return lock.phase >= WARN_AT && lock.phase < CLOSE_AT ? Math.min(d, Math.hypot(p.x - DOOR_POS.x, p.z) - 9) : Math.max(1.5, d);
+      },
+      outMsg: (v, by) => (by ? `${by} sent ${v} out the airlock!` : `${v} got sucked out into space!`),
+      netState: () => [lock.phase],
+      applyNetState: (a) => { lock.phase = a[0] ?? 0; },
+      update(dt, t, fighters, fx) {
+        lampMat.color.setHex(lock.phase >= WARN_AT && lock.phase < CLOSE_AT && Math.sin(t * 14) > 0 ? 0xff2222 : 0x551111);
+        if (!fighters.length) return; // online players: the door is a mover, the phase comes in netState
+        const before = lock.phase;
+        lock.phase = (lock.phase + dt) % CYCLE;
+        if (before < WARN_AT && lock.phase >= WARN_AT) { fx.announce('⚠️ Airlock opening! Hold on to something!'); fx.sound('horn'); }
+        if (before < OPEN_AT && lock.phase >= OPEN_AT) { fx.sound('whoosh'); fx.shake(0.4); }
+        // The door slides up while it's open.
+        const want = open() ? H + 0.2 : 0;
+        lock.lift += THREE.MathUtils.clamp(want - lock.lift, -dt * 6, dt * 10);
+        door.position.y = H / 2 + lock.lift; drb.setNextKinematicTranslation({ x: door.position.x, y: door.position.y, z: 0 });
+        if (open()) {
+          // Suction toward the open door: strong near it, weaker across the room. Holding a pole or rail keeps you in.
+          pushZone(fighters, b.props, (p) => Math.max(0, 1 - Math.hypot(p.x - DOOR_POS.x, p.z) / 28), (p) => {
+            const to = DOOR_POS.clone().sub(p); to.y = to.y * 0.3; return to.normalize().multiplyScalar(26);
+          }, dt);
+        }
+        // Out past the door: gone into space.
+        for (const f of fighters) if (f.alive && !f.removed && f.pos().x > W / 2 + 1.5) fx.eliminate(f, 'space');
+        for (const pr of b.props) { const q = pr.rb.translation(); if (q.x > W / 2 + 6) { pr.rb.setTranslation({ x: -6 + Math.random() * 6, y: 2, z: (Math.random() - 0.5) * 6 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); } }
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// ---------------- 31. Domino Table (giant dominoes toppling across a table) ----------------
+
+const dominoes: ArenaDef = {
+  id: 'dominoes', name: 'Domino Table', hazard: 'Giant dominoes snake across the table: a rolling marble starts the chain, and a falling domino flattens you',
+  sky: [0xffe7c7, 0xfff8ee, 0xf6e3cc],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const W = 24, D = 16;
+    const wood = patternTexture('#8a5a34', '#7a4e2d', 6, 0.04, 'planks'); wood.repeat.set(4, 3);
+    b.box(0, -0.5, 0, W, 1, D, toyMaterial(0xffffff, { map: wood, roughness: 0.5, clearcoat: 0.5 }), { square: true });
+    const felt = new THREE.Mesh(new THREE.PlaneGeometry(W - 3, D - 3), toyMaterial(0x2f7d4f, { roughness: 0.95, clearcoat: 0 })); felt.rotation.x = -Math.PI / 2; felt.position.y = 0.01; b.add(felt);
+    // The room far below and around (no landing: off the table is out).
+    const rug = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), toyMaterial(0x9b3b3b, { roughness: 1, clearcoat: 0 })); rug.rotation.x = -Math.PI / 2; rug.position.y = -12; b.add(rug);
+    for (const [x, z] of [[-W / 2 + 1, -D / 2 + 1], [W / 2 - 1, -D / 2 + 1], [-W / 2 + 1, D / 2 - 1], [W / 2 - 1, D / 2 - 1]]) b.box(x, -6.5, z, 1.2, 11, 1.2, toyMaterial(0x6b4a2a), { collide: false });
+    // The dominoes: white with black pips, standing in an S down the table.
+    const dMat = toyMaterial(0xfafafa, { roughness: 0.3, clearcoat: 0.8 });
+    const pipTex = canvasTex(64, 128, (g) => { g.fillStyle = '#fafafa'; g.fillRect(0, 0, 64, 128); g.fillStyle = '#1a1426'; g.fillRect(4, 62, 56, 4); for (const [x, y] of [[20, 20], [44, 44], [32, 32], [20, 84], [44, 108]]) { g.beginPath(); g.arc(x, y, 7, 0, Math.PI * 2); g.fill(); } });
+    const faceMat = toyMaterial(0xffffff, { map: pipTex, roughness: 0.3, clearcoat: 0.8 });
+    const DW = 1.5, DH = 2.6, DT = 0.45;
+    const spots: { x: number; z: number; yaw: number }[] = [];
+    const path = (u: number) => new THREE.Vector3(-9 + u * 18, 0, Math.sin(u * Math.PI * 2) * 4.2);
+    const N = 17;
+    for (let i = 0; i < N; i++) {
+      const u = i / (N - 1), p = path(u), q = path(Math.min(1, u + 0.01)).sub(path(Math.max(0, u - 0.01)));
+      spots.push({ x: p.x, z: p.z, yaw: Math.atan2(-q.z, q.x) });
+    }
+    const pieces = spots.map((sp) => {
+      const pr = b.block(sp.x, DH / 2, sp.z, DT, DH, DW, [faceMat, faceMat, dMat, dMat, dMat, dMat] as unknown as THREE.Material, 7); // pips on the two big faces (±x)
+      return { pr, sp };
+    });
+    const marble = b.sphere(-11, 0.75, path(0).z, 0.7, toyMaterial(0x4dabf7, { roughness: 0.1, clearcoat: 1, transmission: 0 }), 10, 0.2);
+    const reset = (all: boolean) => {
+      for (const { pr, sp } of pieces) {
+        // Don't drop a domino back on top of someone standing on its spot.
+        const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), sp.yaw);
+        pr.rb.setTranslation({ x: sp.x, y: DH / 2 + 0.02, z: sp.z }, true); pr.rb.setRotation(q, true);
+        pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); pr.rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      }
+      if (all) { marble.rb.setTranslation({ x: -11, y: 0.75, z: path(0).z }, true); marble.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); }
+    };
+    reset(true);
+    const run = { timer: 4, n: 0, rolled: false, hitCd: new Map<number, number>() };
+    return {
+      state: { run },
+      id: 'dominoes', name: 'Domino Table', killY: -6, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: ringSpawns(30, 6.2, 0.1).filter((p) => spots.every((sp) => Math.hypot(p.x - sp.x, p.z - sp.z) > 1.6)).slice(0, 15),
+      edgeDist: (p) => rectEdgeDist(p, [{ x: 0, z: 0, w: W, d: D }]),
+      outMsg: (v, by) => (by ? `${by} knocked ${v} off the table!` : `${v} fell off the table!`),
+      update(dt, t, fighters, fx) {
+        if (!fighters.length) return; // online players: dominoes and marble are props (sent every snapshot)
+        // Roll the marble into the first domino, then stand them all up again every 22 s.
+        run.timer -= dt;
+        if (!run.rolled && run.timer <= 0) { run.rolled = true; marble.rb.setLinvel({ x: 9, y: 0, z: 0 }, true); fx.announce('🁢 Here comes the marble!'); fx.sound('whoosh'); }
+        if (run.rolled && run.timer <= -18) {
+          const blocked = fighters.some((f) => f.alive && !f.removed && spots.some((sp) => Math.hypot(f.pos().x - sp.x, f.pos().z - sp.z) < 1.4));
+          if (!blocked || run.timer <= -24) { reset(true); run.rolled = false; run.n++; run.timer = 3; fx.feed('🁢 The dominoes are back up!'); }
+        }
+        // A domino falling over onto someone knocks them out.
+        const alive = fighters.filter((f) => f.alive && !f.removed);
+        for (const { pr } of pieces) {
+          const w = pr.rb.angvel(), spin = Math.hypot(w.x, w.z);
+          if (spin < 1.6) continue;
+          const q = pr.rb.translation(), c = new THREE.Vector3(q.x, q.y, q.z);
+          if (c.y > DH / 2 - 0.1) continue; // still mostly upright
+          for (const f of alive) {
+            if ((run.hitCd.get(f.id) ?? 0) > t) continue;
+            const p = f.pos();
+            if (Math.hypot(p.x - c.x, p.z - c.z) < 1.3 && p.y < c.y + 1.2) {
+              run.hitCd.set(f.id, t + 2);
+              if (!f.isKO()) f.knockOut(2);
+              fx.sound('crush'); fx.shake(0.25);
+              fx.feed(`🁢 ${f.name} got flattened by a domino!`);
+            }
+          }
+        }
+        // Dominoes or the marble off the table come back on it.
+        recycleProps(b.props, -8, () => new THREE.Vector3((Math.random() - 0.5) * 6, 3, (Math.random() - 0.5) * 4));
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, highway, spleef, cheese, nest, junk, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring, vinyl, seesaw, clawgame, pinball, bouncy, kitchen, rink, wrecking, balloons, pond, airlock, dominoes];

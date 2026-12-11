@@ -19,7 +19,7 @@ export function makeCode() {
 }
 
 // Inputs are packed small: [localIndex, moveX, moveY, buttonBits].
-const BITS: (keyof FighterInput)[] = ['jump', 'sprint', 'lift', 'armL', 'armR', 'headbutt', 'kick', 'duck', 'slam'];
+const BITS: (keyof FighterInput)[] = ['jump', 'sprint', 'lift', 'armL', 'armR', 'headbutt', 'kick', 'duck', 'slam', 'throw'];
 export function packInput(i: number, inp: FighterInput): number[] {
   let b = 0;
   BITS.forEach((k, n) => { if (inp[k]) b |= 1 << n; });

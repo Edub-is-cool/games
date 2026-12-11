@@ -57,7 +57,7 @@ export class Bot {
     inp.jump = false; inp.headbutt = false; inp.kick = false; inp.duck = false; inp.slam = false;
     if (!f.alive) return;
     // Forget a target that's out of the round (its physics bodies may already be gone).
-    if (this.target && (!this.target.alive || this.target.removed)) this.target = null;
+    if (this.target && (!this.target.alive || this.target.removed || arena.ignore?.(this.target))) this.target = null; // or one the map has taken (Prize Grab's claw)
     const me = f.pos();
 
     // Being held: grab the holder with one hand and punch / headbutt them until they're knocked out.
@@ -123,7 +123,7 @@ export class Bot {
     }
 
     // Someone knocked out close by? That's the moment to grab them: no stunts or hanging back now.
-    const koNear = fighters.some((o) => o !== f && o.alive && !o.removed && o.team !== f.team && o.isKO() && o.pos().distanceTo(me) < 5);
+    const koNear = fighters.some((o) => o !== f && o.alive && !o.removed && o.team !== f.team && o.isKO() && !arena.ignore?.(o) && o.pos().distanceTo(me) < 5);
     if (koNear) { this.antic = 'none'; this.pauseT = 0; if (!this.target?.isKO()) this.think = Math.min(this.think, 0.1); } // and notice them right away
     // Dumb, risky stunts now and then (more often on lower difficulties).
     else if (this.antics(dt, fighters, arena, T.dumb)) return;
@@ -133,7 +133,7 @@ export class Bot {
     this.think -= dt;
     if (this.think <= 0) {
       this.think = (T.react / this.boost) * (0.7 + Math.random() * 0.6);
-      this.pickTarget(fighters);
+      this.pickTarget(fighters, arena);
     }
     // Sometimes stop and hang back for a moment instead of attacking nonstop.
     this.pauseT -= dt;
@@ -395,11 +395,11 @@ export class Bot {
     f.throwPower = base.throwPower * b;
   }
 
-  private pickTarget(fighters: Fighter[]) {
+  private pickTarget(fighters: Fighter[], arena: ArenaInstance) {
     const me = this.f.pos();
     let best: Fighter | null = null, bestScore = Infinity;
     // Bots prefer people a lot, but a bot right next to them (or one that just hit them) gets a fight too.
-    const enemies = fighters.filter((o) => o !== this.f && o.alive && !o.removed && o.team !== this.f.team);
+    const enemies = fighters.filter((o) => o !== this.f && o.alive && !o.removed && o.team !== this.f.team && !arena.ignore?.(o));
     for (const o of enemies) {
       const dist = o.pos().distanceTo(me);
       let score = dist;

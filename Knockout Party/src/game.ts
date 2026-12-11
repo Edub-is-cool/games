@@ -366,7 +366,7 @@ export class Match {
           }
         }
       }
-      if (frozen) { f.input.moveX = 0; f.input.moveY = 0; f.input.armL = f.input.armR = false; f.input.jump = false; f.input.headbutt = f.input.kick = f.input.slam = false; }
+      if (frozen) { f.input.moveX = 0; f.input.moveY = 0; f.input.armL = f.input.armR = false; f.input.jump = false; f.input.headbutt = f.input.kick = f.input.slam = f.input.throw = false; }
     }
 
     // Fixed-step physics.

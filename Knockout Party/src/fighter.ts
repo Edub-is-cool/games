@@ -72,6 +72,7 @@ interface Arm {
   joint: RAPIER.ImpulseJoint | null;
   grabbed: RAPIER.RigidBody | null;
   grabCd: number;
+  noGrab: boolean; // just threw with the throw button: no grabbing again until this arm's button is let go
 }
 
 let nextId = 0;
@@ -127,6 +128,7 @@ export class Fighter {
   kickT = 0; kickCd = 0; kickHits = new Set<number>();
   slamPhase = 0; slamT = 0; slamCd = 0; slamHits = new Set<number>(); slamMomentum = 0; // phase: 0 none, 1 hop, 2 dive, 3 getting up
   grounded = false;
+  private prevThrow = false;
   phase = 0;
   grabbedBy = 0;
   superHeadbutt = false; // easter egg
@@ -230,7 +232,7 @@ export class Fighter {
     join(this.body, lR, P.leg.hx, P.leg.hy, 0, P.leg.top);
 
     for (const [part, side] of [[aL, -1], [aR, 1]] as [Part, number][]) {
-      this.arms.push({ side, part, held: false, holdT: 0, punchT: 0, hitIds: new Set(), spam: false, joint: null, grabbed: null, grabCd: 0 });
+      this.arms.push({ side, part, held: false, holdT: 0, punchT: 0, hitIds: new Set(), spam: false, joint: null, grabbed: null, grabCd: 0, noGrab: false });
     }
   }
 
@@ -564,6 +566,13 @@ export class Fighter {
 
     // --- arms: tap = punch, hold = reach and grab ---
     const chest = p.clone().addScaledVector(up, 0.18 * s);
+    // Throw button (D-pad up, user request): let go of whatever you're holding and throw it, even with the arm
+    // buttons still held (they don't grab again until they're let go).
+    const throwNow = inp.throw && !this.prevThrow;
+    this.prevThrow = inp.throw;
+    if (throwNow && !ko && strength > 0 && this.holdingAnything()) {
+      for (const a of this.arms) if (a.joint) { this.release(a, true); a.noGrab = true; }
+    }
     for (const a of this.arms) {
       // The fighter faces +z, so the arm on the -x side (side -1) is its RIGHT hand: R moves it, L the other one
       // (they were the wrong way round).
@@ -577,6 +586,7 @@ export class Fighter {
         this.sincePunch = 0;
       }
       if (pressed) a.holdT += dt;
+      else a.noGrab = false;
       if (!pressed && was) this.release(a, inp.lift && strength > 0);
       a.punchT -= dt;
 
@@ -618,7 +628,7 @@ export class Fighter {
 
       // Grab whatever the hand touches.
       // Grip has to come back past 30 before you can grab again (no dangling forever at almost no grip).
-      if (pressed && !a.joint && a.holdT > 0.08 && a.grabCd <= 0 && strength > 0 && this.grip > (this.holdingAnything() ? 0 : 30)) this.tryGrab(a, hand);
+      if (pressed && !a.noGrab && !a.joint && a.holdT > 0.08 && a.grabCd <= 0 && strength > 0 && this.grip > (this.holdingAnything() ? 0 : 30)) this.tryGrab(a, hand);
 
     }
 
@@ -752,7 +762,10 @@ export class Fighter {
     this.sinceHit = 0;
     this.staggerT = 0.28;
     if (this.koT > 0) { this.koT = Math.min(this.koT + 0.4, 5); return false; }
-    this.daze += amount / this.toughness;
+    // Worn down: each knockout this round makes the next one a little easier (user request). Barely noticeable at
+    // first, then more and more: ×1.03 after 1, ×1.15 after 3, ×1.35 after 5, ×1.8 after 8, at most ×2.5.
+    const worn = Math.min(2.5, 1 + 0.02 * this.koCount + 0.01 * this.koCount * this.koCount);
+    this.daze += (amount * worn) / this.toughness;
     if (this.daze >= 100) { this.knockOut(3.6); return true; }
     return false;
   }

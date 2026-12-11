@@ -276,7 +276,7 @@ export class UI {
     if ((this.net || this.client) && !this.el('chat').classList.contains('hidden')) {
       for (const d of devs) {
         if (!d.layout) continue;
-        const q = d.dpad.up ? 'GG!' : d.dpad.right ? 'Nice one!' : d.dpad.left ? 'Ha ha!' : '';
+        const q = d.dpad.up && this.screen === 'results' ? 'GG!' : d.dpad.right ? 'Nice one!' : d.dpad.left ? 'Ha ha!' : ''; // up is throw in matches
         if (q && (this.screen === 'game' || this.screen === 'results')) this.sendChat(q);
       }
     }
@@ -981,6 +981,7 @@ export class UI {
       ['Right arm: punch / grab', `${n.armR} (tap / hold)`, `${k1('armR')} or right mouse`, k2('armR')],
       ["Lift (what you're holding)", `Hold ${n.lift}`, k1('lift'), k2('lift')],
       ['Throw', `Hold ${n.lift}, then let go of the arms`, `Hold ${k1('lift')}, let go`, `Hold ${k2('lift')}, let go`],
+      ['Throw (while holding something)', 'D-pad up', k1('throw'), k2('throw')],
       ['Headbutt', n.headbutt, k1('headbutt'), k2('headbutt')],
       ['Kick', n.kick, k1('kick'), k2('kick')],
       ['Body slam (run into it to hit harder)', 'D-pad down', k1('slam'), k2('slam')],
@@ -1299,7 +1300,7 @@ export class UI {
       const d: number[][] = [];
       for (const [id, i] of this.clientLocal) {
         const dev = devs.find((x) => x.id === id);
-        if (dev) d.push(packInput(i, this.netPaused ? { moveX: 0, moveY: 0, jump: false, sprint: false, lift: false, armL: false, armR: false, headbutt: false, kick: false, duck: false, slam: false } : dev.input));
+        if (dev) d.push(packInput(i, this.netPaused ? { moveX: 0, moveY: 0, jump: false, sprint: false, lift: false, armL: false, armR: false, headbutt: false, kick: false, duck: false, slam: false, throw: false } : dev.input));
       }
       if (d.length) c.send({ t: 'in', d });
       for (const dev of devs) {

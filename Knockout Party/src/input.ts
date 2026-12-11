@@ -23,6 +23,7 @@ export interface FighterInput {
   kick: boolean;
   duck: boolean;
   slam: boolean; // body slam (D-pad down)
+  throw: boolean; // throw what you're holding (D-pad up; user request)
 }
 
 export interface MenuInput {
@@ -32,7 +33,7 @@ export interface MenuInput {
 }
 
 export function emptyInput(): FighterInput {
-  return { moveX: 0, moveY: 0, jump: false, sprint: false, lift: false, armL: false, armR: false, headbutt: false, kick: false, duck: false, slam: false };
+  return { moveX: 0, moveY: 0, jump: false, sprint: false, lift: false, armL: false, armR: false, headbutt: false, kick: false, duck: false, slam: false, throw: false };
 }
 
 export interface Device {
@@ -199,14 +200,14 @@ function padLabel(name: string) {
 // Keyboard layouts. kb1 = WASD side (mouse buttons also work as arms), kb2 = arrows side.
 // These are the defaults; players can change them in Settings (saved in localStorage `kp-keys`).
 export type KbId = 'kb1' | 'kb2';
-export type KeyAction = 'up' | 'down' | 'left' | 'right' | 'jump' | 'sprint' | 'lift' | 'armL' | 'armR' | 'headbutt' | 'kick' | 'slam' | 'duck' | 'names' | 'pause';
+export type KeyAction = 'up' | 'down' | 'left' | 'right' | 'jump' | 'sprint' | 'lift' | 'armL' | 'armR' | 'headbutt' | 'kick' | 'slam' | 'throw' | 'duck' | 'names' | 'pause';
 export const KEY_ACTIONS: [KeyAction, string][] = [['up', 'Move up'], ['down', 'Move down'], ['left', 'Move left'], ['right', 'Move right'], ['jump', 'Jump / climb'], ['sprint', 'Sprint'],
-  ['armL', 'Left arm'], ['armR', 'Right arm'], ['lift', 'Lift'], ['headbutt', 'Headbutt'], ['kick', 'Kick'], ['slam', 'Body slam'], ['duck', 'Lie down'], ['names', 'Show names'], ['pause', 'Pause']];
+  ['armL', 'Left arm'], ['armR', 'Right arm'], ['lift', 'Lift'], ['headbutt', 'Headbutt'], ['kick', 'Kick'], ['slam', 'Body slam'], ['throw', 'Throw'], ['duck', 'Lie down'], ['names', 'Show names'], ['pause', 'Pause']];
 const KB: Record<KbId, Record<KeyAction, string>> = {
   kb1: { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', jump: 'Space', sprint: 'ShiftLeft', lift: 'KeyR',
-    armL: 'KeyQ', armR: 'KeyE', headbutt: 'KeyF', kick: 'KeyC', slam: 'KeyV', duck: 'ControlLeft', names: 'Tab', pause: 'Escape' },
+    armL: 'KeyQ', armR: 'KeyE', headbutt: 'KeyF', kick: 'KeyC', slam: 'KeyV', throw: 'KeyG', duck: 'ControlLeft', names: 'Tab', pause: 'Escape' },
   kb2: { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', jump: 'Slash', sprint: 'ShiftRight', lift: 'KeyP',
-    armL: 'Comma', armR: 'Period', headbutt: 'KeyL', kick: 'KeyK', slam: 'Semicolon', duck: 'ControlRight', names: 'Quote', pause: 'Backspace' },
+    armL: 'Comma', armR: 'Period', headbutt: 'KeyL', kick: 'KeyK', slam: 'Semicolon', throw: 'BracketRight', duck: 'ControlRight', names: 'Quote', pause: 'Backspace' },
 };
 // Menus always use the default keys, so changing your keys can never lock you out of them.
 const MENU_KB = {
@@ -254,7 +255,7 @@ function pollKeyboard(id: KbId) {
   i.jump = k(m.jump); i.sprint = k(m.sprint) || k(m.jump); i.lift = k(m.lift); // hold jump to sprint too
   i.armL = k(m.armL) || (id === 'kb1' && (mouse.left || mouse.tapL));
   i.armR = k(m.armR) || (id === 'kb1' && (mouse.right || mouse.tapR));
-  i.headbutt = k(m.headbutt); i.kick = k(m.kick); i.duck = k(m.duck); i.slam = k(m.slam);
+  i.headbutt = k(m.headbutt); i.kick = k(m.kick); i.duck = k(m.duck); i.slam = k(m.slam); i.throw = k(m.throw);
   d.names = k(m.names);
   const now: Record<string, boolean> = {
     up: k(def.up), down: k(def.down), left: k(def.left), right: k(def.right),
@@ -314,6 +315,7 @@ function pollPads() {
     i.armL = b(M.armL); i.armR = b(M.armR); i.kick = b(M.kick) || bv(M.kick) > 0.4; i.duck = b(M.lie) || b(M.duck);
     // Body slam: D-pad down, unless it's set to a button (or the D-pad moves you: then it's the select button).
     i.slam = M.slam >= 0 ? b(M.slam) : noStick ? b(M.select) : pad.down;
+    i.throw = !noStick && pad.up; // D-pad up: throw what you're holding (user request)
     d.names = b(M.names) || bv(M.names) > 0.4;
     const pp = prevPad.get(id) ?? { up: false, down: false, left: false, right: false };
     const pe = { up: pad.up && !pp.up, down: pad.down && !pp.down, left: pad.left && !pp.left, right: pad.right && !pp.right };

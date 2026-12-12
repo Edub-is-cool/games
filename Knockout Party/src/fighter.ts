@@ -142,7 +142,8 @@ export class Fighter {
   waterT = 0;       // seconds spent in the water (swim, then drown)
   swimming = false; // set by ocean arenas each step
   liftedT = 0;
-  speedMul = 1;     // set by the match (Capture the Flag: carrying a flag slows you a little)
+  speedMul = 1;
+  launchedT = 0;    // flying from a launcher (Moon Crater's jump pads): no walk control braking you in mid-air     // set by the match (Capture the Flag: carrying a flag slows you a little)
   lastHitBy: Fighter | null = null;
   totalMass = 0;
   private visual!: Visual;
@@ -330,7 +331,7 @@ export class Fighter {
     const rb = this.body.rb;
 
     this.sinceHit += dt;
-    this.jumpCd -= dt; this.headbuttCd -= dt; this.kickCd -= dt; this.slamCd -= dt; this.climbT -= dt; this.sincePunch += dt; this.fallSafeT -= dt; this.caughtT -= dt;
+    this.jumpCd -= dt; this.headbuttCd -= dt; this.kickCd -= dt; this.slamCd -= dt; this.climbT -= dt; this.sincePunch += dt; this.fallSafeT -= dt; this.caughtT -= dt; this.launchedT -= dt;
     this.staggerT -= dt; this.liftedT -= dt;
     if (this.koT > 0) {
       this.koT -= dt;
@@ -405,7 +406,7 @@ export class Fighter {
     if (moving) this.facing.copy(move).normalize();
     const carrying = this.isHolding() ? 0.8 : 1;
     const speed = (lying ? 1.0 : inp.sprint ? 4.3 : 3.0) * Math.sqrt(s) * KIND_STATS[this.kind].speed * carrying * this.speedMul * (this.hbT >= HB_WIND + HB_STRIKE ? 0.45 : 1);
-    if (strength > 0 && !slamming) {
+    if (strength > 0 && !slamming && this.launchedT <= 0) {
       const want = moving ? move.clone().multiplyScalar(speed) : new THREE.Vector3();
       // Standing on something that moves by itself (a truck, a raft): move along with it.
       const under = hit && toi < standH + 0.45 * s ? hit.collider.parent() : null;

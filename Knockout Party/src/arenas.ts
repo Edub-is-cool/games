@@ -24,7 +24,7 @@ export interface ArenaInstance {
   floorY?: number;    // height of the main floor (the boxing ring is raised)
   camMinY?: number; // lowest the camera follows the action (default -2; Snow Spleef's bottom floor is lower)
   cameraDir?: THREE.Vector3; // which way the camera looks from (default: from the front, above)
-  waypoint?(from: THREE.Vector3, to: THREE.Vector3): THREE.Vector3 | null; // a spot to walk to first (The Recycler's bridges)
+  waypoint?(from: THREE.Vector3, to: THREE.Vector3, who?: number): THREE.Vector3 | null; // a spot to walk to first (The Recycler's bridges); `who` = the bot's fighter id (Sky Bridges gives each bot its own route)
   ignore?(f: Fighter): boolean; // fighters the map has taken (in Prize Grab's claw): bots leave them alone
   bases?: THREE.Vector3[]; // Capture the Flag: where the Red and Blue flags stand (else the match picks two far-apart spots)
   slippery?: number; // ground grip for walking (Ice Rink: 0.18); default 1
@@ -6313,6 +6313,24 @@ const ctfIslands: ArenaDef = {
       spawns: [...ctfSpawns([[13.5, 0.1, -2.5], [13.5, 0.1, 2.5], [11, 0.1, -3.5], [11, 0.1, 3.5], [10, 0.1, 0], [15, 0.1, 0], [12, 0.1, -1.5]]), new THREE.Vector3(0, 0.1, -1.5)],
       edgeDist: (p) => Math.max(...islands.map((is) => is.r - 0.2 - Math.hypot(p.x - is.x, p.z - is.z))),
       outMsg: (v, by) => (by ? `${by} knocked ${v} into the sea!` : `${v} fell in the sea!`),
+      // Rock to rock (user report: bots wouldn't hop the stones, because the straight line to the flag crosses open
+      // sea): find which islands are a jump apart, and head for the next one on the shortest hop route.
+      waypoint: (from, to) => {
+        const on = (p: THREE.Vector3) => { let best = -1, bd = -Infinity; islands.forEach((is, i) => { const d = is.r - Math.hypot(p.x - is.x, p.z - is.z); if (d > bd) { bd = d; best = i; } }); return best; };
+        const a = on(from), z = on(to);
+        if (a < 0 || z < 0 || a === z) return null;
+        const prev = new Array(islands.length).fill(-1), seen = new Set([a]), queue = [a];
+        while (queue.length) {
+          const i = queue.shift()!;
+          if (i === z) break;
+          islands.forEach((is, j) => { if (!seen.has(j) && Math.hypot(is.x - islands[i].x, is.z - islands[i].z) - is.r - islands[i].r < 2.0) { seen.add(j); prev[j] = i; queue.push(j); } });
+        }
+        if (!seen.has(z)) return null;
+        let step = z; while (prev[step] !== a && prev[step] >= 0) step = prev[step];
+        // Aim a little past the near edge of the next rock, toward its middle.
+        const nx = islands[step];
+        return new THREE.Vector3(nx.x, 0, nx.z);
+      },
       update() {},
       dispose: () => b.dispose(),
     };
@@ -6401,6 +6419,20 @@ const ctfSky: ArenaDef = {
       spawns: [...ctfSpawns([[13.5, 0.1, -3], [13.5, 0.1, 3], [10.5, 0.1, -3.5], [10.5, 0.1, 3.5], [11, 0.1, 0], [14.5, 0.1, 0], [9.5, 0.1, -1.5]]), new THREE.Vector3(0, 0.1, 1.5)],
       edgeDist: (p) => rectEdgeDist(p, parts),
       outMsg: (v, by) => (by ? `${by} knocked ${v} off into the sky!` : `${v} fell off into the sky!`),
+      // Three routes across (user report: bots all took the middle one): each bot has its own lane (by its id), gets on
+      // it at its own platform's edge, walks it to the far side, then heads where it's going.
+      waypoint: (from, to, who) => {
+        const sideFrom = from.x < -8.6 ? -1 : from.x > 8.6 ? 1 : 0, sideTo = to.x < 0 ? -1 : 1;
+        if (sideFrom === sideTo) return null;
+        const lanes = [-4.2, 0, 4.2];
+        if (sideFrom === 0) {
+          // Already out on a route: keep to whichever we're on, to the far end.
+          const lz = lanes.reduce((a, c) => (Math.abs(from.z - c) < Math.abs(from.z - a) ? c : a));
+          return Math.abs(from.x) > 2.4 || lz !== 0 ? new THREE.Vector3(sideTo * 9.4, 0, lz) : new THREE.Vector3(sideTo * 9.4, 0, 0);
+        }
+        const lz = lanes[((who ?? 0) % 3 + 3) % 3];
+        return Math.abs(from.z - lz) > 0.5 ? new THREE.Vector3(sideFrom * 9.2, 0, lz) : new THREE.Vector3(sideTo * 9.4, 0, lz);
+      },
       update(dt, t, fighters, fx) {
         if (!fighters.length) return; // online players: the socks are movers
         wind.timer -= dt;
@@ -6443,7 +6475,14 @@ const ctfFactory: ArenaDef = {
       b.box(sx * (W / 2 - 5), 0.15, 0, 1, 0.3, 3, toyMaterial(0x6a7280), { outline: true }); // a step up onto the dock
       b.crate(sx * 3.5, 0.5, -6); b.crate(sx * 3.5, 0.5, 6, 0.7); b.barrel(sx * 9, 0.6, -6, 0xff9f43);
     }
-    const BELT_SPEED = 3.2;
+    const BELT_SPEED = 2.6; // m/s: what you're really carried at (the pattern moves the same speed)
+    // The belt is a real moving surface (a kinematic body with a speed, put back in place every step), like Rush Hour's
+    // trucks: fighters standing on it ride along at its speed (walking adds to it), things on it are carried by friction.
+    // (It used to push with a force, which fought the fighters' own braking and only carried them ~1 m/s.)
+    const beltRb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicVelocityBased().setTranslation(0, 0, -1.4));
+    beltRb.userData = { kind: 'world' } satisfies BodyTag; b.bodies.push(beltRb);
+    physics.world.createCollider(RAPIER.ColliderDesc.cuboid(BELT / 2, 0.05, (D - 2.8) / 2).setTranslation(0, -0.03, 0).setFriction(1.2).setCollisionGroups(worldGroups()), beltRb);
+    beltRb.setLinvel({ x: 0, y: 0, z: BELT_SPEED }, true);
     return {
       bases: [new THREE.Vector3(-(W / 2 - 2.5), 0.6, 0), new THREE.Vector3(W / 2 - 2.5, 0.6, 0)],
       id: 'ctf_factory', name: 'Factory Floor', killY: -5, center: new THREE.Vector3(0, 0, 0), props: b.props, indoor: true,
@@ -6452,9 +6491,11 @@ const ctfFactory: ArenaDef = {
       edgeDist: (p) => Math.min(rectDist(p, PIT), Math.abs(p.x) < BELT / 2 ? 1.2 + (PIT.z - PIT.d / 2 - p.z) * 0.15 : 99),
       outMsg: (v, by) => (by ? `${by} fed ${v} to the factory!` : `${v} rode the belt into the pit!`),
       update(dt, t, fighters) {
-        beltTex.offset.y = -(t * BELT_SPEED) / ((D - 2.8) / 4) % 1;
+        // The pattern moves toward the pit at the belt's own speed (it used to run backwards: user report).
+        beltTex.offset.y = ((t * BELT_SPEED) / ((D - 2.8) / 4)) % 1;
         if (!fighters.length) return;
-        pushZone(fighters, b.props, (p) => (Math.abs(p.x) < BELT / 2 && p.y < 1.4 && p.z < PIT.z ? 1 : 0), (p, v) => new THREE.Vector3(0, 0, (BELT_SPEED - v.z) * 6), dt);
+        // The belt is moving ground: keep it in place (it has a speed, so it carries whatever's on it).
+        beltRb.setTranslation({ x: 0, y: 0, z: -1.4 }, true); beltRb.setLinvel({ x: 0, y: 0, z: BELT_SPEED }, true);
         recycleProps(b.props, -4, () => new THREE.Vector3((Math.random() < 0.5 ? -1 : 1) * 6, 2, (Math.random() - 0.5) * 4));
       },
       dispose: () => b.dispose(),
@@ -6641,7 +6682,7 @@ const ctfPirates: ArenaDef = {
       b.box(cx + side * (SL / 2 - 0.15), DECK_Y + 0.3, 0, 0.3, 0.6, SW, dark, { outline: true });
       for (const sz of [-1, 1]) {
         b.box(cx, DECK_Y + 0.3, sz * (SW / 2 - 0.15), SL, 0.6, 0.3, dark, { outline: true });
-        b.box(cx - side * (SL / 2 - 0.15), DECK_Y + 0.3, sz * (SW / 2 - 0.7), 0.3, 0.6, 1.1, dark, { outline: true });
+        b.box(cx - side * (SL / 2 - 0.15), DECK_Y + 0.3, sz * (SW / 2 - 0.45), 0.3, 0.6, 0.9, dark, { outline: true }); // (leaves a 3 m gap for the gangplank)
       }
       // Mast and a sail in the team color.
       const mast = b.cylinder(cx + side * 1.5, DECK_Y + 3, 0, 0.18, 6, dark, 10);
@@ -6649,9 +6690,10 @@ const ctfPirates: ArenaDef = {
       void mast;
       // The gangplank down to the sandbar.
       const x0 = cx - side * (SL / 2), x1 = side * 5, len = Math.hypot(x0 - x1, DECK_Y), ang = Math.atan2(DECK_Y, Math.abs(x0 - x1));
-      const plank = new THREE.Mesh(new THREE.BoxGeometry(len, 0.2, 2.0), wood); plank.position.set((x0 + x1) / 2, DECK_Y / 2 - 0.08, 0); plank.rotation.z = -side * ang; withOutline(plank, 0.02); b.add(plank);
-      b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cuboid(len / 2, 0.1, 1.0).setTranslation((x0 + x1) / 2, DECK_Y / 2 - 0.08, 0).setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -side * ang)).setFriction(1).setCollisionGroups(worldGroups()), physics.ground));
-      decks.push({ x: cx, z: 0, w: SL, d: SW }, { x: (x0 + x1) / 2, z: 0, w: Math.abs(x0 - x1), d: 2.0 });
+      const PW = 2.6; // gangplank width (2 m was so narrow that bots kept backing away from its edges: user report)
+      const plank = new THREE.Mesh(new THREE.BoxGeometry(len, 0.2, PW), wood); plank.position.set((x0 + x1) / 2, DECK_Y / 2 - 0.08, 0); plank.rotation.z = -side * ang; withOutline(plank, 0.02); b.add(plank);
+      b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cuboid(len / 2, 0.1, PW / 2).setTranslation((x0 + x1) / 2, DECK_Y / 2 - 0.08, 0).setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -side * ang)).setFriction(1).setCollisionGroups(worldGroups()), physics.ground));
+      decks.push({ x: cx, z: 0, w: SL, d: SW }, { x: (x0 + x1) / 2, z: 0, w: Math.abs(x0 - x1) + 0.4, d: PW });
       b.barrel(cx + side * 2.6, DECK_Y + 0.5, 1.2, 0x6b4a2a);
       bases.push(new THREE.Vector3(cx + side * 0.6, DECK_Y, 0));
     }
@@ -6673,7 +6715,7 @@ const ctfPirates: ArenaDef = {
       id: 'ctf_pirates', name: 'Pirate Cove', killY: -1.6, center: new THREE.Vector3(0, 0, 0), props: b.props,
       spawns: [...ctfSpawns([[SX + 1, DECK_Y + 0.1, -1.4], [SX + 1, DECK_Y + 0.1, 1.4], [SX - 1.5, DECK_Y + 0.1, -1.4], [SX - 1.5, DECK_Y + 0.1, 1.4], [SX + 2.8, DECK_Y + 0.1, -0.6], [3.5, 0.1, -2.4], [3.5, 0.1, 2.4]]), new THREE.Vector3(0, 1.0, 5.2)],
       edgeDist: (p) => {
-        const flooding = tide.phase > WARN - 1 && tide.phase < EBB;
+        const flooding = tide.phase > WARN && tide.phase < EBB - 0.5; // only once the warning's gone (bots used to stay off it far too long)
         return Math.max(rectEdgeDist(p, decks), flooding ? -9 : rectEdgeDist(p, [BAR]), ...rocks.map((r) => r.r - 0.2 - Math.hypot(p.x - r.x, p.z - r.z)));
       },
       outMsg: (v, by) => (by ? `${by} made ${v} walk the plank!` : `${v} got swept out to sea!`),
@@ -6681,7 +6723,7 @@ const ctfPirates: ArenaDef = {
       waypoint: (from, to) => {
         if (!onDeck(to) || onDeck(from)) return null;
         const side = to.x < 0 ? -1 : 1;
-        if (Math.abs(from.z) < 0.8 && side * from.x > 3.8) return null;
+        if (Math.abs(from.z) < 1.0 && side * from.x > 3.8) return null;
         return new THREE.Vector3(side * 4.4, 0, 0);
       },
       netState: () => [tide.phase],
@@ -6708,41 +6750,68 @@ const ctfMoon: ArenaDef = {
   sky: [0x05030f, 0x1a1a3a, 0x0a0a20],
   build(physics, scene) {
     const b = new Builder(physics, scene);
-    const W = 30, D = 16;
-    const CRATER: Rect = { x: 0, z: 0, w: 12, d: 10.6 };
-    floorWithHoles(b, W, D, [CRATER], patternTexture('#b8b8c0', '#a8a8b2', 8, 0.06, 'checker'));
-    b.box(0, -6, 0, W - 0.2, 10, D - 0.2, toyMaterial(0x8a8a94, { roughness: 1, clearcoat: 0 }), { collide: false });
-    const pit = new THREE.Mesh(new THREE.CircleGeometry(6, 32), new THREE.MeshBasicMaterial({ color: 0x14121e })); pit.rotation.x = -Math.PI / 2; pit.position.y = -8; b.add(pit);
+    // Round all over (user request): a round slab of moon with a round crater through the middle; walk all the way
+    // round the crater, or take a jump pad straight across.
+    const R = 14.5, RC = 5.6, SEG = 48; // moon radius, crater radius, collider pieces
+    const moonTex = patternTexture('#b8b8c0', '#a8a8b2', 10, 0.06, 'checker'); moonTex.repeat.set(3, 3);
+    const top = new THREE.Mesh(new THREE.RingGeometry(RC, R, 96, 4), toyMaterial(0xffffff, { map: moonTex, roughness: 1, clearcoat: 0, side: THREE.DoubleSide }));
+    top.rotation.x = -Math.PI / 2; top.receiveShadow = true; b.add(top);
+    const outer = new THREE.Mesh(new THREE.CylinderGeometry(R, R - 2.5, 6, 96, 1, true), toyMaterial(0x8a8a94, { roughness: 1, clearcoat: 0 })); outer.position.y = -3; b.add(outer);
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(RC, RC * 0.85, 7, 64, 1, true), toyMaterial(0x6a6a74, { roughness: 1, clearcoat: 0, side: THREE.BackSide })); wall.position.y = -3.5; b.add(wall);
+    const lip = new THREE.Mesh(new THREE.TorusGeometry(RC + 0.15, 0.25, 8, 64), toyMaterial(0x9a9aa4, { roughness: 1, clearcoat: 0 })); lip.rotation.x = Math.PI / 2; lip.position.y = 0.02; b.add(lip);
+    const pit = new THREE.Mesh(new THREE.CircleGeometry(RC * 0.85, 48), new THREE.MeshBasicMaterial({ color: 0x14121e })); pit.rotation.x = -Math.PI / 2; pit.position.y = -7; b.add(pit);
+    // The ground: a ring of wedge-shaped pieces (a round slab with a round hole).
+    for (let i = 0; i < SEG; i++) {
+      const a0 = (i / SEG) * Math.PI * 2, a1 = ((i + 1) / SEG) * Math.PI * 2, pts: number[] = [];
+      for (const ang of [a0, a1]) for (const rr of [RC, R]) for (const y of [-1, 0]) pts.push(Math.cos(ang) * rr, y, Math.sin(ang) * rr);
+      const desc = RAPIER.ColliderDesc.convexHull(new Float32Array(pts));
+      if (desc) b.colliders.push(physics.world.createCollider(desc.setFriction(0.9).setCollisionGroups(worldGroups()), physics.ground));
+    }
     for (let i = 0; i < 160; i++) { const st = new THREE.Mesh(new THREE.SphereGeometry(0.1, 5, 4), new THREE.MeshBasicMaterial({ color: 0xffffff })); const a = Math.random() * Math.PI * 2, e = Math.random() * Math.PI * 0.5; st.position.set(Math.cos(a) * Math.cos(e) * 70, Math.sin(e) * 70 - 5, Math.sin(a) * Math.cos(e) * 70); b.add(st); }
     const earth = new THREE.Mesh(new THREE.SphereGeometry(6, 28, 20), toyMaterial(0x4dabf7, { roughness: 0.6 })); earth.position.set(-25, 18, -45); b.add(earth);
-    // Domes over each base (half spheres, looks only) and a lander.
+    // Little craters dotted about (looks).
+    for (const [x, z, r] of [[-9, 7, 1.2], [8.5, -7.5, 1.0], [-11.5, -4, 0.8], [12, 3.5, 0.9]] as const) { const c = new THREE.Mesh(new THREE.RingGeometry(r * 0.6, r, 24), toyMaterial(0x8a8a94, { roughness: 1, clearcoat: 0, side: THREE.DoubleSide })); c.rotation.x = -Math.PI / 2; c.position.set(x, 0.015, z); b.add(c); }
+    // Domes over each base (half spheres, looks only).
+    const BX = 10.8;
     const bases: THREE.Vector3[] = [];
     for (const [side, col] of [[-1, teamTint[0]], [1, teamTint[1]]] as const) {
-      const dome = new THREE.Mesh(new THREE.SphereGeometry(3.2, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), toyMaterial(col, { transparent: true, opacity: 0.18, roughness: 0.1, clearcoat: 1, depthWrite: false })); dome.position.set(side * 12, 0, 0); b.add(dome);
-      teamBanner(b, side * 14.5, 0, -2.8, col);
-      bases.push(new THREE.Vector3(side * 12, 0, 0));
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(3, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), toyMaterial(col, { transparent: true, opacity: 0.18, roughness: 0.1, clearcoat: 1, depthWrite: false })); dome.position.set(side * BX, 0, 0); b.add(dome);
+      teamBanner(b, side * (BX + 2.2), 0, -2.6, col);
+      bases.push(new THREE.Vector3(side * BX, 0, 0));
     }
     // Jump pads at the crater's edge: they launch you across to the pad opposite.
     const padMat = new THREE.MeshBasicMaterial({ color: 0x40e0ff });
-    const pads = [-1, 1].flatMap((side) => [-2.6, 2.6].map((z) => {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.0, 0.12, 24), padMat); m.position.set(side * 7.4, 0.06, z); b.add(m);
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.08, 6, 24), toyMaterial(0xffd23f, { emissive: 0xffaa00, emissiveIntensity: 0.6 })); ring.rotation.x = Math.PI / 2; ring.position.set(side * 7.4, 0.13, z); b.add(ring);
-      return { side, pos: new THREE.Vector3(side * 7.4, 0, z) };
+    const pads = [-1, 1].flatMap((side) => [-2.4, 2.4].map((z) => {
+      const x = side * Math.sqrt((RC + 1.6) ** 2 - z * z);
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.0, 0.12, 24), padMat); m.position.set(x, 0.06, z); b.add(m);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.08, 6, 24), toyMaterial(0xffd23f, { emissive: 0xffaa00, emissiveIntensity: 0.6 })); ring.rotation.x = Math.PI / 2; ring.position.set(x, 0.13, z); b.add(ring);
+      return { side, pos: new THREE.Vector3(x, 0, z) };
     }));
-    for (const [x, z] of [[-10, -5.5], [10, 5.5], [-12.5, 5], [12.5, -5]]) { const r = b.cylinder(x, 0.5, z, 0.9, 1, toyMaterial(0x9a9aa4, { roughness: 1, clearcoat: 0 }), 9); withOutline(r, 0.03); }
-    b.crate(-10, 0.5, 2.5); b.crate(10, 0.5, -2.5, 0.6);
+    for (const [x, z] of [[-9.5, -6.5], [9.5, 6.5], [-7, 9.5], [7, -9.5]]) { const r = b.cylinder(x, 0.5, z, 0.9, 1, toyMaterial(0x9a9aa4, { roughness: 1, clearcoat: 0 }), 9); withOutline(r, 0.03); }
+    b.crate(-10, 0.5, 3.2); b.crate(10, 0.5, -3.2, 0.6);
     const cd = new Map<number, number>();
     const FLIGHT = 1.7, G = 7;
+    // How close the straight line from a to c passes to the crater's middle.
+    const lineGap = (a: THREE.Vector3, c: THREE.Vector3) => {
+      const ab = new THREE.Vector2(c.x - a.x, c.z - a.z), ao = new THREE.Vector2(-a.x, -a.z);
+      const k = THREE.MathUtils.clamp(ao.dot(ab) / Math.max(1e-6, ab.lengthSq()), 0, 1);
+      return Math.hypot(a.x + ab.x * k, a.z + ab.y * k);
+    };
     return {
       bases,
       id: 'ctf_moon', name: 'Moon Crater', killY: -6, center: new THREE.Vector3(0, 0, 0), props: b.props,
-      spawns: [...ctfSpawns([[13.5, 0.1, -1.6], [13.5, 0.1, 1.6], [11, 0.1, -2.6], [11, 0.1, 2.6], [9.5, 0.1, -6.5], [9.5, 0.1, 6.5], [10, 0.1, 0]]), new THREE.Vector3(0, 0.1, 6.6)],
-      edgeDist: (p) => Math.min(rectEdgeDist(p, [{ x: 0, z: 0, w: W, d: D }]), rectDist(p, CRATER)),
+      spawns: [...ctfSpawns([[12, 0.1, -1.6], [12, 0.1, 1.6], [10, 0.1, -2.8], [10, 0.1, 2.8], [9, 0.1, -6.8], [9, 0.1, 6.8], [8.6, 0.1, 0]]), new THREE.Vector3(0, 0.1, 9.5)],
+      edgeDist: (p) => { const r = Math.hypot(p.x, p.z); return Math.min(R - r, r - RC); },
       outMsg: (v, by) => (by ? `${by} knocked ${v} into the crater!` : `${v} fell into the crater!`),
-      // Across the crater: walk onto one of our jump pads (it does the rest).
+      // Across the crater: walk onto one of our jump pads (it does the rest); if the way round is clear, just walk.
       waypoint: (from, to) => {
-        const sideFrom = from.x < -CRATER.w / 2 ? -1 : from.x > CRATER.w / 2 ? 1 : 0, sideTo = to.x < 0 ? -1 : 1;
-        if (sideFrom === 0 || sideFrom === sideTo || Math.abs(from.z) > CRATER.d / 2 + 0.3) return null; // on a rim: just walk round
+        if (lineGap(from, to) > RC + 0.8) return null;
+        const sideFrom = from.x < 0 ? -1 : 1;
+        if (Math.sign(to.x) === sideFrom) {
+          // Same side but the crater's in the way: go round its edge.
+          const a = Math.atan2(from.z, from.x) + (from.z >= 0 ? 0.6 : -0.6);
+          return new THREE.Vector3(Math.cos(a) * (RC + 2.2), 0, Math.sin(a) * (RC + 2.2));
+        }
         const pad = pads.filter((pd) => pd.side === sideFrom).sort((a, c) => a.pos.distanceTo(from) - c.pos.distanceTo(from))[0];
         return pad.pos.clone();
       },
@@ -6753,17 +6822,18 @@ const ctfMoon: ArenaDef = {
             if (!f.alive || f.removed || (cd.get(f.id) ?? 0) > t) continue;
             const p = f.pos();
             if (Math.hypot(p.x - pd.pos.x, p.z - pd.pos.z) > 1.0 || p.y > 1.6) continue;
-            // Launch toward the pad straight across, on a curve that lands there.
-            const to = new THREE.Vector3(-pd.pos.x, 0, pd.pos.z), d = to.clone().sub(p);
+            // Launch toward the pad straight across, on a curve that lands a little past it (on the far side).
+            const to = new THREE.Vector3(-pd.pos.x - pd.side * 1.8, 0, pd.pos.z), d = to.clone().sub(p);
             const v = new THREE.Vector3(d.x / FLIGHT, (0.3 - p.y + 0.5 * G * FLIGHT * FLIGHT) / FLIGHT, d.z / FLIGHT);
             const cur = f.vel();
             f.applyImpulseAll(v.sub(cur));
             f.fallSafeT = FLIGHT + 0.6; // landing from a jump pad doesn't knock you out
+            f.launchedT = FLIGHT; // and nothing slows you down on the way (it used to fall short: user report)
             cd.set(f.id, t + FLIGHT + 0.4);
             fx.sound('whoosh'); fx.burst(pd.pos.clone().setY(0.3), 0x40e0ff, 10);
           }
         }
-        recycleProps(b.props, -5, () => new THREE.Vector3((Math.random() < 0.5 ? -1 : 1) * 11, 2, (Math.random() - 0.5) * 4));
+        recycleProps(b.props, -5, () => new THREE.Vector3((Math.random() < 0.5 ? -1 : 1) * 10, 2, (Math.random() - 0.5) * 4));
       },
       dispose: () => b.dispose(),
     };

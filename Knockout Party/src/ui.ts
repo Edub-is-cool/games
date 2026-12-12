@@ -879,7 +879,7 @@ export class UI {
     const same = local.length > 0 && local.every((k) => k.hat === local[0].hat && k.face === local[0].face && k.outfit === local[0].outfit);
     const chip = (k: 'hat' | 'face' | 'outfit', what: string) => `<span class="hint-chip">${same ? `<kbd>${local[0][k]}</kbd>` : ''}${what}</span>`; // hat key = change, face key = back, outfit key = next part
     html += `<div class="row me-row" data-row="me"><span class="lbl">Your fighter</span><span class="chips">${
-      this.cfg.mode === 'horde' ? '<span class="hint-chip">◀ ▶ color (the team wears the top player\'s)</span>' : `<span class="hint-chip">◀ ▶ ${teamMode(this.cfg.mode) ? 'team' : 'color'}</span>`}${chip('outfit', 'next part')}${chip('hat', 'change')}${chip('face', 'back')}</span><span class="cursors">${cursorsOn('me')}</span></div>`;
+      this.cfg.mode === 'horde' ? '<span class="hint-chip">◀ ▶ color</span>' : `<span class="hint-chip">◀ ▶ ${teamMode(this.cfg.mode) ? 'team' : 'color'}</span>`}${chip('outfit', 'next part')}${chip('hat', 'change')}${chip('face', 'back')}</span><span class="cursors">${cursorsOn('me')}</span></div>`;
     const p1 = this.players.find((x) => !x.remote);
     if (this.players.filter((x) => !x.remote).length > 1 && p1) html += `<div class="mode-desc">Only P${this.players.indexOf(p1) + 1} can change the settings below.</div>`;
     html += setting('mode', 'Mode', { brawl: 'Brawl', crews: 'Crews', ctf: 'Capture the Flag', horde: 'Horde', hill: 'King of the Hill' }[this.cfg.mode]);

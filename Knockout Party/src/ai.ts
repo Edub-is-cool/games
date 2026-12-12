@@ -161,7 +161,9 @@ export class Bot {
       if (!this.ledge) this.target = null;
     }
     const edge = arena.edgeDist(me);
-    this.crossing = !!this.target && !f.isHolding() && pathTo(arena, me, this.target.pos()) === 'gap';
+    // (Toward the arena's waypoint if it has one: on Island Hop the next rock, not the target across open sea.)
+    const via = this.target ? (arena.waypoint?.(me, this.target.pos(), f.id) ?? this.target.pos()) : null;
+    this.crossing = !!via && !f.isHolding() && pathTo(arena, me, via) === 'gap';
     let goal: THREE.Vector3 | null = null;
     let sprint = false;
     const holding = f.isHolding();
@@ -247,9 +249,9 @@ export class Bot {
       this.close = d < (this.target.isDown() ? 0.9 : 1.15);
       sprint = d > 4;
       // Is there water/void between us and them? Jump short gaps; go round through the middle if it's too wide.
-      const wp = arena.waypoint?.(me, tp);
+      const wp = arena.waypoint?.(me, tp, f.id);
       if (wp) { goal = wp; this.close = false; }
-      const path = pathTo(arena, me, tp);
+      const path = pathTo(arena, me, wp ?? tp);
       if (path === 'blocked' && me.distanceTo(arena.center) > 2) goal = arena.center.clone();
       if (path === 'gap') sprint = true;
       const wantGrab = this.target.isKO() || this.plan === 'grab';
@@ -328,16 +330,19 @@ export class Bot {
     // a fight right here (carriers don't stop to fight). Bridges and the like through the arena's waypoint.
     // (Goes by the edge right now, not by `plan`: 'recover' stays set after a bot steps back from an edge, and used to
     // leave attackers standing at Twin Forts' moat for good.)
-    if (this.ctf && this.ctf.goal && !holding && (edge > 0.9 || this.ctf.run) && !this.climbing) {
+    // A jumpable gap on the way (Island Hop's rocks) counts too: then the bot sprints at the edge and jumps it.
+    const ctfGoal = this.ctf?.goal ? (arena.waypoint?.(me, this.ctf.goal, f.id) ?? this.ctf.goal) : null;
+    const ctfHop = !!ctfGoal && !arena.indoor && pathTo(arena, me, ctfGoal) === 'gap';
+    if (this.ctf && ctfGoal && !holding && (edge > 0.9 || this.ctf.run || ctfHop) && !this.climbing) {
       const tNear = this.target && this.target.alive && !this.target.removed && this.target.pos().distanceTo(me) < (this.ctf.press ? 1.1 : 2.2);
       if (this.ctf.run || !tNear) {
-        let g = this.ctf.goal;
-        const wp = arena.waypoint?.(me, g); if (wp) g = wp;
+        const g = ctfGoal;
         const d = g.clone().sub(me).setY(0), dist = d.length();
         if (dist > 0.5) {
           d.normalize();
-          if (edge < 2.2 && !this.crossing) d.lerp(safeDir(arena, me), ((2.2 - edge) / 2.2) * 0.6).normalize();
-          inp.moveX = d.x; inp.moveY = -d.z; inp.sprint = (T.sprint || this.ctf.run) && dist > 2.5;
+          if (edge < 2.2 && !this.crossing && !ctfHop) d.lerp(safeDir(arena, me), ((2.2 - edge) / 2.2) * 0.6).normalize();
+          inp.moveX = d.x; inp.moveY = -d.z; inp.sprint = (T.sprint || this.ctf.run || ctfHop) && (dist > 2.5 || ctfHop);
+          if (ctfHop && edge < 0.8 && f.grounded) inp.jump = true;
           if (this.ctf.run || !holding) { inp.armL = inp.armR = false; inp.lift = false; }
         } else { inp.moveX = inp.moveY = 0; }
       }

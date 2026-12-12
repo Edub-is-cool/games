@@ -772,7 +772,7 @@ export class UI {
   }
 
   private buildRoster(): RosterEntry[] {
-    const roster: RosterEntry[] = this.players.map((p) => { const pw = this.powersOf(p); return { name: this.nameOf(p), color: p.color, team: p.team, isBot: false, deviceId: p.deviceId, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial, royal: !!pw?.royal, strongGrip: !!pw?.grip, tags: this.tagsOf(p), trail: trailOf(this.tagsOf(p), this.styleOf(p)) }; });
+    const roster: RosterEntry[] = this.players.map((p) => { const pw = this.powersOf(p); return { name: this.nameOf(p), color: p.color, team: p.team, isBot: false, deviceId: p.deviceId, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial, royal: !!pw?.royal, strongGrip: !!pw?.grip, dev: this.isAdminPlayer(p), tags: this.tagsOf(p), trail: trailOf(this.tagsOf(p), this.styleOf(p)) }; });
     const used = new Set(roster.map((e) => e.color));
     const bt = this.botTeams();
     for (let i = 0; i < this.bots; i++) {

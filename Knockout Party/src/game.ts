@@ -33,6 +33,7 @@ export interface RosterEntry {
   trail?: 'vip' | 'completionist' | null; // the trail they picked
   royal?: boolean;      // developer powers (see admin.ts)
   strongGrip?: boolean;
+  dev?: boolean;        // the developer (master key): keeps control when Graved on Spooky Graveyard
 }
 
 export interface MatchConfig {
@@ -710,11 +711,13 @@ export class Match {
   }
 
   // ---------------- Spooky Graveyard's Grave team (user request) ----------------
+  private isDev(f: Fighter) { return !!f.spec.deviceId && this.roster.some((e) => e.dev && e.deviceId === f.spec.deviceId); }
   private graveTeam() { return this.cfg.mode === 'horde' ? 1 : GRAVE_TEAM; }
   // Whoever goes out climbs back out of a grave as a gray Grave team bot (it isn't them: a bot). No cap (user request).
   private riseFromGrave(f: Fighter) {
     const at = this.arena.riseSpot!();
-    const g = this.spawn({ ...f.spec, name: `Grave ${f.spec.name.replace(/^Grave /, '')}`, color: GRAVE_COLOR, team: this.graveTeam(), isBot: true, deviceId: undefined, kind: f.kind === 'boss' ? 'goon' : f.kind, royal: false, strongGrip: false, tags: [], trail: null }, at, -1, 1.5);
+    const dev = this.isDev(f); // the developer climbs out still in control of it (user request)
+    const g = this.spawn({ ...f.spec, name: `Grave ${f.spec.name.replace(/^Grave /, '')}`, color: GRAVE_COLOR, team: this.graveTeam(), isBot: !dev, deviceId: dev ? f.spec.deviceId : undefined, kind: f.kind === 'boss' ? 'goon' : f.kind, royal: false, strongGrip: false, tags: [], trail: null }, at, -1, 1.5);
     if (g) { this.log(`🪦 ${g.name} climbed out of a grave!`); this.particles.burst(at.clone().setY(0.4), 0x6b5a4a, 14, 4, 'puff'); }
   }
   // Touched by the ghost: this fighter turns into one of the Grave team right where it stands (a bot drives it now;
@@ -727,8 +730,10 @@ export class Match {
     for (const o of this.fighters) o.dropFighter(f);
     f.dropAll();
     this.bots.delete(f);
-    f.toGrave(this.graveTeam(), GRAVE_COLOR);
-    const bot = new Bot(f, this.cfg.difficulty); bot.winsOf = (x) => this.winsFor(x); this.bots.set(f, bot);
+    // The developer keeps control of their (now gray) fighter (user request); anyone else's is driven by a bot.
+    const dev = this.isDev(f);
+    f.toGrave(this.graveTeam(), GRAVE_COLOR, dev);
+    if (!dev) { const bot = new Bot(f, this.cfg.difficulty); bot.winsOf = (x) => this.winsFor(x); this.bots.set(f, bot); }
     this.emit?.({ t: 'grave', id: f.id, color: GRAVE_COLOR });
     this.emit?.({ t: 'rename', id: f.id, name: f.name, color: GRAVE_COLOR });
     this.snd('gong'); this.renderHud();

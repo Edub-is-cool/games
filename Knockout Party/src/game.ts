@@ -52,6 +52,8 @@ export interface MatchConfig {
 export const TEAM_COLORS = [0xff4d4d, 0x3d8bff, 0x3ccf5a, 0xffc933];
 export const TEAM_NAMES = ['Red', 'Blue', 'Green', 'Yellow'];
 export const HORDE_BLUE = 0x3d8bff;
+// Spooky Graveyard's Grave team (gray bots who were people): its own side, or the goons' side in Horde.
+const GRAVE_COLOR = 0x8a8f98, GRAVE_TEAM = 9;
 
 export interface MatchResult { title: string; lines: string[]; winners?: string[]; wave?: number; } // winners: names on the winning side
 
@@ -583,6 +585,7 @@ export class Match {
         shake: (n) => this.shake(n),
         hazardHit: (f, at) => { this.particles.burst(at, 0xffffff, 14, 5); this.snd('crush'); this.shake(0.6); this.log(`${f.name} got squashed!`); },
         feed: (t) => { if (!this.cfg.demo) this.log(t, true); }, // knockouts by the map: a small kill-feed line
+        toGrave: (f) => this.toGrave(f),
         achieve: (f, id) => { if (!this.cfg.demo && !f.isBot && !f.controlledBy && f.spec.deviceId && isAchievement(id)) this.onAchieve?.(id, f.spec.deviceId); },
         announce: (t) => { if (!this.cfg.demo) this.alert(t); }, // map alerts: big, on the right, with an alarm
         roundTime: () => this.roundT,
@@ -699,7 +702,36 @@ export class Match {
       this.log(this.arena.outMsg ? this.arena.outMsg(f.name, by?.name ?? null, how) : by ? `${by.name} sent ${f.name} flying!` : `${f.name} fell off!`);
     }
     this.renderHud();
+    // Spooky Graveyard: anyone who goes out climbs back out of a grave as a Grave team bot, and the Grave team itself
+    // keeps coming back (not in Horde, where it fights for the goons: a wave would never end).
+    const wasGrave = f.spec.name.startsWith('Grave ');
+    if (this.arena.riseSpot && !this.cfg.demo && this.phase === 'fight' && (!wasGrave || this.cfg.mode !== 'horde') && (f.team !== this.graveTeam() || wasGrave)) this.riseFromGrave(f);
     if (this.cfg.takeover && !this.cfg.demo && !f.isBot && f.spec.deviceId && this.phase === 'fight' && this.cfg.mode !== 'hill' && this.cfg.mode !== 'ctf') this.takeOverBot(f);
+  }
+
+  // ---------------- Spooky Graveyard's Grave team (user request) ----------------
+  private graveTeam() { return this.cfg.mode === 'horde' ? 1 : GRAVE_TEAM; }
+  // Whoever goes out climbs back out of a grave as a gray Grave team bot (it isn't them: a bot). No cap (user request).
+  private riseFromGrave(f: Fighter) {
+    const at = this.arena.riseSpot!();
+    const g = this.spawn({ ...f.spec, name: `Grave ${f.spec.name.replace(/^Grave /, '')}`, color: GRAVE_COLOR, team: this.graveTeam(), isBot: true, deviceId: undefined, kind: f.kind === 'boss' ? 'goon' : f.kind, royal: false, strongGrip: false, tags: [], trail: null }, at, -1, 1.5);
+    if (g) { this.log(`🪦 ${g.name} climbed out of a grave!`); this.particles.burst(at.clone().setY(0.4), 0x6b5a4a, 14, 4, 'puff'); }
+  }
+  // Touched by the ghost: this fighter turns into one of the Grave team right where it stands (a bot drives it now;
+  // the person who was playing it is out).
+  private toGrave(f: Fighter) {
+    if (!f.alive || f.removed || f.team === this.graveTeam() || this.phase !== 'fight' || this.cfg.demo) return;
+    const i = this.rosterIndexOf(f);
+    if (i >= 0) { this.rosterFighter.delete(i); if (this.cfg.mode === 'hill' || this.cfg.mode === 'ctf') this.respawns.push({ i, t: 5 }); }
+    if (!f.isBot) this.onStat?.('outs', f.spec.deviceId);
+    for (const o of this.fighters) o.dropFighter(f);
+    f.dropAll();
+    this.bots.delete(f);
+    f.toGrave(this.graveTeam(), GRAVE_COLOR);
+    const bot = new Bot(f, this.cfg.difficulty); bot.winsOf = (x) => this.winsFor(x); this.bots.set(f, bot);
+    this.emit?.({ t: 'grave', id: f.id, color: GRAVE_COLOR });
+    this.emit?.({ t: 'rename', id: f.id, name: f.name, color: GRAVE_COLOR });
+    this.snd('gong'); this.renderHud();
   }
 
   // The person who just went out takes over a bot that's still in: any bot in Brawl, one on their own side in Crews
@@ -744,10 +776,12 @@ export class Match {
       }
       if (this.cfg.mode === 'hill') { this.updateHill(dt); this.updateRespawns(dt); return; }
       if (this.cfg.mode === 'ctf') { this.updateCtf(dt); this.updateRespawns(dt); return; }
-      const sides = this.aliveSides();
+      // (Spooky Graveyard's Grave team keeps coming back, so it doesn't count: the round ends when one real side is left,
+      // and if only the Grave team is left it's a draw.)
+      const all = this.aliveSides(), sides = all.filter((t) => t !== GRAVE_TEAM);
       if (sides.length <= 1) {
         this.endCheckT += dt;
-        if (this.endCheckT > 1.2) this.finishRound(sides[0]);
+        if (this.endCheckT > 1.2) this.finishRound(sides[0] ?? (all.includes(GRAVE_TEAM) ? GRAVE_TEAM : undefined));
       } else this.endCheckT = 0;
       return;
     }
@@ -796,6 +830,7 @@ export class Match {
 
   private finishRound(team: number | undefined) {
     if (this.cfg.demo) { this.setPhase('roundEnd'); this.phaseT = 1.5; return; }
+    if (team === GRAVE_TEAM) { this.setBanner('🪦 The graveyard wins this one!', 'go'); this.setPhase('roundEnd'); return; } // only the Grave team left: nobody scores
     if (team === undefined) {
       this.setBanner('Draw!', 'go');
       this.setPhase('roundEnd');

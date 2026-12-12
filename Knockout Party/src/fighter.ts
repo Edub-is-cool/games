@@ -895,6 +895,16 @@ export class Fighter {
     this.spec = { ...this.spec, deviceId: from.spec.deviceId };
     this.labelEl.querySelector('.nt-name')!.textContent = `${this.name} (${from.name})`;
   }
+  // Spooky Graveyard (user request): touched by the ghost, this fighter joins the Grave team: gray, a bot drives it.
+  toGrave(team: number, color: number) {
+    this.isBot = true; this.controlledBy = null; this.team = team; this.color = color;
+    this.name = `Grave ${this.name}`;
+    this.spec = { ...this.spec, isBot: true, deviceId: undefined, team, color, name: this.name };
+    this.visual.main.color.setHex(color); this.visual.light.color.setHex(0xb8bcc4);
+    this.labelEl.querySelector('.nt-name')!.textContent = this.name;
+    this.labelEl.style.setProperty('--c', '#' + color.toString(16).padStart(6, '0'));
+  }
+
   // Back to being a plain bot (its driver came back in the next Horde wave).
   giveBack() {
     this.isBot = true;

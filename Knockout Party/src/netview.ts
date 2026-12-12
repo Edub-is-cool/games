@@ -125,7 +125,7 @@ export class NetView {
   simT = 0;
   private qa = new THREE.Quaternion();
   private qb = new THREE.Quaternion();
-  private noFx = { shake() {}, hazardHit() {}, announce() {}, feed() {}, achieve() {}, splash() {}, burst() {}, eliminate() {}, roundTime: () => 0, sound() {}, draw() {}, horde: () => false, calm: () => false };
+  private noFx = { shake() {}, hazardHit() {}, announce() {}, feed() {}, achieve() {}, toGrave() {}, splash() {}, burst() {}, eliminate() {}, roundTime: () => 0, sound() {}, draw() {}, horde: () => false, calm: () => false };
 
   constructor(public r: Renderer) {
     this.particles = new Particles(r.scene);
@@ -138,6 +138,10 @@ export class NetView {
       case 'spawn': {
         this.views.get(m.id)?.dispose(this.r.scene);
         this.views.set(m.id, new FighterView(m.id, m.spec, this.r.scene));
+        break;
+      }
+      case 'grave': { // someone joined the Grave team (Spooky Graveyard): gray now
+        const v = this.views.get(m.id); if (v) { v.visual.main.color.setHex(m.color); v.visual.light.color.setHex(0xb8bcc4); }
         break;
       }
       case 'rename': { // someone took over a bot: its name tag shows their name and color now

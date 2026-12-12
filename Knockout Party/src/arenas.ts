@@ -27,6 +27,7 @@ export interface ArenaInstance {
   waypoint?(from: THREE.Vector3, to: THREE.Vector3, who?: number): THREE.Vector3 | null; // a spot to walk to first (The Recycler's bridges); `who` = the bot's fighter id (Sky Bridges gives each bot its own route)
   ignore?(f: Fighter): boolean; // fighters the map has taken (in Prize Grab's claw): bots leave them alone
   bases?: THREE.Vector3[]; // Capture the Flag: where the Red and Blue flags stand (else the match picks two far-apart spots)
+  riseSpot?(): THREE.Vector3; // Spooky Graveyard: where someone who just went out climbs out of a grave (as a Grave team bot)
   slippery?: number; // ground grip for walking (Ice Rink: 0.18); default 1
   diggable?: boolean; // the floor breaks when kicked (Snow Spleef): bots kick more when close to someone
   netState?(): number[];             // extra arena state for online players (Snow Spleef's broken blocks)
@@ -43,6 +44,7 @@ export interface ArenaFx {
   announce(text: string): void;
   feed(text: string): void; // a small kill-feed line (knockouts by the map), not a big alert
   achieve(f: Fighter, id: string): void; // a map event earned a person an achievement (Toasty!, Sky High…)
+  toGrave(f: Fighter): void; // Spooky Graveyard: the ghost turned this fighter into one of the Grave team (a gray bot)
   splash(at: THREE.Vector3, big: boolean): void;
   burst(at: THREE.Vector3, color: number, n: number): void;
   eliminate(f: Fighter, how: string): void;
@@ -5139,6 +5141,8 @@ const graveyard: ArenaDef = {
         return d;
       },
       outMsg: (v, by) => (by ? `${by} buried ${v}!` : `${v} fell in an open grave!`),
+      // Someone who goes out climbs back out of a grave as one of the Grave team (user request).
+      riseSpot: () => { const g = graves[Math.floor(Math.random() * graves.length)]; return new THREE.Vector3(g.x + 1.4, 0.1, g.z + (Math.random() - 0.5) * 1.5); },
       update(dt, t, fighters, fx) {
         if (!fighters.length) return; // online players: hands and ghost are movers
         const alive = fighters.filter((f) => f.alive && !f.removed);
@@ -5190,7 +5194,7 @@ const graveyard: ArenaDef = {
           for (const f of alive) {
             if (gh.hit.has(f.id)) continue;
             const p = f.pos();
-            if (Math.hypot(p.x - ghost.position.x, p.z - ghost.position.z) < 1.3 && p.y < 3) { gh.hit.add(f.id); if (!f.isKO()) f.knockOut(2); fx.feed(`👻 ${f.name} got spooked!`); fx.sound('beep'); }
+            if (Math.hypot(p.x - ghost.position.x, p.z - ghost.position.z) < 1.3 && p.y < 3) { gh.hit.add(f.id); fx.feed(`👻 ${f.name} got spooked into the Grave team!`); fx.sound('beep'); fx.toGrave(f); }
           }
           if (gh.t >= 1) { gh.state = 'wait'; gh.timer = 12; ghost.position.set(0, -100, 0); }
         }

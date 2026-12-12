@@ -59,7 +59,7 @@ export interface ArenaDef {
   hazard: string;
   sky: [number, number, number]; // top, bottom, fog
   gravity?: number;              // world gravity (default -20; the moon is lower)
-  ctf?: boolean;                 // false: not used for Capture the Flag (the floor moves, tips or falls apart)
+  ctfOnly?: boolean;             // a Capture the Flag map: CTF only plays these (the other modes can play them too; user request)
   build(physics: Physics, scene: THREE.Scene): ArenaInstance;
 }
 
@@ -867,6 +867,10 @@ const pier: ArenaDef = {
     b.box(3, -0.35, -5.2, 6.6, 0.12, 2.2, toyMaterial(0xc98a4b, { roughness: 0.8 }));
     rects.push({ x: 3, z: -5.2, w: 7, d: 2.6 });
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 4, 10), toyMaterial(0x6b4a30)); mast.position.set(3, 1.6, -5.2); b.add(mast);
+    // A little pennant flying from the top of the mast (user report: the boat had no flag).
+    const pennantGeo = new THREE.PlaneGeometry(1.1, 0.55, 8, 2); pennantGeo.translate(0.55, 0, 0);
+    const pennantRest = (pennantGeo.attributes.position.array as Float32Array).slice();
+    const pennant = new THREE.Mesh(pennantGeo, toyMaterial(0xff5d73, { side: THREE.DoubleSide, roughness: 0.6, clearcoat: 0 })); pennant.position.set(3.08, 3.25, -5.2); b.add(pennant);
     // Rope rails on part of the T-head.
     const rope = toyMaterial(0xe9d8a6);
     b.box(11.8, 0.4, 0, 0.15, 0.8, 6, rope, { outline: true });
@@ -888,7 +892,13 @@ const pier: ArenaDef = {
       spawns: [[-12, 1], [-8, 1.5], [-4, -1], [0, 1], [3, -1.5], [7, 0], [9, 4], [9, -4], [11, 1.5], [-6, 6], [-2, 1.8], [5, 1.5], [-10, -1.8], [10, -2], [8, 2]].map(([x, z]) => new THREE.Vector3(x, 0.1, z)),
       edgeDist: (p) => rectEdgeDist(p, rects),
       outMsg: (v, by, how) => wetMsg(v, by, how),
-      update(dt, t, fighters, fx) { ocean.update(dt, t, fighters, b.props, fx); sharks.update(dt, t, fighters, fx); },
+      update(dt, t, fighters, fx) {
+        // The pennant flaps in the breeze.
+        const pp = pennantGeo.attributes.position as THREE.BufferAttribute;
+        for (let i = 0; i < pp.count; i++) { const x = pennantRest[i * 3]; pp.setZ(i, Math.sin(x * 5 - t * 7) * 0.09 * x); }
+        pp.needsUpdate = true;
+        ocean.update(dt, t, fighters, b.props, fx); sharks.update(dt, t, fighters, fx);
+      },
       dispose: () => b.dispose(),
     };
   },
@@ -898,7 +908,6 @@ const pier: ArenaDef = {
 
 const rafts: ArenaDef = {
   id: 'rafts', name: 'Raft Rumble', hazard: 'Bobbing rafts over shark-filled water',
-  ctf: false, // the floor moves, tips or falls apart: no good for Capture the Flag
   sky: [0x2f86e8, 0xfff0d6, 0xffe6c8],
   build(physics, scene) {
     const b = new Builder(physics, scene);
@@ -1439,7 +1448,6 @@ const hotdogs: ArenaDef = {
 
 const boat: ArenaDef = {
   id: 'boat', name: 'Shark Bait', hazard: 'A boat the sharks keep jumping on, until it sinks',
-  ctf: false, // the floor moves, tips or falls apart: no good for Capture the Flag
   sky: [0x3a8fe0, 0xffe0c8, 0xf7d7c0],
   build(physics, scene) {
     const b = new Builder(physics, scene);
@@ -2011,7 +2019,6 @@ const moon: ArenaDef = {
 
 const jungle: ArenaDef = {
   id: 'jungle', name: 'Vine Swing', hazard: 'Vines snap (punch them!), the platform tilts, and if they all go it falls',
-  ctf: false, // the floor moves, tips or falls apart: no good for Capture the Flag
   sky: [0x3fa36a, 0xcff2c8, 0x9fd8a8],
   build(physics, scene) {
     const b = new Builder(physics, scene);
@@ -2141,7 +2148,6 @@ function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => 
 
 const highway: ArenaDef = {
   id: 'highway', name: 'Rush Hour', hazard: 'Two trucks speeding down the highway. Lie flat when a road sign comes, and don\'t fall onto the road!',
-  ctf: false, // the floor moves, tips or falls apart: no good for Capture the Flag
   sky: [0x3d8de0, 0xd8ecff, 0xc4def5],
   build(physics, scene) {
     const b = new Builder(physics, scene);
@@ -2432,7 +2438,6 @@ const highway: ArenaDef = {
 
 const spleef: ArenaDef = {
   id: 'spleef', name: 'Snow Spleef', hazard: 'Kick the snow blocks to break them: drop everyone through both floors!',
-  ctf: false, // the floor moves, tips or falls apart: no good for Capture the Flag
   sky: [0x7fb2e5, 0xe8f3ff, 0xd4e6f7],
   build(physics, scene) {
     const b = new Builder(physics, scene);
@@ -2597,7 +2602,6 @@ const DONUT_R = 1.525, DONUT_T = 0.775; // Lost & Found donut: ring radius and t
 
 const junk: ArenaDef = {
   id: 'junk', name: 'Lost & Found', hazard: 'Low gravity in the void: random giant stuff pops up and drifts away, so keep jumping to the next thing!',
-  ctf: false, // the floor moves, tips or falls apart: no good for Capture the Flag
   sky: [0x12082a, 0x3a1f6b, 0x241245],
   gravity: -5.5, // floaty, like the moon (user request): big jumps between the drifting stuff
   build(physics, scene) {
@@ -3344,7 +3348,6 @@ function recycleProps(props: Prop[], belowY: number, at: () => THREE.Vector3) {
 
 const vinyl: ArenaDef = {
   id: 'vinyl', name: 'Record Scratch', hazard: 'A giant spinning record, and the needle arm sweeps across it: lie down or get scratched!',
-  ctf: false, // the floor moves, tips or falls apart: no good for Capture the Flag
   sky: [0x2a1550, 0xff7ac8, 0x5a2d7a],
   build(physics, scene) {
     const b = new Builder(physics, scene);
@@ -3478,7 +3481,6 @@ const vinyl: ArenaDef = {
 
 const seesaw: ArenaDef = {
   id: 'seesaw', name: 'Tipping Point', hazard: 'A giant seesaw that tips toward wherever the weight is: crowd one end and down it goes!',
-  ctf: false, // the floor moves, tips or falls apart: no good for Capture the Flag
   sky: [0x5aa9ff, 0xfff1d6, 0xd6ecff],
   build(physics, scene) {
     const b = new Builder(physics, scene);
@@ -4369,7 +4371,6 @@ const wrecking: ArenaDef = {
 
 const balloons: ArenaDef = {
   id: 'balloons', name: 'Balloon Ride', hazard: 'Three hot-air balloon baskets drifting together and apart: jump between them, and get off one that starts losing air!',
-  ctf: false, // the floor moves, tips or falls apart: no good for Capture the Flag
   sky: [0x6fb7ff, 0xfff3dc, 0xe0f0ff],
   build(physics, scene) {
     const b = new Builder(physics, scene);
@@ -4459,7 +4460,6 @@ const balloons: ArenaDef = {
 
 const pond: ArenaDef = {
   id: 'pond', name: 'Lily Pond', hazard: 'Lily pads on a murky pond: too many on one pad and it sinks, and the big frog flattens whoever it lands next to',
-  ctf: false, // the floor moves, tips or falls apart: no good for Capture the Flag
   sky: [0x7fc8a9, 0xf4ffe0, 0xcfeccf],
   build(physics, scene) {
     const b = new Builder(physics, scene);
@@ -5007,7 +5007,6 @@ const bowling: ArenaDef = {
 
 const elevator: ArenaDef = {
   id: 'elevator', name: 'Going Up', hazard: 'Three elevator cars ride up and down: at the top the ceiling bonks anyone standing (lie flat!), and between them is a long drop',
-  ctf: false, // the floor moves, tips or falls apart: no good for Capture the Flag
   sky: [0x6a8fc4, 0xe8eef8, 0xbcc8dc],
   build(physics, scene) {
     const b = new Builder(physics, scene);
@@ -5281,7 +5280,6 @@ const twister: ArenaDef = {
 
 const carousel: ArenaDef = {
   id: 'carousel', name: 'Carousel', hazard: 'A merry-go-round that spins faster and faster and flings you outward: grab a pole and hold on',
-  ctf: false, // the floor moves, tips or falls apart: no good for Capture the Flag
   sky: [0x7a4ab8, 0xffd9f0, 0xe0b8e8],
   build(physics, scene) {
     const b = new Builder(physics, scene);
@@ -5687,7 +5685,6 @@ const bridge: ArenaDef = {
 
 const swingship: ArenaDef = {
   id: 'swingship', name: 'Swing Ship', hazard: 'A swinging pirate-ship ride: it swings higher and higher, the deck tips steeper at each end, and over the side is a long drop',
-  ctf: false, // the floor moves, tips or falls apart: no good for Capture the Flag
   sky: [0x4f8fe0, 0xffe9c8, 0xffd9a8],
   build(physics, scene) {
     const b = new Builder(physics, scene);
@@ -5796,7 +5793,6 @@ const trampoline: ArenaDef = {
 
 const sundae: ArenaDef = {
   id: 'sundae', name: 'Melting Sundae', hazard: 'A giant scoop of ice cream that keeps melting smaller, and hot fudge drips down on marked spots',
-  ctf: false, // the floor moves, tips or falls apart: no good for Capture the Flag
   sky: [0xffc8e0, 0xfff8f0, 0xffe0ee],
   build(physics, scene) {
     const b = new Builder(physics, scene);
@@ -6181,7 +6177,7 @@ const junkyard: ArenaDef = {
 // ---------------- 51. Twin Forts (made for Capture the Flag) ----------------
 
 const forts: ArenaDef = {
-  id: 'forts', name: 'Twin Forts', hazard: 'Two forts across a moat with two bridges: perfect for Capture the Flag (fall in the moat and you\'re out)',
+  id: 'forts', name: 'Twin Forts', ctfOnly: true, hazard: 'Capture the Flag: two forts across a moat with two bridges (fall in the moat and you\'re out)',
   sky: [0x5aa9ff, 0xfff0d6, 0xd6ecff],
   build(physics, scene) {
     const b = new Builder(physics, scene);
@@ -6267,4 +6263,583 @@ const forts: ArenaDef = {
   },
 };
 
-export const ARENAS: ArenaDef[] = [forts, rooftop, conveyor, peak, volcano, moon, jungle, highway, spleef, cheese, nest, junk, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring, vinyl, seesaw, clawgame, pinball, bouncy, kitchen, rink, wrecking, balloons, pond, airlock, dominoes, desert, lasers, bowling, elevator, graveyard, twister, carousel, popcorn, sprinkler, airhockey, bathtub, bridge, swingship, trampoline, sundae, chess, clock, piano, junkyard];
+// ---------------- Capture the Flag maps (only used in Capture the Flag; user request) ----------------
+
+// Spawn spots for one side of a CTF map: `pts` are [x, y, z] with x for the Red (left) side; Blue gets them mirrored.
+function ctfSpawns(pts: [number, number, number][]) {
+  const out: THREE.Vector3[] = [];
+  for (const side of [-1, 1]) for (const [x, y, z] of pts) out.push(new THREE.Vector3(side * Math.abs(x), y, z));
+  return out;
+}
+// A team-colored banner on a pole (looks), and a team-colored marker for a CTF map's base area.
+function teamBanner(b: Builder, x: number, y: number, z: number, color: number) {
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.2, 8), toyMaterial(0x6b4a2a)); pole.position.set(x, y + 1.6, z); b.add(pole);
+  const cloth = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.8), toyMaterial(color, { side: THREE.DoubleSide })); cloth.position.set(x, y + 2.2, z + 0.02); b.add(cloth);
+}
+
+// Island Hop: two home islands in the sea, joined by stepping stones and a middle island.
+const ctfIslands: ArenaDef = {
+  id: 'ctf_islands', name: 'Island Hop', ctfOnly: true, hazard: 'Capture the Flag: two home islands joined by stepping stones over the sea (fall in and you\'re out)',
+  sky: [0x4fb8ff, 0xf2fbff, 0xbfe8ff],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const sand = toyMaterial(0xf2d48a, { roughness: 0.95, clearcoat: 0 }), rock = toyMaterial(0x9a8f86, { roughness: 0.9, clearcoat: 0 }), grass = toyMaterial(0x6cc04a, { roughness: 0.9, clearcoat: 0 });
+    const islands: { x: number; z: number; r: number }[] = [{ x: -12, z: 0, r: 5.5 }, { x: 12, z: 0, r: 5.5 }, { x: 0, z: 0, r: 3.3 }];
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) islands.push({ x: sx * 5.2, z: sz * 3.9, r: 1.6 }); // stepping stones
+    for (const sx of [-1, 1]) islands.push({ x: sx * 7.6, z: 0, r: 1.2 }); // a smaller middle stone each side
+    islands.forEach((is, i) => {
+      const big = is.r > 3;
+      const top = new THREE.Mesh(new THREE.CylinderGeometry(is.r, is.r * 1.15, 1.2, 36), big ? sand : rock); top.position.set(is.x, -0.6, is.z); top.receiveShadow = true; top.castShadow = true; b.add(top);
+      if (big) { const g = new THREE.Mesh(new THREE.CylinderGeometry(is.r * 0.75, is.r * 0.75, 0.06, 32), grass); g.position.set(is.x, 0.02, is.z); b.add(g); }
+      b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cylinder(0.6, is.r).setTranslation(is.x, -0.6, is.z).setFriction(0.9).setCollisionGroups(worldGroups()), physics.ground));
+      void i;
+    });
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), toyMaterial(0x2f8fd0, { roughness: 0.15, clearcoat: 1 })); sea.rotation.x = -Math.PI / 2; sea.position.y = -1.2; b.add(sea);
+    // Palm trees (solid trunks) on the home islands and the middle one, and a treasure chest.
+    for (const [x, z] of [[-14, 3], [14, -3], [-13.5, -3.2], [13.5, 3.2], [0.8, 1.2]]) {
+      const trunk = b.cylinder(x, 1.6, z, 0.22, 3.2, toyMaterial(0x9a6a3a), 10); trunk.rotation.z = 0.08;
+      for (let k = 0; k < 5; k++) { const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.9, 10, 6), toyMaterial(0x3f9a45)); leaf.scale.set(1.6, 0.25, 0.6); leaf.position.set(x + Math.cos(k * 1.26) * 0.9, 3.3, z + Math.sin(k * 1.26) * 0.9); leaf.rotation.y = -k * 1.26; b.add(leaf); }
+    }
+    b.crate(-0.8, 0.5, -1.2, 0.8, 0xa8743c); b.ball(1.5, 0.6, -1, 0xff5d73);
+    teamBanner(b, -16.2, 0, 0, 0xff4d4d); teamBanner(b, 16.2, 0, 0, 0x3d8bff);
+    return {
+      bases: [new THREE.Vector3(-12.6, 0, 0), new THREE.Vector3(12.6, 0, 0)],
+      id: 'ctf_islands', name: 'Island Hop', killY: -2.5, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: [...ctfSpawns([[13.5, 0.1, -2.5], [13.5, 0.1, 2.5], [11, 0.1, -3.5], [11, 0.1, 3.5], [10, 0.1, 0], [15, 0.1, 0], [12, 0.1, -1.5]]), new THREE.Vector3(0, 0.1, -1.5)],
+      edgeDist: (p) => Math.max(...islands.map((is) => is.r - 0.2 - Math.hypot(p.x - is.x, p.z - is.z))),
+      outMsg: (v, by) => (by ? `${by} knocked ${v} into the sea!` : `${v} fell in the sea!`),
+      update() {},
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// High Towers: each flag on top of a tower, up a ramp; an open field in between.
+const ctfTowers: ArenaDef = {
+  id: 'ctf_towers', name: 'High Towers', ctfOnly: true, hazard: 'Capture the Flag: each flag sits on top of a tower; run up the ramp (or climb) to get it',
+  sky: [0x6aa8e8, 0xfff0d8, 0xd8e8f8],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const W = 30, D = 16, TH = 2.4, TS = 5.4, RAMP = 4.8;
+    const field = patternTexture('#8cc25a', '#80b850', 8, 0.05, 'checker'); field.repeat.set(4, 2);
+    b.box(0, -0.5, 0, W, 1, D, toyMaterial(0xffffff, { map: field, roughness: 0.9, clearcoat: 0 }), { square: true });
+    b.box(0, -6, 0, W - 0.2, 10, D - 0.2, toyMaterial(0x8a6a4a, { roughness: 1, clearcoat: 0 }), { collide: false });
+    const stone = toyMaterial(0xc8c0b4, { roughness: 0.85, clearcoat: 0 });
+    const bases: THREE.Vector3[] = [];
+    for (const [side, col] of [[-1, 0xff4d4d], [1, 0x3d8bff]] as const) {
+      const cx = side * (W / 2 - TS / 2 - 0.6);
+      const tw = b.box(cx, TH / 2, 0, TS, TH, TS, stone, { outline: true }); tw.castShadow = true;
+      // Battlements round the top.
+      for (const [dx, dz, w, d] of [[0, -TS / 2 + 0.15, TS, 0.3], [0, TS / 2 - 0.15, TS, 0.3], [side * (TS / 2 - 0.15), 0, 0.3, TS]] as const) b.box(cx + dx, TH + 0.35, dz, w, 0.7, d, stone, { outline: true });
+      // The ramp up the inside (a tilted slab).
+      const len = Math.hypot(RAMP, TH), ang = Math.atan2(TH, RAMP);
+      const rx = cx - side * (TS / 2 + RAMP / 2);
+      const ramp = new THREE.Mesh(new THREE.BoxGeometry(len, 0.3, 2.6), toyMaterial(0xa8743c, { roughness: 0.8, clearcoat: 0 }));
+      ramp.position.set(rx, TH / 2 - 0.12, 0); ramp.rotation.z = side * ang; ramp.receiveShadow = true; withOutline(ramp, 0.02); b.add(ramp);
+      b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cuboid(len / 2, 0.15, 1.3).setTranslation(rx, TH / 2 - 0.12, 0).setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), side * ang)).setFriction(1).setCollisionGroups(worldGroups()), physics.ground));
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(0.8, 1.2, 12), toyMaterial(col)); roof.position.set(cx + side * 1.9, TH + 1.5, side * 1.9); b.add(roof);
+      teamBanner(b, cx + side * 2.2, TH, -2.1, col);
+      bases.push(new THREE.Vector3(cx + side * 0.4, TH, 0));
+    }
+    // Cover in the field: pillars and crates.
+    for (const [x, z] of [[-4, -3], [4, 3], [-4, 3.5], [4, -3.5], [0, 0]]) { const p = b.cylinder(x, 0.9, z, 0.5, 1.8, stone, 14); withOutline(p, 0.02); }
+    for (const sx of [-1, 1]) { b.crate(sx * 7, 0.5, 5.5); b.crate(sx * 7, 0.5, -5.5, 0.6); }
+    const towerX = W / 2 - TS / 2 - 0.6;
+    const onTower = (p: THREE.Vector3) => Math.abs(p.x) > towerX - TS / 2 - 0.2 && Math.abs(p.z) < TS / 2 + 0.2 && p.y > TH - 0.4;
+    return {
+      bases,
+      id: 'ctf_towers', name: 'High Towers', killY: -4, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: [...ctfSpawns([[towerX - 1, TH + 0.1, -1.5], [towerX - 1, TH + 0.1, 1.5], [towerX - TS / 2 - RAMP - 1.5, 0.1, -3], [towerX - TS / 2 - RAMP - 1.5, 0.1, 3], [towerX, 0.1, -5.5], [towerX, 0.1, 5.5], [6, 0.1, -3.4]]), new THREE.Vector3(0, 0.1, -5)],
+      edgeDist: (p) => rectEdgeDist(p, [{ x: 0, z: 0, w: W, d: D }]),
+      outMsg: (v, by) => (by ? `${by} threw ${v} off the cliff!` : `${v} fell off the cliff!`),
+      // Up a tower by its ramp, not into its wall.
+      waypoint: (from, to) => {
+        if (!onTower(to) || onTower(from)) return null;
+        const side = to.x < 0 ? -1 : 1, foot = new THREE.Vector3(side * (towerX - TS / 2 - RAMP - 0.6), 0, 0);
+        const onRamp = Math.abs(from.z) < 1.1 && side * from.x > side * foot.x - 0.5;
+        return onRamp ? null : foot;
+      },
+      update() {},
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// Sky Bridges: two platforms in the sky joined by three bridges; gusts of wind sweep across.
+const ctfSky: ArenaDef = {
+  id: 'ctf_skybridge', name: 'Sky Bridges', ctfOnly: true, hazard: 'Capture the Flag: two sky platforms joined by three bridges, and gusts of wind try to blow you off',
+  sky: [0x7fb0ff, 0xffffff, 0xd8e8ff],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const metal = toyMaterial(0xdfe5ec, { metalness: 0.4, roughness: 0.4 }), stripe = toyMaterial(0xffd23f);
+    const parts: Rect[] = [
+      { x: -12, z: 0, w: 7, d: 10 }, { x: 12, z: 0, w: 7, d: 10 }, // home platforms
+      { x: 0, z: -4.2, w: 17.4, d: 2.4 }, { x: 0, z: 4.2, w: 17.4, d: 2.4 }, // the two long bridges
+      { x: 0, z: 0, w: 5.2, d: 5.2 }, { x: -6, z: 0, w: 7, d: 1.8 }, { x: 6, z: 0, w: 7, d: 1.8 }, // the middle platform and its narrow walkways
+    ];
+    parts.forEach((r, i) => {
+      const m = b.box(r.x, -0.3, r.z, r.w, 0.6, r.d, i < 2 || i === 4 ? metal : toyMaterial(0x9aa3ad, { metalness: 0.5, roughness: 0.35 }), { outline: true }); m.receiveShadow = true;
+      if (i >= 2 && i !== 4) for (const sz of [-1, 1]) b.box(r.x, 0.02, r.z + sz * (r.d / 2 - 0.08), r.w, 0.04, 0.12, stripe, { collide: false });
+    });
+    // Clouds below.
+    const cloud = toyMaterial(0xffffff, { roughness: 0.9, clearcoat: 0 });
+    for (let i = 0; i < 30; i++) { const c = new THREE.Mesh(new THREE.SphereGeometry(2.5 + Math.random() * 3, 12, 8), cloud); c.scale.y = 0.5; c.position.set((Math.random() - 0.5) * 70, -12 - Math.random() * 5, (Math.random() - 0.5) * 40 - 6); b.add(c); }
+    // Wind socks on the home platforms show which way the gust blows.
+    const socks = [-1, 1].map((side) => { const g = new THREE.Group(); g.position.set(side * 14.6, 0, -4); b.add(g); const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3, 8), toyMaterial(0x30343c)); pole.position.y = 1.5; g.add(pole); const sock = new THREE.Mesh(new THREE.ConeGeometry(0.3, 1.4, 10, 1, true), toyMaterial(0xff8a1f, { side: THREE.DoubleSide })); sock.rotation.z = Math.PI / 2; sock.position.set(0.7, 2.8, 0); g.add(sock); return g; });
+    teamBanner(b, -15, 0, 3.5, 0xff4d4d); teamBanner(b, 15, 0, 3.5, 0x3d8bff);
+    b.crate(-11, 0.5, -3.5); b.crate(11, 0.5, 3.5, 0.6); b.ball(0, 0.6, 1.5, 0x4dabf7);
+    const wind = { timer: 10, t: 0, dir: 1 };
+    return {
+      bases: [new THREE.Vector3(-12.8, 0, 0), new THREE.Vector3(12.8, 0, 0)],
+      movers: socks,
+      id: 'ctf_skybridge', name: 'Sky Bridges', killY: -6, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: [...ctfSpawns([[13.5, 0.1, -3], [13.5, 0.1, 3], [10.5, 0.1, -3.5], [10.5, 0.1, 3.5], [11, 0.1, 0], [14.5, 0.1, 0], [9.5, 0.1, -1.5]]), new THREE.Vector3(0, 0.1, 1.5)],
+      edgeDist: (p) => rectEdgeDist(p, parts),
+      outMsg: (v, by) => (by ? `${by} knocked ${v} off into the sky!` : `${v} fell off into the sky!`),
+      update(dt, t, fighters, fx) {
+        if (!fighters.length) return; // online players: the socks are movers
+        wind.timer -= dt;
+        if (wind.timer <= 0 && wind.t <= 0) { wind.t = 2.5; wind.dir = Math.random() < 0.5 ? -1 : 1; wind.timer = 11; fx.announce(`💨 Wind gust from the ${wind.dir > 0 ? 'back' : 'front'}!`); }
+        for (const s of socks) s.rotation.y = wind.t > 0 ? (wind.dir > 0 ? -Math.PI / 2 : Math.PI / 2) : Math.sin(t) * 0.3;
+        if (wind.t > 0) {
+          wind.t -= dt;
+          pushZone(fighters, b.props, () => 1, () => new THREE.Vector3(0, 0, wind.dir * 7), dt);
+        }
+        recycleProps(b.props, -8, () => new THREE.Vector3(0, 2, 0));
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// Factory Floor: an indoor factory; a conveyor down the middle carries anyone on it into a pit at the front.
+const ctfFactory: ArenaDef = {
+  id: 'ctf_factory', name: 'Factory Floor', ctfOnly: true, hazard: 'Capture the Flag indoors: a conveyor belt down the middle carries anyone on it into the pit at the front',
+  sky: [0x3a3a48, 0x8a8a9a, 0x4a4a58],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const W = 28, D = 16, BELT = 3.4;
+    const PIT: Rect = { x: 0, z: D / 2 - 1.4, w: BELT + 0.4, d: 2.8 };
+    floorWithHoles(b, W, D, [PIT], patternTexture('#8a929c', '#7d858f', 8, 0.03, 'tiles'));
+    room(b, W, D, toyMaterial(0x6a7280, { roughness: 0.6 }), toyMaterial(0xffd23f));
+    // The belt (it looks like it's moving) with hazard stripes along its edges.
+    const beltTex = patternTexture('#2b2b33', '#3a3a44', 10, 0.02, 'planks'); beltTex.repeat.set(1, 4);
+    const belt = new THREE.Mesh(new THREE.PlaneGeometry(BELT, D - 2.8), toyMaterial(0xffffff, { map: beltTex, roughness: 0.6 })); belt.rotation.x = -Math.PI / 2; belt.position.set(0, 0.02, -1.4); b.add(belt);
+    const stripes = canvasTex(128, 16, (g) => { for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#1a1426' : '#ffd23f'; g.fillRect(i * 16, 0, 16, 16); } });
+    stripes.wrapS = THREE.RepeatWrapping; stripes.repeat.set(6, 1);
+    for (const sx of [-1, 1]) { const e = new THREE.Mesh(new THREE.PlaneGeometry(D - 2.8, 0.25), toyMaterial(0xffffff, { map: stripes })); e.rotation.set(-Math.PI / 2, 0, Math.PI / 2); e.position.set(sx * (BELT / 2 + 0.12), 0.03, -1.4); b.add(e); }
+    const pitGlow = new THREE.Mesh(new THREE.PlaneGeometry(PIT.w, PIT.d), new THREE.MeshBasicMaterial({ color: 0xff5a1f })); pitGlow.rotation.x = -Math.PI / 2; pitGlow.position.set(PIT.x, -3, PIT.z); b.add(pitGlow);
+    // Machines and stacks of boxes for cover, and loading docks (raised) where the flags are.
+    const steel = toyMaterial(0x9aa3ad, { metalness: 0.5, roughness: 0.4 });
+    for (const sx of [-1, 1]) {
+      b.box(sx * 6.5, 0.8, -4.5, 2.2, 1.6, 1.6, steel, { outline: true });
+      b.box(sx * 6.5, 0.8, 4.2, 1.6, 1.6, 2.2, steel, { outline: true });
+      b.box(sx * (W / 2 - 2.5), 0.3, 0, 4, 0.6, 6, toyMaterial(sx < 0 ? 0xb83a3a : 0x3a5ab8, { roughness: 0.6 }), { outline: true });
+      b.box(sx * (W / 2 - 5), 0.15, 0, 1, 0.3, 3, toyMaterial(0x6a7280), { outline: true }); // a step up onto the dock
+      b.crate(sx * 3.5, 0.5, -6); b.crate(sx * 3.5, 0.5, 6, 0.7); b.barrel(sx * 9, 0.6, -6, 0xff9f43);
+    }
+    const BELT_SPEED = 3.2;
+    return {
+      bases: [new THREE.Vector3(-(W / 2 - 2.5), 0.6, 0), new THREE.Vector3(W / 2 - 2.5, 0.6, 0)],
+      id: 'ctf_factory', name: 'Factory Floor', killY: -5, center: new THREE.Vector3(0, 0, 0), props: b.props, indoor: true,
+      spawns: [...ctfSpawns([[W / 2 - 2, 0.7, -2], [W / 2 - 2, 0.7, 2], [W / 2 - 3.6, 0.7, 0], [10, 0.1, -5.5], [10, 0.1, 5.5], [8.5, 0.1, 0], [5, 0.1, -2]]), new THREE.Vector3(0, 0.1, -6)],
+      // The pit, and the belt itself counts a little (bots cross it quickly rather than stand on it).
+      edgeDist: (p) => Math.min(rectDist(p, PIT), Math.abs(p.x) < BELT / 2 ? 1.2 + (PIT.z - PIT.d / 2 - p.z) * 0.15 : 99),
+      outMsg: (v, by) => (by ? `${by} fed ${v} to the factory!` : `${v} rode the belt into the pit!`),
+      update(dt, t, fighters) {
+        beltTex.offset.y = -(t * BELT_SPEED) / ((D - 2.8) / 4) % 1;
+        if (!fighters.length) return;
+        pushZone(fighters, b.props, (p) => (Math.abs(p.x) < BELT / 2 && p.y < 1.4 && p.z < PIT.z ? 1 : 0), (p, v) => new THREE.Vector3(0, 0, (BELT_SPEED - v.z) * 6), dt);
+        recycleProps(b.props, -4, () => new THREE.Vector3((Math.random() < 0.5 ? -1 : 1) * 6, 2, (Math.random() - 0.5) * 4));
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// Temple Ruins: an old temple floor with holes into the abyss, pillars for cover, and raised altars for the flags.
+const ctfTemple: ArenaDef = {
+  id: 'ctf_temple', name: 'Temple Ruins', ctfOnly: true, hazard: 'Capture the Flag in an old temple: holes in the floor drop into the abyss, and the flags sit on raised altars',
+  sky: [0xd89a5a, 0xffe8c0, 0xe8c090],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const W = 28, D = 16, AH = 0.9;
+    const holes: Rect[] = [{ x: 0, z: -4.6, w: 2.6, d: 3 }, { x: 0, z: 4.6, w: 2.6, d: 3 }, { x: -5.6, z: 0, w: 2.2, d: 2.4 }, { x: 5.6, z: 0, w: 2.2, d: 2.4 }];
+    floorWithHoles(b, W, D, holes, patternTexture('#c8b48a', '#b8a47a', 8, 0.06, 'tiles'));
+    b.box(0, -8, 0, W - 0.2, 14, D - 0.2, toyMaterial(0x8a7454, { roughness: 1, clearcoat: 0 }), { collide: false });
+    const stone = toyMaterial(0xd8c8a4, { roughness: 0.9, clearcoat: 0 }), moss = toyMaterial(0x6a8a4a, { roughness: 1, clearcoat: 0 });
+    // Pillars (some broken short), fallen columns to hide behind.
+    for (const [x, z, h] of [[-8.5, -5.5, 3.2], [-8.5, 5.5, 1.4], [8.5, -5.5, 1.2], [8.5, 5.5, 3.2], [-3, -6.5, 2.4], [3, 6.5, 2.4], [-2.6, 1.6, 1.0], [2.6, -1.6, 1.0]] as const) {
+      const p = b.cylinder(x, h / 2, z, 0.55, h, stone, 14); withOutline(p, 0.02);
+      if (h < 1.5) { const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.55, 0.12, 14), moss); cap.position.set(x, h + 0.05, z); b.add(cap); }
+    }
+    b.box(-3.2, 0.4, 0, 3, 0.8, 0.8, stone, { rotY: 0.4, outline: true }); b.box(3.2, 0.4, 0, 3, 0.8, 0.8, stone, { rotY: 0.4, outline: true });
+    // The altars: a raised square with steps on the inner side, a statue behind each.
+    const bases: THREE.Vector3[] = [];
+    for (const [side, col] of [[-1, 0xff4d4d], [1, 0x3d8bff]] as const) {
+      const cx = side * (W / 2 - 3);
+      b.box(cx, AH / 2, 0, 4.4, AH, 5.4, stone, { outline: true });
+      for (let k = 0; k < 2; k++) b.box(cx - side * (2.2 + 0.3 + k * 0.6), AH * (2 - k) / 3 / 2, 0, 0.6, AH * (2 - k) / 3, 3.2, stone, { outline: true });
+      const statue = b.box(side * (W / 2 - 0.6), AH + 1.5, 0, 0.9, 3, 1.4, toyMaterial(col, { roughness: 0.6 }), { outline: true }); statue.castShadow = true;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.55, 16, 12), toyMaterial(col)); head.position.set(side * (W / 2 - 0.6), AH + 3.4, 0); b.add(head);
+      bases.push(new THREE.Vector3(cx + side * 0.3, AH, 0));
+    }
+    b.ball(0, 0.6, -1.8, 0xffd23f); b.crate(-10, 0.5, -6, 0.7, 0xa8743c); b.crate(10, 0.5, 6, 0.7, 0xa8743c);
+    const altarX = W / 2 - 3;
+    const onAltar = (p: THREE.Vector3) => Math.abs(p.x) > altarX - 2.4 && Math.abs(p.z) < 2.9 && p.y > AH - 0.3;
+    return {
+      bases,
+      id: 'ctf_temple', name: 'Temple Ruins', killY: -4, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: [...ctfSpawns([[altarX - 0.5, AH + 0.1, -1.6], [altarX - 0.5, AH + 0.1, 1.6], [9.5, 0.1, -3.5], [9.5, 0.1, 3.5], [10.5, 0.1, -6.5], [10.5, 0.1, 6.5], [7.5, 0.1, -2]]), new THREE.Vector3(0, 0.1, 1.8)],
+      edgeDist: (p) => Math.min(rectEdgeDist(p, [{ x: 0, z: 0, w: W, d: D }]), ...holes.map((h) => rectDist(p, h))),
+      outMsg: (v, by) => (by ? `${by} sent ${v} into the abyss!` : `${v} fell into the abyss!`),
+      // Up onto an altar by its steps.
+      waypoint: (from, to) => {
+        if (!onAltar(to) || onAltar(from)) return null;
+        const side = to.x < 0 ? -1 : 1;
+        if (Math.abs(from.z) < 1.3 && side * from.x > altarX - 4.4) return null;
+        return new THREE.Vector3(side * (altarX - 4.2), 0, 0);
+      },
+      update() {},
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// Snow Fort: two snow forts (walls with an entrance facing the middle); each fort's catapult lobs snowballs at
+// anyone from the other team near its flag (user request: a snow fort map).
+const ctfSnow: ArenaDef = {
+  id: 'ctf_snow', name: 'Snow Fort', ctfOnly: true, hazard: 'Capture the Flag in the snow: two snow forts, and each fort\'s catapult lobs snowballs at raiders (a ring shows where)',
+  sky: [0x9ec8f0, 0xf4f8ff, 0xe0ecf8],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const W = 28, D = 16, WALL_H = 1.0;
+    const snowTex = patternTexture('#f6f9ff', '#e8eef8', 8, 0.05, 'checker'); snowTex.repeat.set(4, 2);
+    const snowMat = toyMaterial(0xffffff, { map: snowTex, roughness: 0.95, clearcoat: 0 });
+    b.box(0, -0.5, 0, W, 1, D, snowMat, { square: true });
+    b.box(0, -6, 0, W - 0.2, 10, D - 0.2, toyMaterial(0xbfd0e0, { roughness: 1, clearcoat: 0 }), { collide: false });
+    const pond = new THREE.Mesh(new THREE.CircleGeometry(3, 36), toyMaterial(0xbfe6ff, { roughness: 0.05, clearcoat: 1 })); pond.rotation.x = -Math.PI / 2; pond.position.y = 0.02; b.add(pond);
+    // The forts: snow-block walls round three sides with a gap facing the middle.
+    const wallMat = toyMaterial(0xf2f6ff, { roughness: 0.9, clearcoat: 0 });
+    const FX = W / 2 - 3.2, FW = 5.2, FD = 7.2, GAP = 3.0; // fort center x, size, entrance width
+    const bases: THREE.Vector3[] = [];
+    const catapults: { side: number; pos: THREE.Vector3; arm: THREE.Group }[] = [];
+    for (const [side, col] of [[-1, 0xff4d4d], [1, 0x3d8bff]] as const) {
+      const cx = side * FX;
+      b.box(cx + side * (FW / 2), WALL_H / 2, 0, 0.7, WALL_H, FD, wallMat, { outline: true }); // back wall
+      for (const sz of [-1, 1]) {
+        b.box(cx, WALL_H / 2, sz * (FD / 2), FW + 0.7, WALL_H, 0.7, wallMat, { outline: true }); // side walls
+        const seg = (FD - GAP) / 2;
+        b.box(cx - side * (FW / 2), WALL_H / 2, sz * (GAP / 2 + seg / 2), 0.7, WALL_H, seg, wallMat, { outline: true }); // front, with the gap
+      }
+      // Snow bricks on top of the walls (looks), a flag-colored ribbon, and a snowman guard.
+      for (let i = 0; i < 6; i++) { const brick = new THREE.Mesh(new RoundedBoxGeometry(0.7, 0.3, 0.7, 2, 0.08), wallMat); brick.position.set(cx + side * (FW / 2), WALL_H + 0.15, -FD / 2 + 0.6 + i * ((FD - 1.2) / 5)); b.add(brick); }
+      const ribbon = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.12, FD), toyMaterial(col)); ribbon.position.set(cx + side * (FW / 2), WALL_H - 0.2, 0); b.add(ribbon);
+      // The catapult at the back of the fort.
+      const pos = new THREE.Vector3(cx + side * 1.4, 0, side * 2.2);
+      const base = b.box(pos.x, 0.25, pos.z, 1.2, 0.5, 1.0, toyMaterial(0x8a5a34), { outline: true }); base.castShadow = true;
+      const arm = new THREE.Group(); arm.position.set(pos.x, 0.6, pos.z); b.add(arm);
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.6, 0.2), toyMaterial(0x6b4a2a)); bar.position.y = 0.8; arm.add(bar);
+      const cup = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), toyMaterial(0x6b4a2a, { side: THREE.DoubleSide })); cup.rotation.x = Math.PI; cup.position.y = 1.6; arm.add(cup);
+      catapults.push({ side, pos, arm });
+      bases.push(new THREE.Vector3(cx - side * 0.3, 0, 0));
+    }
+    // Snowmen around the field (solid: something to hide behind), and snowballs to throw.
+    const coal = toyMaterial(0x1a1426), carrot = toyMaterial(0xff8a1f);
+    for (const [x, z] of [[-5, -4.6], [5, 4.6], [-5, 4.8], [5, -4.8], [0, -6.2], [0, 6.2]]) {
+      const lo = b.cylinder(x, 0.45, z, 0.55, 0.9, wallMat, 16);
+      const mid = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 12), wallMat); mid.position.set(x, 1.15, z); b.add(mid);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 10), wallMat); head.position.set(x, 1.7, z); b.add(head);
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.3, 8), carrot); nose.rotation.x = Math.PI / 2; nose.position.set(x, 1.7, z + 0.38); b.add(nose);
+      for (const sx of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 4), coal); e.position.set(x + sx * 0.1, 1.78, z + 0.27); b.add(e); }
+      void lo;
+    }
+    for (const [x, z] of [[-2, 1.5], [2, -1.5], [-8, 6], [8, -6]]) b.sphere(x, 0.5, z, 0.42, wallMat, 0.8, 0.1);
+    for (let i = 0; i < 16; i++) { const a = Math.random() * Math.PI * 2, r = 22 + Math.random() * 20; const tree = new THREE.Mesh(new THREE.ConeGeometry(1.8, 5.5, 10), toyMaterial(0x2f6b45, { clearcoat: 0 })); tree.position.set(Math.cos(a) * r, -1, Math.sin(a) * r * 0.6 - 10); b.add(tree); const cap = new THREE.Mesh(new THREE.ConeGeometry(1.0, 1.8, 10), wallMat); cap.position.set(tree.position.x, tree.position.y + 2.2, tree.position.z); b.add(cap); }
+    // Flying snowballs: one per catapult, with a ring where it'll land.
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0x4dabf7, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false });
+    const shots = catapults.map((c) => {
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.55, 16, 12), wallMat); ball.castShadow = true; ball.position.set(0, -100, 0); b.add(ball);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(1.3, 1.6, 32), ringMat); ring.rotation.x = -Math.PI / 2; ring.position.set(0, -100, 0); b.add(ring);
+      return { c, ball, ring, t: -1, from: new THREE.Vector3(), to: new THREE.Vector3(), timer: 4 + c.side };
+    });
+    const inFort = (p: THREE.Vector3) => Math.abs(p.x) > FX - FW / 2 - 0.2 && Math.abs(p.z) < FD / 2;
+    return {
+      bases,
+      movers: [...shots.flatMap((s) => [s.ball, s.ring]), ...catapults.map((c) => c.arm)],
+      id: 'ctf_snow', name: 'Snow Fort', killY: -4, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: [...ctfSpawns([[FX + 0.3, 0.1, -1.8], [FX + 0.3, 0.1, 1.8], [FX - 1.4, 0.1, -1.2], [FX - 1.4, 0.1, 1.2], [FX - 4, 0.1, -5.5], [FX - 4, 0.1, 5.5], [FX - 5.2, 0.1, 0]]), new THREE.Vector3(0, 0.1, -3.8)],
+      edgeDist: (p) => {
+        let d = rectEdgeDist(p, [{ x: 0, z: 0, w: W, d: D }]);
+        for (const s of shots) if (s.t >= 0) d = Math.min(d, Math.hypot(p.x - s.to.x, p.z - s.to.z) - 2);
+        return d;
+      },
+      outMsg: (v, by) => (by ? `${by} knocked ${v} off the snowy cliff!` : `${v} slid off the snowy cliff!`),
+      // Into a fort through its entrance, not into its walls.
+      waypoint: (from, to) => {
+        if (!inFort(to) || inFort(from)) return null;
+        const side = to.x < 0 ? -1 : 1, door = new THREE.Vector3(side * (FX - FW / 2 - 1.6), 0, 0);
+        return Math.abs(from.z) < GAP / 2 - 0.4 && side * from.x > side * door.x - 0.3 ? null : door;
+      },
+      update(dt, t, fighters, fx) {
+        if (!fighters.length) return; // online players: snowballs, rings and catapult arms are movers
+        for (const s of shots) {
+          if (s.t < 0) {
+            s.timer -= dt;
+            s.c.arm.rotation.z = 0;
+            if (s.timer > 0) continue;
+            // Aim at someone from the other team near this fort's flag; else somewhere in the middle.
+            const team = s.c.side < 0 ? 0 : 1, home = bases[team];
+            const raiders = fighters.filter((f) => f.alive && !f.removed && f.team !== team && Math.hypot(f.pos().x - home.x, f.pos().z - home.z) < 10);
+            const target = raiders.length ? raiders[Math.floor(Math.random() * raiders.length)].pos() : new THREE.Vector3((Math.random() - 0.5) * 8, 0, (Math.random() - 0.5) * 10);
+            s.from.copy(s.c.pos).setY(2.2); s.to.set(target.x, 0, target.z); s.t = 0; s.timer = raiders.length ? 3.2 : 6;
+            s.ring.position.set(s.to.x, 0.04, s.to.z); fx.sound('whoosh');
+          } else {
+            s.t += dt / 1.5;
+            s.c.arm.rotation.z = -s.c.side * Math.min(1, s.t * 4) * 1.2;
+            const k = Math.min(1, s.t);
+            s.ball.position.lerpVectors(s.from, s.to, k); s.ball.position.y = s.from.y * (1 - k) + 0.55 + Math.sin(k * Math.PI) * 6;
+            if (k >= 1) {
+              for (const f of fighters) {
+                if (!f.alive || f.removed) continue;
+                const p = f.pos(), d = Math.hypot(p.x - s.to.x, p.z - s.to.z);
+                if (d < 1.7 && p.y < 2.5) { if (!f.isKO()) f.knockOut(1.5); f.applyImpulseAll(new THREE.Vector3(((p.x - s.to.x) / (d || 1)) * 4, 3, ((p.z - s.to.z) / (d || 1)) * 4)); fx.feed(`❄️ ${f.name} got hit by a giant snowball!`); }
+              }
+              fx.burst(s.to.clone().setY(0.5), 0xffffff, 20); fx.sound('crush');
+              s.t = -1; s.ball.position.y = -100; s.ring.position.y = -100;
+            }
+          }
+        }
+        recycleProps(b.props, -5, () => new THREE.Vector3((Math.random() - 0.5) * 6, 2, (Math.random() - 0.5) * 6));
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// Pirate Cove: two docked pirate ships with gangplanks down to a sandbar; the tide floods the sandbar now and then.
+const ctfPirates: ArenaDef = {
+  id: 'ctf_pirates', name: 'Pirate Cove', ctfOnly: true, hazard: 'Capture the Flag between two pirate ships: when the tide comes in the sandbar sinks, so get up on a rock or a ship',
+  sky: [0x4fb0f0, 0xfff4dc, 0xcfe8ff],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const DECK_Y = 1.0, SX = 11.5, SL = 8, SW = 4.8; // ship center x, deck length (x) and width
+    const wood = toyMaterial(0xa8743c, { roughness: 0.8, clearcoat: 0 }), dark = toyMaterial(0x6b4a2a, { roughness: 0.8, clearcoat: 0 });
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), toyMaterial(0x2f8fd0, { roughness: 0.15, clearcoat: 1 })); sea.rotation.x = -Math.PI / 2; sea.position.y = -0.5; b.add(sea);
+    const bases: THREE.Vector3[] = [];
+    const decks: Rect[] = [];
+    for (const [side, col] of [[-1, 0xff4d4d], [1, 0x3d8bff]] as const) {
+      const cx = side * SX;
+      b.box(cx, DECK_Y - 0.25, 0, SL, 0.5, SW, wood, { outline: true });
+      const hull = new THREE.Mesh(new THREE.CylinderGeometry(SW * 0.55, SW * 0.55, SL + 0.4, 20, 1, false, Math.PI, Math.PI), toyMaterial(0x7a3a24, { side: THREE.DoubleSide })); hull.rotation.z = Math.PI / 2; hull.position.set(cx, DECK_Y - 0.5, 0); b.add(hull);
+      // Rails round the back and sides (a gap in the inner side for the gangplank).
+      b.box(cx + side * (SL / 2 - 0.15), DECK_Y + 0.3, 0, 0.3, 0.6, SW, dark, { outline: true });
+      for (const sz of [-1, 1]) {
+        b.box(cx, DECK_Y + 0.3, sz * (SW / 2 - 0.15), SL, 0.6, 0.3, dark, { outline: true });
+        b.box(cx - side * (SL / 2 - 0.15), DECK_Y + 0.3, sz * (SW / 2 - 0.7), 0.3, 0.6, 1.1, dark, { outline: true });
+      }
+      // Mast and a sail in the team color.
+      const mast = b.cylinder(cx + side * 1.5, DECK_Y + 3, 0, 0.18, 6, dark, 10);
+      const sail = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 2.6), toyMaterial(col, { side: THREE.DoubleSide })); sail.position.set(cx + side * 1.5, DECK_Y + 4, 0.2); sail.rotation.y = Math.PI / 2; b.add(sail);
+      void mast;
+      // The gangplank down to the sandbar.
+      const x0 = cx - side * (SL / 2), x1 = side * 5, len = Math.hypot(x0 - x1, DECK_Y), ang = Math.atan2(DECK_Y, Math.abs(x0 - x1));
+      const plank = new THREE.Mesh(new THREE.BoxGeometry(len, 0.2, 2.0), wood); plank.position.set((x0 + x1) / 2, DECK_Y / 2 - 0.08, 0); plank.rotation.z = -side * ang; withOutline(plank, 0.02); b.add(plank);
+      b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cuboid(len / 2, 0.1, 1.0).setTranslation((x0 + x1) / 2, DECK_Y / 2 - 0.08, 0).setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -side * ang)).setFriction(1).setCollisionGroups(worldGroups()), physics.ground));
+      decks.push({ x: cx, z: 0, w: SL, d: SW }, { x: (x0 + x1) / 2, z: 0, w: Math.abs(x0 - x1), d: 2.0 });
+      b.barrel(cx + side * 2.6, DECK_Y + 0.5, 1.2, 0x6b4a2a);
+      bases.push(new THREE.Vector3(cx + side * 0.6, DECK_Y, 0));
+    }
+    // The sandbar in the middle (it sinks at high tide) and two rocks that stay dry.
+    const BAR: Rect = { x: 0, z: 0, w: 10.4, d: 7 };
+    const barMesh = new THREE.Mesh(new RoundedBoxGeometry(BAR.w, 1, BAR.d, 3, 0.3), toyMaterial(0xf2d48a, { roughness: 0.95, clearcoat: 0 })); barMesh.position.set(0, -0.5, 0); barMesh.receiveShadow = true;
+    const barRb = b.kinematic(barMesh, RAPIER.ColliderDesc.cuboid(BAR.w / 2, 0.5, BAR.d / 2));
+    const rocks = [{ x: 0, z: -5.2, r: 1.5 }, { x: 0, z: 5.2, r: 1.5 }];
+    for (const r of rocks) { const m = b.cylinder(r.x, 0.2, r.z, r.r, 1.4, toyMaterial(0x8a8a92, { roughness: 0.9, clearcoat: 0 }), 12); withOutline(m, 0.03); }
+    const chest = b.block(-1.5, 0.4, 1.5, 1.2, 0.8, 0.8, toyMaterial(0x9a6a3a), 3); void chest;
+    b.ball(1.5, 0.6, -1.5, 0xff5d73);
+    teamBanner(b, -15.2, DECK_Y, -1.6, 0xff4d4d); teamBanner(b, 15.2, DECK_Y, 1.6, 0x3d8bff);
+    const tide = { phase: 0, y: 0 };
+    const CYCLE = 22, WARN = 14, FLOOD = 16.5, EBB = 21;
+    const onDeck = (p: THREE.Vector3) => Math.abs(p.x) > SX - SL / 2 - 0.2 && Math.abs(p.z) < SW / 2 && p.y > DECK_Y - 0.3;
+    return {
+      bases,
+      movers: [barMesh],
+      id: 'ctf_pirates', name: 'Pirate Cove', killY: -1.6, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: [...ctfSpawns([[SX + 1, DECK_Y + 0.1, -1.4], [SX + 1, DECK_Y + 0.1, 1.4], [SX - 1.5, DECK_Y + 0.1, -1.4], [SX - 1.5, DECK_Y + 0.1, 1.4], [SX + 2.8, DECK_Y + 0.1, -0.6], [3.5, 0.1, -2.4], [3.5, 0.1, 2.4]]), new THREE.Vector3(0, 1.0, 5.2)],
+      edgeDist: (p) => {
+        const flooding = tide.phase > WARN - 1 && tide.phase < EBB;
+        return Math.max(rectEdgeDist(p, decks), flooding ? -9 : rectEdgeDist(p, [BAR]), ...rocks.map((r) => r.r - 0.2 - Math.hypot(p.x - r.x, p.z - r.z)));
+      },
+      outMsg: (v, by) => (by ? `${by} made ${v} walk the plank!` : `${v} got swept out to sea!`),
+      // Up onto a ship by its gangplank.
+      waypoint: (from, to) => {
+        if (!onDeck(to) || onDeck(from)) return null;
+        const side = to.x < 0 ? -1 : 1;
+        if (Math.abs(from.z) < 0.8 && side * from.x > 3.8) return null;
+        return new THREE.Vector3(side * 4.4, 0, 0);
+      },
+      netState: () => [tide.phase],
+      applyNetState: (a) => { tide.phase = a[0] ?? 0; },
+      update(dt, t, fighters, fx) {
+        sea.position.y = -0.5 + Math.sin(t * 0.8) * 0.05;
+        if (!fighters.length) return; // online players: the sandbar is a mover
+        const before = tide.phase;
+        tide.phase = (tide.phase + dt) % CYCLE;
+        if (before < WARN && tide.phase >= WARN) { fx.announce('🌊 The tide is coming in: get off the sandbar!'); fx.sound('horn'); }
+        const want = tide.phase >= FLOOD && tide.phase < EBB ? -2.6 : 0;
+        tide.y += THREE.MathUtils.clamp(want - tide.y, -dt * 1.6, dt * 1.2);
+        barMesh.position.y = -0.5 + tide.y; barRb.setNextKinematicTranslation({ x: 0, y: barMesh.position.y, z: 0 });
+        recycleProps(b.props, -3, () => new THREE.Vector3((Math.random() < 0.5 ? -1 : 1) * SX, DECK_Y + 1.5, 0));
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// Moon Crater: low gravity, a giant crater in the middle; jump pads launch you across it (or go round by the rims).
+const ctfMoon: ArenaDef = {
+  id: 'ctf_moon', name: 'Moon Crater', ctfOnly: true, gravity: -7, hazard: 'Capture the Flag on the moon: low gravity, a giant crater in the middle, and jump pads that launch you across it',
+  sky: [0x05030f, 0x1a1a3a, 0x0a0a20],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const W = 30, D = 16;
+    const CRATER: Rect = { x: 0, z: 0, w: 12, d: 10.6 };
+    floorWithHoles(b, W, D, [CRATER], patternTexture('#b8b8c0', '#a8a8b2', 8, 0.06, 'checker'));
+    b.box(0, -6, 0, W - 0.2, 10, D - 0.2, toyMaterial(0x8a8a94, { roughness: 1, clearcoat: 0 }), { collide: false });
+    const pit = new THREE.Mesh(new THREE.CircleGeometry(6, 32), new THREE.MeshBasicMaterial({ color: 0x14121e })); pit.rotation.x = -Math.PI / 2; pit.position.y = -8; b.add(pit);
+    for (let i = 0; i < 160; i++) { const st = new THREE.Mesh(new THREE.SphereGeometry(0.1, 5, 4), new THREE.MeshBasicMaterial({ color: 0xffffff })); const a = Math.random() * Math.PI * 2, e = Math.random() * Math.PI * 0.5; st.position.set(Math.cos(a) * Math.cos(e) * 70, Math.sin(e) * 70 - 5, Math.sin(a) * Math.cos(e) * 70); b.add(st); }
+    const earth = new THREE.Mesh(new THREE.SphereGeometry(6, 28, 20), toyMaterial(0x4dabf7, { roughness: 0.6 })); earth.position.set(-25, 18, -45); b.add(earth);
+    // Domes over each base (half spheres, looks only) and a lander.
+    const bases: THREE.Vector3[] = [];
+    for (const [side, col] of [[-1, 0xff4d4d], [1, 0x3d8bff]] as const) {
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(3.2, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), toyMaterial(col, { transparent: true, opacity: 0.18, roughness: 0.1, clearcoat: 1, depthWrite: false })); dome.position.set(side * 12, 0, 0); b.add(dome);
+      teamBanner(b, side * 14.5, 0, -2.8, col);
+      bases.push(new THREE.Vector3(side * 12, 0, 0));
+    }
+    // Jump pads at the crater's edge: they launch you across to the pad opposite.
+    const padMat = new THREE.MeshBasicMaterial({ color: 0x40e0ff });
+    const pads = [-1, 1].flatMap((side) => [-2.6, 2.6].map((z) => {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.0, 0.12, 24), padMat); m.position.set(side * 7.4, 0.06, z); b.add(m);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.08, 6, 24), toyMaterial(0xffd23f, { emissive: 0xffaa00, emissiveIntensity: 0.6 })); ring.rotation.x = Math.PI / 2; ring.position.set(side * 7.4, 0.13, z); b.add(ring);
+      return { side, pos: new THREE.Vector3(side * 7.4, 0, z) };
+    }));
+    for (const [x, z] of [[-10, -5.5], [10, 5.5], [-12.5, 5], [12.5, -5]]) { const r = b.cylinder(x, 0.5, z, 0.9, 1, toyMaterial(0x9a9aa4, { roughness: 1, clearcoat: 0 }), 9); withOutline(r, 0.03); }
+    b.crate(-10, 0.5, 2.5); b.crate(10, 0.5, -2.5, 0.6);
+    const cd = new Map<number, number>();
+    const FLIGHT = 1.7, G = 7;
+    return {
+      bases,
+      id: 'ctf_moon', name: 'Moon Crater', killY: -6, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: [...ctfSpawns([[13.5, 0.1, -1.6], [13.5, 0.1, 1.6], [11, 0.1, -2.6], [11, 0.1, 2.6], [9.5, 0.1, -6.5], [9.5, 0.1, 6.5], [10, 0.1, 0]]), new THREE.Vector3(0, 0.1, 6.6)],
+      edgeDist: (p) => Math.min(rectEdgeDist(p, [{ x: 0, z: 0, w: W, d: D }]), rectDist(p, CRATER)),
+      outMsg: (v, by) => (by ? `${by} knocked ${v} into the crater!` : `${v} fell into the crater!`),
+      // Across the crater: walk onto one of our jump pads (it does the rest).
+      waypoint: (from, to) => {
+        const sideFrom = from.x < -CRATER.w / 2 ? -1 : from.x > CRATER.w / 2 ? 1 : 0, sideTo = to.x < 0 ? -1 : 1;
+        if (sideFrom === 0 || sideFrom === sideTo || Math.abs(from.z) > CRATER.d / 2 + 0.3) return null; // on a rim: just walk round
+        const pad = pads.filter((pd) => pd.side === sideFrom).sort((a, c) => a.pos.distanceTo(from) - c.pos.distanceTo(from))[0];
+        return pad.pos.clone();
+      },
+      update(dt, t, fighters, fx) {
+        if (!fighters.length) return;
+        for (const pd of pads) {
+          for (const f of fighters) {
+            if (!f.alive || f.removed || (cd.get(f.id) ?? 0) > t) continue;
+            const p = f.pos();
+            if (Math.hypot(p.x - pd.pos.x, p.z - pd.pos.z) > 1.0 || p.y > 1.6) continue;
+            // Launch toward the pad straight across, on a curve that lands there.
+            const to = new THREE.Vector3(-pd.pos.x, 0, pd.pos.z), d = to.clone().sub(p);
+            const v = new THREE.Vector3(d.x / FLIGHT, (0.3 - p.y + 0.5 * G * FLIGHT * FLIGHT) / FLIGHT, d.z / FLIGHT);
+            const cur = f.vel();
+            f.applyImpulseAll(v.sub(cur));
+            f.fallSafeT = FLIGHT + 0.6; // landing from a jump pad doesn't knock you out
+            cd.set(f.id, t + FLIGHT + 0.4);
+            fx.sound('whoosh'); fx.burst(pd.pos.clone().setY(0.3), 0x40e0ff, 10);
+          }
+        }
+        recycleProps(b.props, -5, () => new THREE.Vector3((Math.random() < 0.5 ? -1 : 1) * 11, 2, (Math.random() - 0.5) * 4));
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// Candy Kingdom: a chocolate river that drags you toward a chocolate waterfall, bouncy gumdrops, and cake bases.
+const ctfCandy: ArenaDef = {
+  id: 'ctf_candy', name: 'Candy Kingdom', ctfOnly: true, hazard: 'Capture the Flag in candy land: the chocolate river drags you toward its waterfall (cross on the cookie bridge), and gumdrops bounce you',
+  sky: [0xff9ad5, 0xfff0fa, 0xffd0ec],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const W = 28, D = 16, RIVER = 3.2, BRIDGE_Z = -3.2, CAKE_H = 0.7;
+    const frost = patternTexture('#ffd6ec', '#ffc8e4', 8, 0.03, 'checker');
+    floorWithHoles(b, W, D, [], frost);
+    b.box(0, -6, 0, W - 0.2, 10, D - 0.2, toyMaterial(0xc98a5a, { roughness: 0.8, clearcoat: 0 }), { collide: false });
+    // The chocolate river (shallow: you wade, slowly, and it carries you toward the waterfall at the front).
+    const choco = new THREE.Mesh(new THREE.PlaneGeometry(RIVER, D), toyMaterial(0x5a2e14, { roughness: 0.25, clearcoat: 1 })); choco.rotation.x = -Math.PI / 2; choco.position.set(0, 0.03, 0); b.add(choco);
+    const fall = new THREE.Mesh(new THREE.PlaneGeometry(RIVER, 8), toyMaterial(0x5a2e14, { roughness: 0.3, clearcoat: 1, side: THREE.DoubleSide })); fall.position.set(0, -4, D / 2 + 0.05); b.add(fall);
+    // The cookie bridge across it.
+    const cookie = new THREE.Mesh(new RoundedBoxGeometry(RIVER + 1.2, 0.3, 2.4, 2, 0.12), toyMaterial(0xd9a25a, { roughness: 0.8 })); cookie.position.set(0, 0.15, BRIDGE_Z); b.add(cookie);
+    b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cuboid((RIVER + 1.2) / 2, 0.15, 1.2).setTranslation(0, 0.15, BRIDGE_Z).setCollisionGroups(worldGroups()), physics.ground));
+    // Cakes for the bases (raised, with a step), candy canes and lollipops for cover, gumdrops that bounce you.
+    const bases: THREE.Vector3[] = [];
+    for (const [side, col] of [[-1, 0xff4d4d], [1, 0x3d8bff]] as const) {
+      const cx = side * (W / 2 - 3.2);
+      const cake = b.cylinder(cx, CAKE_H / 2, 0, 2.8, CAKE_H, toyMaterial(0xfff4e8, { roughness: 0.6 }), 32); withOutline(cake, 0.03);
+      const icing = new THREE.Mesh(new THREE.TorusGeometry(2.8, 0.12, 8, 40), toyMaterial(col)); icing.rotation.x = Math.PI / 2; icing.position.set(cx, CAKE_H, 0); b.add(icing);
+      b.box(cx - side * 3.1, CAKE_H / 4, 0, 0.7, CAKE_H / 2, 2.2, toyMaterial(0xffd6ec), { outline: true }); // a step up
+      for (let i = 0; i < 6; i++) { const ch = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), toyMaterial(0xd61f2e, { clearcoat: 1 })); const a = (i / 6) * Math.PI * 2; ch.position.set(cx + Math.cos(a) * 2.3, CAKE_H + 0.18, Math.sin(a) * 2.3); b.add(ch); }
+      teamBanner(b, cx + side * 2.0, CAKE_H, -1.6, col);
+      bases.push(new THREE.Vector3(cx, CAKE_H, 0));
+    }
+    const caneTex = canvasTex(32, 128, (g) => { for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#ffffff' : '#e8323c'; g.fillRect(0, i * 16, 32, 16); } });
+    for (const [x, z] of [[-6.5, -5], [6.5, 5], [-6.5, 5.5], [6.5, -5.5]]) { const c = b.cylinder(x, 1.2, z, 0.25, 2.4, toyMaterial(0xffffff, { map: caneTex }), 12); c.rotation.y = 0.5; }
+    for (const [x, z, c] of [[-4, 1.5, 0x7cd67c], [4, -1.5, 0xffd23f]] as const) { const stick = b.cylinder(x, 0.8, z, 0.08, 1.6, toyMaterial(0xffffff), 8); void stick; const pop = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.18, 24), toyMaterial(c, { clearcoat: 1 })); pop.rotation.x = Math.PI / 2; pop.position.set(x, 1.9, z); b.add(pop); }
+    const gumCols = [0xff5d73, 0x7cd67c, 0x4dabf7, 0xffd23f];
+    const gums = [[-8.5, 3.5], [8.5, -3.5], [-3.2, 5.8], [3.2, -5.8]].map(([x, z], i) => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(1.1, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), toyMaterial(gumCols[i], { roughness: 0.3, clearcoat: 0.8, transparent: true, opacity: 0.9 })); m.scale.y = 0.7; m.position.set(x, 0, z); b.add(m);
+      return { x, z };
+    });
+    b.sphere(-2, 0.6, -6, 0.5, toyMaterial(0xff9ad5), 1); b.sphere(2, 0.6, 6, 0.5, toyMaterial(0x9fd8ff), 1);
+    const inRiver = (p: THREE.Vector3) => Math.abs(p.x) < RIVER / 2 && !(Math.abs(p.z - BRIDGE_Z) < 1.2 && p.y > 0.2);
+    const onCake = (p: THREE.Vector3) => Math.abs(p.x) > W / 2 - 6 && Math.hypot(Math.abs(p.x) - (W / 2 - 3.2), p.z) < 2.8 && p.y > CAKE_H - 0.3;
+    const bounceCd = new Map<number, number>();
+    return {
+      bases,
+      id: 'ctf_candy', name: 'Candy Kingdom', killY: -4, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: [...ctfSpawns([[W / 2 - 3.2, CAKE_H + 0.1, -1.4], [W / 2 - 3.2, CAKE_H + 0.1, 1.4], [W / 2 - 2, CAKE_H + 0.1, 0], [9, 0.1, -3], [9, 0.1, 3], [8, 0.1, -6.5], [6, 0.1, 0]]), new THREE.Vector3(-3, 0.1, -1.5)],
+      // The river counts as a soft edge (bots use the bridge), the waterfall end of it as a real one.
+      edgeDist: (p) => Math.min(rectEdgeDist(p, [{ x: 0, z: 0, w: W, d: D }]), inRiver(p) ? 0.9 - Math.max(0, p.z - 4) * 0.4 : 99),
+      outMsg: (v, by) => (by ? `${by} sent ${v} over the chocolate waterfall!` : `${v} went over the chocolate waterfall!`),
+      waypoint: (from, to) => {
+        // Over the river by the cookie bridge; up onto a cake by its step.
+        const sideFrom = from.x < -RIVER / 2 - 0.4 ? -1 : from.x > RIVER / 2 + 0.4 ? 1 : 0, sideTo = to.x < 0 ? -1 : 1;
+        if (sideFrom !== sideTo) {
+          if (sideFrom === 0) return new THREE.Vector3(sideTo * (RIVER / 2 + 1.4), 0, BRIDGE_Z);
+          return Math.abs(from.z - BRIDGE_Z) < 0.8 && Math.abs(from.x) < RIVER / 2 + 1.6 ? new THREE.Vector3(sideTo * (RIVER / 2 + 1.4), 0, BRIDGE_Z) : new THREE.Vector3(sideFrom * (RIVER / 2 + 1.0), 0, BRIDGE_Z);
+        }
+        if (onCake(to) && !onCake(from)) { const stepX = sideTo * (W / 2 - 3.2 - 3.6); return Math.abs(from.z) < 0.9 && sideTo * from.x > sideTo * stepX - 0.4 ? null : new THREE.Vector3(stepX, 0, 0); }
+        return null;
+      },
+      update(dt, t, fighters, fx) {
+        (choco.material as THREE.MeshPhysicalMaterial).color.setHSL(0.06, 0.6, 0.2 + Math.sin(t * 2) * 0.01);
+        if (!fighters.length) return;
+        // Wading: thick chocolate slows you and carries you toward the waterfall (and over it near the end).
+        pushZone(fighters, b.props, (p) => (inRiver(p) && p.y < 1.4 && p.y > -1 ? 1 : 0), (p, v) => new THREE.Vector3(-v.x * 2.5, 0, 3.2 - v.z * 1.5), dt);
+        for (const f of fighters) if (f.alive && !f.removed && inRiver(f.pos()) && f.pos().z > D / 2 - 0.3) f.applyImpulseAll(new THREE.Vector3(0, -2, 2));
+        // Gumdrops bounce anyone who steps on them.
+        for (const f of fighters) {
+          if (!f.alive || f.removed || (bounceCd.get(f.id) ?? 0) > t) continue;
+          const p = f.pos();
+          if (gums.some((g) => Math.hypot(p.x - g.x, p.z - g.z) < 1.1) && p.y < 1.9) { bounceCd.set(f.id, t + 0.8); f.applyImpulseAll(new THREE.Vector3(0, 9 - f.vel().y, 0)); fx.sound('whoosh'); }
+        }
+        recycleProps(b.props, -5, () => new THREE.Vector3((Math.random() < 0.5 ? -1 : 1) * 7, 2, (Math.random() - 0.5) * 6));
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, highway, spleef, cheese, nest, junk, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring, vinyl, seesaw, clawgame, pinball, bouncy, kitchen, rink, wrecking, balloons, pond, airlock, dominoes, desert, lasers, bowling, elevator, graveyard, twister, carousel, popcorn, sprinkler, airhockey, bathtub, bridge, swingship, trampoline, sundae, chess, clock, piano, junkyard,
+  // Capture the Flag maps (Capture the Flag only uses these; every other mode can play them too):
+  forts, ctfIslands, ctfTowers, ctfSky, ctfFactory, ctfTemple, ctfSnow, ctfPirates, ctfMoon, ctfCandy];

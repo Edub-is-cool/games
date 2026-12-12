@@ -128,7 +128,7 @@ export class Match {
   // ---------------- rounds / waves ----------------
 
   private pickArena(): ArenaDef {
-    const ok = (a: ArenaDef) => this.cfg.mode !== 'ctf' || a.ctf !== false; // Capture the Flag skips maps that move or fall apart
+    const ok = (a: ArenaDef) => this.cfg.mode !== 'ctf' || !!a.ctfOnly; // Capture the Flag plays only its own maps (the other modes can play every map)
     if (this.cfg.arena === 'playlist') {
       // The picked maps in order, one per round (Horde: per wave), starting over after the last.
       const list = (this.cfg.playlist ?? []).map((id) => ARENAS.find((a) => a.id === id)).filter((a): a is ArenaDef => !!a && ok(a));

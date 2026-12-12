@@ -365,7 +365,7 @@ export class UI {
       case 'maps-done': this.show('lobby'); break;
       case 'map-toggle': case 'maps-all': case 'maps-none': {
         const id = el.dataset.id!, list = this.cfg.playlist ?? [];
-        this.cfg.playlist = act === 'maps-all' ? ARENAS.map((a) => a.id) : act === 'maps-none' ? [] : list.includes(id) ? list.filter((x) => x !== id) : ARENAS.map((a) => a.id).filter((x) => x === id || list.includes(x));
+        this.cfg.playlist = act === 'maps-all' ? [...new Set([...list, ...ARENAS.filter((a) => this.arenaFits(a)).map((a) => a.id)])] : act === 'maps-none' ? list.filter((id) => { const a = ARENAS.find((x) => x.id === id); return !a || !this.arenaFits(a); }) : list.includes(id) ? list.filter((x) => x !== id) : ARENAS.map((a) => a.id).filter((x) => x === id || list.includes(x));
         localStorage.setItem('kp-playlist', JSON.stringify(this.cfg.playlist));
         this.renderMaps(); break;
       }
@@ -669,7 +669,9 @@ export class UI {
     if (now && this.wasComplete === false) this.notify(`🌟 You're a ${badges(['completionist'])} again!`, [['OK', 'notify-close']]);
     this.wasComplete = now;
   }
-  private playlist() { return (this.cfg.playlist ?? []).map((id) => ARENAS.find((a) => a.id === id)).filter((a): a is (typeof ARENAS)[number] => !!a); }
+  // Capture the Flag plays only its own maps; every other mode can play every map, those included (user request).
+  private arenaFits(a: (typeof ARENAS)[number]) { return this.cfg.mode !== 'ctf' || !!a.ctfOnly; }
+  private playlist() { return (this.cfg.playlist ?? []).map((id) => ARENAS.find((a) => a.id === id)).filter((a): a is (typeof ARENAS)[number] => !!a && this.arenaFits(a)); }
   private arenaLabel() {
     if (this.cfg.arena === 'random') return 'Random';
     if (this.cfg.arena === 'playlist') { const n = this.playlist().length; return n ? `🔁 My maps (${n})` : '🔁 My maps (none)'; }
@@ -679,8 +681,8 @@ export class UI {
   private renderMaps() {
     const on = new Set(this.cfg.playlist ?? []);
     this.panels.maps.innerHTML = `<h2>Pick maps</h2><div class="hint">The match goes through the picked maps in order, one per round${this.cfg.mode === 'horde' ? ' (one per wave)' : ''}, then starts over.</div>
-      <div class="map-pick">${ARENAS.map((a) => `<button class="ui-clickable map-opt${on.has(a.id) ? ' on' : ''}" data-act="map-toggle" data-id="${a.id}" title="${esc(a.hazard)}">${on.has(a.id) ? '✅' : '⬜'} ${esc(a.name)}</button>`).join('')}</div>
-      <div class="map-btns"><button class="ui-clickable tiny" data-act="maps-all">All</button><button class="ui-clickable tiny" data-act="maps-none">None</button><button class="ui-clickable big" data-act="maps-done">Done (${on.size} picked)</button></div>`;
+      <div class="map-pick">${ARENAS.filter((a) => this.arenaFits(a)).map((a) => `<button class="ui-clickable map-opt${on.has(a.id) ? ' on' : ''}" data-act="map-toggle" data-id="${a.id}" title="${esc(a.hazard)}">${on.has(a.id) ? '✅' : '⬜'} ${esc(a.name)}</button>`).join('')}</div>
+      <div class="map-btns"><button class="ui-clickable tiny" data-act="maps-all">All</button><button class="ui-clickable tiny" data-act="maps-none">None</button><button class="ui-clickable big" data-act="maps-done">Done (${this.playlist().length} picked)</button></div>`;
     this.focus.maps.draw();
   }
 
@@ -717,14 +719,16 @@ export class UI {
     if (key === 'mode') {
       this.cfg.mode = cyc<Mode>(['brawl', 'crews', 'ctf', 'horde', 'hill'], this.cfg.mode);
       // Capture the Flag: only Red and Blue, and only maps that stay put.
-      if (this.cfg.mode === 'ctf') { for (const p of this.players) p.team %= 2; this.botTeamOverride = this.botTeamOverride.map((t) => t % 2); const a = ARENAS.find((x) => x.id === this.cfg.arena); if (a && a.ctf === false) this.cfg.arena = 'random'; }
+      if (this.cfg.mode === 'ctf') { for (const p of this.players) p.team %= 2; this.botTeamOverride = this.botTeamOverride.map((t) => t % 2); }
+      // Capture the Flag only has its own maps: an arena that isn't one goes back to Random.
+      { const a = ARENAS.find((x) => x.id === this.cfg.arena); if (a && !this.arenaFits(a)) this.cfg.arena = 'random'; }
     }
     if (key === 'rounds' && this.cfg.mode === 'ctf') { this.cfg.ctfCaps = Math.max(1, Math.min(10, (this.cfg.ctfCaps ?? 3) + dir)); localStorage.setItem('kp-ctf', String(this.cfg.ctfCaps)); }
     else if (key === 'rounds' && this.cfg.mode === 'hill') { this.cfg.hillPoints = cyc([30, 45, 60, 90, 120], this.cfg.hillPoints ?? 60); localStorage.setItem('kp-hill', String(this.cfg.hillPoints)); }
     else if (key === 'rounds') this.cfg.roundsToWin = Math.max(1, Math.min(10, this.cfg.roundsToWin + dir));
     if (key === 'bots') this.bots = Math.max(0, Math.min(MAX - this.players.length, this.bots + dir));
     if (key === 'difficulty') this.cfg.difficulty = cyc<Difficulty>(['easy', 'normal', 'hard'], this.cfg.difficulty);
-    if (key === 'arena') this.cfg.arena = cyc(['random', 'playlist', ...ARENAS.filter((a) => this.cfg.mode !== 'ctf' || a.ctf !== false).map((a) => a.id)], this.cfg.arena);
+    if (key === 'arena') this.cfg.arena = cyc(['random', 'playlist', ...ARENAS.filter((a) => this.arenaFits(a)).map((a) => a.id)], this.cfg.arena);
     if (key === 'public' && this.net) {
       const on = !this.net.publicPeer;
       this.publicBusy = true;

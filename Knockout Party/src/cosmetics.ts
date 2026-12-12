@@ -113,6 +113,7 @@ function clayTexture() {
 // working); the material is shiny metal.
 const METAL_COLORS: Record<number, { color: number; belly: number; opts: Partial<THREE.MeshPhysicalMaterialParameters> }> = {
   0xd4a017: { color: 0xffc23a, belly: 0xffe08a, opts: { metalness: 0.95, roughness: 0.2, clearcoat: 0.8, clearcoatRoughness: 0.15, sheen: 0, envMapIntensity: 2.8 } },
+  0xb06a32: { color: 0xd08a4e, belly: 0xf0b888, opts: { metalness: 0.95, roughness: 0.22, clearcoat: 0.8, clearcoatRoughness: 0.15, sheen: 0, envMapIntensity: 2.8 } }, // bronze (user request)
   0xb8c0cc: { color: 0xe6ebf2, belly: 0xf6f8fb, opts: { metalness: 0.95, roughness: 0.18, clearcoat: 0.8, clearcoatRoughness: 0.15, sheen: 0, envMapIntensity: 2.8 } },
 };
 

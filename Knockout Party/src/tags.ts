@@ -2,7 +2,7 @@
 // Order matters: the first one someone has decides their chat color.
 export type TagId = 'moderator' | 'champion' | 'youtube' | 'vip' | 'tester' | 'completionist';
 export const TAGS: Record<TagId, { label: string; icon: string; perm: string }> = {
-  completionist: { label: 'Completionist', icon: '🌟', perm: 'Rainbow chat, a rainbow trail when they run, and 8 extra fighter colors' }, // earned: every achievement (first: it wins the chat color unless they pick another)
+  completionist: { label: 'Completionist', icon: '🌟', perm: 'Rainbow chat, a rainbow trail when they run, and 9 extra fighter colors' }, // earned: every achievement (first: it wins the chat color unless they pick another)
   moderator: { label: 'Moderator', icon: '🔨', perm: 'Can kick and mute players in online lobbies' },
   champion: { label: 'Champion', icon: '🏆', perm: 'Gold explosion on every knockout they land' },
   youtube: { label: 'YouTube Creator', icon: '▶', perm: 'Red chat with a chime' },

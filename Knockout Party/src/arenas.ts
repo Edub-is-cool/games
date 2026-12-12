@@ -6268,6 +6268,154 @@ const forts: ArenaDef = {
   },
 };
 
+// ---------------- Ferris Wheel (an ocean map: a boardwalk, a turning wheel, the sea all round) ----------------
+
+const ferris: ArenaDef = {
+  id: 'ferris', name: 'Ferris Wheel', hazard: 'A boardwalk Ferris wheel over the sea: hop on a gondola and ride it up. Fall in the ocean and swim back fast before you drown or the sharks get you',
+  sky: [0x5ab0ff, 0xffe8d0, 0xd6ecff],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const waterY = -0.6;
+    const WR = 6.6, HANG = 2.3, N = 8; // wheel radius, how far a gondola hangs below the rim, gondolas
+    const HUB = new THREE.Vector3(0, WR + HANG + 0.25, 0); // the bottom gondola passes just above the boardwalk
+    const GW = 3.0, GD = 2.4; // gondola size (x, z)
+    // The boardwalk in front of the wheel, and a little landing stage either side of its foot.
+    const plankTex = patternTexture('#c99a6a', '#b88a5c', 10, 0.02, 'planks');
+    const rects = [{ x: 0, z: 4.6, w: 24, d: 4.6 }, { x: -9.5, z: 0.2, w: 5, d: 4.4 }, { x: 9.5, z: 0.2, w: 5, d: 4.4 }];
+    // The dock is built in sections that slowly break off and fall into the sea over the round (user request).
+    type Sec = Rect & { mesh: THREE.Mesh; col: RAPIER.Collider | null; state: number; t: number; vy: number };
+    const secs: Sec[] = [];
+    const plankMat = toyMaterial(0xffffff, { map: (() => { plankTex.repeat.set(0.6, 0.6); return plankTex; })(), roughness: 0.8, clearcoat: 0 }), crackMat = toyMaterial(0x8a5a34, { roughness: 0.9, clearcoat: 0 });
+    const post = toyMaterial(0x6b4a30, { roughness: 0.9, clearcoat: 0 });
+    for (const r of rects) {
+      const nx = Math.round(r.w / 2), nz = r.d > 4.5 ? 2 : 1, sw = r.w / nx, sd = r.d / nz;
+      for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
+        const x = r.x - r.w / 2 + sw * (i + 0.5), z = r.z - r.d / 2 + sd * (k + 0.5);
+        const mesh = new THREE.Mesh(new RoundedBoxGeometry(sw - 0.04, 0.5, sd - 0.04, 2, 0.04), plankMat); mesh.position.set(x, -0.25, z); mesh.receiveShadow = true; mesh.castShadow = true; b.add(mesh);
+        const col = physics.world.createCollider(RAPIER.ColliderDesc.cuboid(sw / 2, 0.25, sd / 2).setTranslation(x, -0.25, z).setFriction(0.9).setCollisionGroups(worldGroups()), physics.ground);
+        b.colliders.push(col);
+        secs.push({ x, z, w: sw, d: sd, mesh, col, state: 0, t: 0, vy: 0 });
+      }
+      for (let px = r.x - r.w / 2 + 0.4; px <= r.x + r.w / 2 - 0.3; px += 3) for (const pz of [r.z - r.d / 2 + 0.3, r.z + r.d / 2 - 0.3]) b.cylinder(px, -2.2, pz, 0.22, 3.6, post, 12, false);
+    }
+    const dockRects = () => secs.filter((sc) => sc.state < 2);
+    // Railings along the back of the boardwalk (low: you can be thrown over them).
+    b.box(0, 0.35, 6.75, 24, 0.7, 0.2, toyMaterial(0xffffff), { outline: true });
+    // The wheel: a rim, spokes and a hub on two A-frame legs (looks), turning slowly.
+    const wheel = new THREE.Group(); wheel.position.copy(HUB); b.add(wheel);
+    const steel = toyMaterial(0xffffff, { metalness: 0.3, roughness: 0.4 }), red = toyMaterial(0xff5d73);
+    for (const z of [-1.4, 1.4]) { const rim = new THREE.Mesh(new THREE.TorusGeometry(WR, 0.12, 8, 64), red); rim.position.z = z; wheel.add(rim); }
+    for (let i = 0; i < N * 2; i++) { const a = (i / (N * 2)) * Math.PI * 2; for (const z of [-1.4, 1.4]) { const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, WR, 6), steel); sp.position.set(Math.cos(a) * WR / 2, Math.sin(a) * WR / 2, z); sp.rotation.z = a - Math.PI / 2; wheel.add(sp); } }
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 3.2, 20), toyMaterial(0xffd23f)); hub.rotation.x = Math.PI / 2; wheel.add(hub);
+    const bulbs: THREE.MeshBasicMaterial[] = [];
+    for (let i = 0; i < 24; i++) { const m = new THREE.MeshBasicMaterial({ color: 0xffd23f }); bulbs.push(m); const bl = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), m); const a = (i / 24) * Math.PI * 2; bl.position.set(Math.cos(a) * WR, Math.sin(a) * WR, 1.55); wheel.add(bl); }
+    for (const z of [-2.2, 2.2]) for (const sx of [-1, 1]) { const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 11, 10), steel); leg.position.set(sx * 2.6, HUB.y / 2 - 1.2, z * 0.9); leg.scale.y = (HUB.y + 2) / 11; leg.rotation.z = sx * 0.33; b.add(leg); }
+    // The gondolas: kinematic platforms that hang level as the wheel turns (ride them up!), with a low back rail.
+    const cols = [0xff5d73, 0x4dabf7, 0xffd23f, 0x7cd67c, 0xc77dff, 0xff9f43, 0x2ec4b6, 0xff7eb6];
+    const gondolas = cols.map((col, i) => {
+      const g = new THREE.Group(); b.add(g);
+      const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
+      rb.userData = { kind: 'world' } satisfies BodyTag; b.bodies.push(rb);
+      physics.world.createCollider(RAPIER.ColliderDesc.cuboid(GW / 2, 0.15, GD / 2).setTranslation(0, -0.15, 0).setFriction(1).setCollisionGroups(worldGroups()), rb);
+      physics.world.createCollider(RAPIER.ColliderDesc.cuboid(GW / 2, 0.3, 0.08).setTranslation(0, 0.3, -GD / 2 + 0.08).setCollisionGroups(worldGroups()), rb);
+      // A flat roof you can climb onto (grab its edge) and fight on.
+      physics.world.createCollider(RAPIER.ColliderDesc.cuboid(GW / 2 - 0.1, 0.08, GD / 2 - 0.1).setTranslation(0, 2.45, 0).setFriction(1).setCollisionGroups(worldGroups()), rb);
+      const floor = new THREE.Mesh(new RoundedBoxGeometry(GW, 0.3, GD, 2, 0.08), toyMaterial(col)); floor.position.y = -0.15; floor.castShadow = true; floor.receiveShadow = true; withOutline(floor, 0.03); g.add(floor);
+      const back = new THREE.Mesh(new RoundedBoxGeometry(GW, 0.6, 0.16, 2, 0.05), toyMaterial(col)); back.position.set(0, 0.3, -GD / 2 + 0.08); g.add(back);
+      const roof = new THREE.Mesh(new RoundedBoxGeometry(GW - 0.2, 0.16, GD - 0.2, 2, 0.05), toyMaterial(0xffffff)); roof.position.y = 2.45; roof.castShadow = true; withOutline(roof, 0.03); g.add(roof);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(GW - 0.18, 0.06, GD - 0.18), toyMaterial(col)); stripe.position.y = 2.36; g.add(stripe);
+      for (const sx of [-1, 1]) { const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.3, 6), steel); rod.position.set(sx * (GW / 2 - 0.1), 1.15, -GD / 2 + 0.1); g.add(rod); }
+      return { g, rb, base: (i / N) * Math.PI * 2, pos: new THREE.Vector3(), tilt: 0, tiltV: 0, state: 'on' as 'on' | 'falling' | 'gone', fallY: 0, fallV: 0 };
+    });
+    let ang = 0;
+    const zAxis = new THREE.Vector3(0, 0, 1), q = new THREE.Quaternion();
+    const place = () => gondolas.forEach((gd) => {
+      const a = gd.base + ang;
+      if (gd.state === 'gone') { gd.pos.set(0, -100, 0); gd.g.position.copy(gd.pos); gd.rb.setNextKinematicTranslation(gd.pos); return; }
+      gd.pos.set(HUB.x + Math.cos(a) * WR, HUB.y + Math.sin(a) * WR - HANG, 0); // hangs below its spot on the rim
+      if (gd.state === 'falling') gd.pos.y = gd.fallY;
+      // It swings on its hanger (tilts about the axle direction).
+      q.setFromAxisAngle(zAxis, gd.tilt);
+      gd.g.position.copy(gd.pos); gd.g.quaternion.copy(q);
+      gd.rb.setNextKinematicTranslation(gd.pos); gd.rb.setNextKinematicRotation(q);
+    });
+    place(); gondolas.forEach((gd) => gd.rb.setTranslation(gd.pos, true));
+    b.crate(-6, 0.5, 4.5); b.barrel(6, 0.6, 5, 0xff5d73); b.ball(2, 0.6, 3.6, 0x4dabf7); b.crate(9.5, 0.5, 0.5, 0.6);
+    const ocean = makeOcean(b, waterY);
+    const allRects = () => [...rects, ...gondolas.map((gd) => ({ x: gd.pos.x, z: 0, w: GW, d: GD }))];
+    const standEdge = (p: THREE.Vector3) => Math.max(rectEdgeDist(p, dockRects()) - 0.05, ...gondolas.map((gd) => (gd.state === 'on' && Math.abs(p.y - gd.pos.y - 1) < 1.4 ? rectEdgeDist(p, [{ x: gd.pos.x, z: 0, w: GW, d: GD }]) : -9)));
+    const sharks = makeSharks(b, 2, waterY, new THREE.Vector3(0, 0, 2), 15, (p) => rectEdgeDist(p, dockRects()));
+    const spin = { speed: 0.16, timer: 18, state: 'calm' as 'calm' | 'fast' | 'slow', t: 0, dropped: false };
+    const dock = { timer: 15, n: 0 };
+    void allRects;
+    return {
+      movers: [...sharks.meshes, wheel, ...gondolas.map((gd) => gd.g), ...secs.map((sc) => sc.mesh)],
+      id: 'ferris', name: 'Ferris Wheel', killY: waterY - 3, center: new THREE.Vector3(0, 2, 2), props: b.props,
+      spawns: [-10, -7, -4, -1, 2, 5, 8, 10.5].flatMap((x, i) => [new THREE.Vector3(x, 0.1, i % 2 ? 3.6 : 5.6)]).concat([new THREE.Vector3(-9.5, 0.1, -0.6), new THREE.Vector3(9.5, 0.1, -0.6), new THREE.Vector3(-3.5, 0.1, 3.4), new THREE.Vector3(3.5, 0.1, 5.8), new THREE.Vector3(0, 0.1, 4.6), new THREE.Vector3(-11, 0.1, 1.2), new THREE.Vector3(11, 0.1, 1.2)]),
+      edgeDist: standEdge,
+      outMsg: (v, by, how) => wetMsg(v, by, how),
+      update(dt, t, fighters, fx) {
+        bulbs.forEach((m, i) => m.color.setHex((Math.floor(t * 3) + i) % 3 ? 0xffd23f : 0xff5d73));
+        ocean.update(dt, t, fighters, b.props, fx); sharks.update(dt, t, fighters, fx);
+        if (!fighters.length) return; // online players: wheel and gondolas are movers
+        // It always turns slowly; every so often it speeds up, and at full speed the gondola with the most people in it
+        // breaks off and falls into the sea, for good (user request).
+        spin.timer -= dt;
+        if (spin.state === 'calm' && spin.timer <= 0) { spin.state = 'fast'; spin.t = 0; spin.dropped = false; fx.announce('🎡 The wheel is speeding up!'); fx.sound('horn'); }
+        if (spin.state === 'fast') {
+          spin.t += dt;
+          spin.speed += (0.7 - spin.speed) * Math.min(1, dt * 1.5);
+          if (!spin.dropped && spin.t > 2.6) {
+            spin.dropped = true;
+            const count = (gd: (typeof gondolas)[number]) => fighters.filter((f) => f.alive && !f.removed && Math.abs(f.pos().x - gd.pos.x) < GW / 2 + 0.3 && Math.abs(f.pos().z) < GD / 2 + 0.3 && f.pos().y > gd.pos.y - 0.5 && f.pos().y < gd.pos.y + 3.4).length;
+            const on = gondolas.filter((gd) => gd.state === 'on').map((gd) => ({ gd, n: count(gd) })).sort((x, y) => y.n - x.n);
+            if (on.length && on[0].n > 0) {
+              const gd = on[0].gd; gd.state = 'falling'; gd.fallY = gd.pos.y; gd.fallV = 0;
+              fx.announce('🎡 A gondola broke off!'); fx.sound('crush'); fx.shake(0.4);
+            }
+          }
+          if (spin.t > 4) { spin.state = 'slow'; }
+        } else if (spin.state === 'slow') {
+          spin.speed += (0.16 - spin.speed) * Math.min(1, dt * 1.2);
+          if (spin.speed < 0.18) { spin.speed = 0.16; spin.state = 'calm'; spin.timer = Math.max(10, 20 - fx.roundTime() * 0.05); }
+        }
+        ang -= dt * spin.speed;
+        wheel.rotation.z = ang;
+        for (const gd of gondolas) {
+          // A gondola that broke off is gone for the rest of the round (user request).
+          if (gd.state === 'falling') { gd.fallV += 20 * dt; gd.fallY -= gd.fallV * dt; gd.tilt += dt * 1.5; if (gd.fallY < waterY - 6) gd.state = 'gone'; }
+        }
+        // The dock breaks up: from 15 s in, a section cracks (shakes, darkens) and then drops into the sea, faster and faster.
+        dock.timer -= dt;
+        if (dock.timer <= 0) {
+          dock.n++; dock.timer = Math.max(2.5, 7 - dock.n * 0.3);
+          const ok = secs.filter((sc) => sc.state === 0);
+          if (ok.length > 5) { const sc = ok[Math.floor(Math.random() * ok.length)]; sc.state = 1; sc.t = 1.6; sc.mesh.material = crackMat; fx.sound('crush'); }
+        }
+        for (const sc of secs) {
+          if (sc.state === 1) { sc.t -= dt; sc.mesh.position.x = sc.x + Math.sin(t * 45) * 0.04; if (sc.t <= 0) { sc.state = 2; sc.vy = 0; if (sc.col && physics.world.getCollider(sc.col.handle)) physics.world.removeCollider(sc.col, true); sc.col = null; fx.splash(new THREE.Vector3(sc.x, waterY, sc.z), true); } }
+          else if (sc.state === 2) { sc.vy += 14 * dt; sc.mesh.position.y -= sc.vy * dt; sc.mesh.position.x = sc.x; if (sc.mesh.position.y < waterY - 6) { sc.state = 3; sc.mesh.position.y = -100; } }
+        }
+        // Swinging gondolas: each tips toward the weight in it (fighters by how far off-middle they stand, props a
+        // little), sways with the wheel, and springs back level when it's empty.
+        for (const gd of gondolas) {
+          if (gd.state !== 'on') continue;
+          let torque = 0;
+          const inside = (p: { x: number; y: number; z: number }) => Math.abs(p.x - gd.pos.x) < GW / 2 + 0.2 && Math.abs(p.z) < GD / 2 + 0.2 && p.y > gd.pos.y - 0.5 && p.y < gd.pos.y + 3.2;
+          for (const f of fighters) if (f.alive && !f.removed) { const p = f.pos(); if (inside(p)) torque += (p.x - gd.pos.x) * f.totalMass * (p.y > gd.pos.y + 2.2 ? 1.6 : 1); }
+          for (const pr of b.props) { const p = pr.rb.translation(); if (inside(p)) torque += (p.x - gd.pos.x) * pr.rb.mass(); }
+          const sway = Math.sin(t * 1.3 + gd.base * 3) * 0.04;
+          const want = THREE.MathUtils.clamp(-torque * 0.012, -0.42, 0.42) + sway;
+          gd.tiltV += ((want - gd.tilt) * 6 - gd.tiltV * 2.2) * dt; // a damped spring: it swings past and settles
+          gd.tilt = THREE.MathUtils.clamp(gd.tilt + gd.tiltV * dt, -0.5, 0.5);
+        }
+        place();
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
 // ---------------- Capture the Flag maps (only used in Capture the Flag; user request) ----------------
 
 // Spawn spots for one side of a CTF map: `pts` are [x, y, z] with x for the Red (left) side; Blue gets them mirrored.
@@ -6823,8 +6971,8 @@ const ctfMoon: ArenaDef = {
             const p = f.pos();
             if (Math.hypot(p.x - pd.pos.x, p.z - pd.pos.z) > 1.0 || p.y > 1.6) continue;
             // Launch toward the pad straight across, on a curve that lands a little past it (on the far side).
-            const to = new THREE.Vector3(-pd.pos.x - pd.side * 1.8, 0, pd.pos.z), d = to.clone().sub(p);
-            const v = new THREE.Vector3(d.x / FLIGHT, (0.3 - p.y + 0.5 * G * FLIGHT * FLIGHT) / FLIGHT, d.z / FLIGHT);
+            const to = new THREE.Vector3(-pd.pos.x - pd.side * 3.2, 0, pd.pos.z), d = to.clone().sub(p); // well past the far pad
+            const v = new THREE.Vector3(d.x / FLIGHT, (0.6 - p.y + 0.5 * G * FLIGHT * FLIGHT) / FLIGHT, d.z / FLIGHT);
             const cur = f.vel();
             f.applyImpulseAll(v.sub(cur));
             f.fallSafeT = FLIGHT + 0.6; // landing from a jump pad doesn't knock you out
@@ -6915,6 +7063,6 @@ const ctfCandy: ArenaDef = {
   },
 };
 
-export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, highway, spleef, cheese, nest, junk, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring, vinyl, seesaw, clawgame, pinball, bouncy, kitchen, rink, wrecking, balloons, pond, airlock, dominoes, desert, lasers, bowling, elevator, graveyard, twister, carousel, popcorn, sprinkler, airhockey, bathtub, bridge, swingship, trampoline, sundae, chess, clock, piano, junkyard,
+export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, highway, spleef, cheese, nest, junk, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring, vinyl, seesaw, clawgame, pinball, bouncy, kitchen, rink, wrecking, balloons, pond, airlock, dominoes, desert, lasers, bowling, elevator, graveyard, twister, carousel, popcorn, sprinkler, airhockey, bathtub, bridge, swingship, trampoline, sundae, chess, clock, piano, junkyard, ferris,
   // Capture the Flag maps (Capture the Flag only uses these; every other mode can play them too):
   forts, ctfIslands, ctfTowers, ctfSky, ctfFactory, ctfTemple, ctfSnow, ctfPirates, ctfMoon, ctfCandy];

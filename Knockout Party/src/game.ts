@@ -446,9 +446,21 @@ export class Match {
     return -1;
   }
 
+  // The standing spot farthest from any danger (the Horde boss drops in here: the middle of some maps is a crater,
+  // a moat, a river or a grinder; user report).
+  private safestSpot(): THREE.Vector3 {
+    const spots = [this.arena.center.clone(), ...this.arena.spawns.map((p) => p.clone())];
+    return spots.reduce((a, c) => (this.arena.edgeDist(c.clone().setY(c.y + 0.5)) > this.arena.edgeDist(a.clone().setY(a.y + 0.5)) ? c : a));
+  }
+
   private spawn(spec: FighterSpec, at: THREE.Vector3, rosterIndex = -1, drop = 0): Fighter | null {
     const slot = this.freeSlot();
     if (slot < 0) return null;
+    // Never spawn anyone over a hazard (the middle of Moon Crater is a crater): take the nearest safe spawn spot instead.
+    if (this.arena.edgeDist(at.clone().setY(at.y + 0.5)) < 0.4) {
+      const ok = this.arena.spawns.filter((p) => this.arena.edgeDist(p.clone().setY(p.y + 0.5)) >= 0.4);
+      if (ok.length) at = ok.reduce((a, c) => (c.distanceTo(at) < a.distanceTo(at) ? c : a));
+    }
     const pos = at.clone(); pos.y += drop;
     const yaw = Math.atan2(this.arena.center.x - pos.x, this.arena.center.z - pos.z);
     const f = new Fighter(this.physics, this.r.scene, spec, slot, pos, yaw);
@@ -509,7 +521,7 @@ export class Match {
       const color = kind === 'baby' ? 0xa6c97a : kind === 'bigman' ? 0x5f7d3e : 0x84a35c;
       this.spawn({ name, color, team: 1, isBot: true, kind, hat: girl ? 'bow' : kind === 'baby' ? 'none' : 'brow', face: girl ? 'goonlash' : kind === 'baby' ? 'pacifier' : 'goon', facial: kind === 'bigman' ? 'beard' : undefined }, edgeSpawns[i % edgeSpawns.length], -1, 5 + i * 0.6);
     }
-    if (boss) this.spawn({ name: 'Big Boss Brute', color: 0x7a3cc2, team: 1, isBot: true, kind: 'boss', hat: 'crown', face: 'goon' }, this.arena.center.clone().add(new THREE.Vector3(0, 0, -1)), -1, 7);
+    if (boss) this.spawn({ name: 'Big Boss Brute', color: 0x7a3cc2, team: 1, isBot: true, kind: 'boss', hat: 'crown', face: 'goon' }, this.safestSpot(), -1, 7);
     this.setPhase('countdown');
     this.roundT = 0; // each Horde wave counts as a fresh round for the hungry sharks
     this.renderHud();

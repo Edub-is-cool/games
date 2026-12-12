@@ -18,11 +18,11 @@ import { GRANT_IDS, TAGS, TAG_IDS, TagId, badges, cleanTags, isTag, TagStyle, lo
 const COLOR_NAMES: Record<number, string> = {
   0xff5d73: 'Pink', 0xff9f43: 'Orange', 0xffd23f: 'Yellow', 0x7bd389: 'Mint', 0x2ec4b6: 'Teal', 0x4dabf7: 'Blue',
   0x7c6cff: 'Indigo', 0xc77dff: 'Purple', 0xff7eb6: 'Rose', 0xf8f9fa: 'White', 0x8d6e63: 'Brown', 0x37d67a: 'Green',
-  0xd4a017: 'Gold', 0xb8c0cc: 'Silver', 0x2b2b36: 'Black', 0xb3122e: 'Crimson', 0x1f3a93: 'Navy', 0xb6ff3b: 'Lime', 0xff2fa3: 'Magenta', 0x9fe7ff: 'Sky',
+  0xd4a017: 'Gold', 0xb8c0cc: 'Silver', 0xb06a32: 'Bronze', 0x2b2b36: 'Black', 0xb3122e: 'Crimson', 0x1f3a93: 'Navy', 0xb6ff3b: 'Lime', 0xff2fa3: 'Magenta', 0x9fe7ff: 'Sky',
 };
 const PALETTE = [0xff5d73, 0xff9f43, 0xffd23f, 0x7bd389, 0x2ec4b6, 0x4dabf7, 0x7c6cff, 0xc77dff, 0xff7eb6, 0xf8f9fa, 0x8d6e63, 0x37d67a];
 // Extra colors for whoever has the Completionist tag (every achievement earned on that computer).
-const EXTRA_COLORS = [0xd4a017, 0xb8c0cc, 0x2b2b36, 0xb3122e, 0x1f3a93, 0xb6ff3b, 0xff2fa3, 0x9fe7ff];
+const EXTRA_COLORS = [0xd4a017, 0xb8c0cc, 0xb06a32, 0x2b2b36, 0xb3122e, 0x1f3a93, 0xb6ff3b, 0xff2fa3, 0x9fe7ff];
 const ALL_COLORS = [...PALETTE, ...EXTRA_COLORS];
 const colorsFor = (complete: boolean) => (complete ? ALL_COLORS : PALETTE); // Completionist's extra colors
 const BOT_NAMES = ['Bonkers', 'Wobbles', 'Noodle', 'Biscuit', 'Pudding', 'Turbo', 'Mochi', 'Gizmo'];
@@ -701,7 +701,7 @@ export class UI {
     this.panels.achievements.innerHTML = `<h2>Achievements</h2><div>${have.length} of ${ACHIEVEMENT_IDS.length} earned</div>
       ${a ? '' : '<p>Make an account on the Friends screen: achievements that count things need one.</p>'}
       <div class="stat-grid">${ACHIEVEMENT_IDS.map((id) => { const x = ACHIEVEMENTS[id]; return box(x.icon, x.name, x.how, x.reward, have.includes(id), pct(id), behind(id)); }).join('')}
-      ${box('🌟', 'Completionist', 'Earn every achievement', badges(['completionist']) + ' tag: rainbow chat, a rainbow trail and 8 extra colors (gold, silver, black, crimson, navy, lime, magenta, sky)', hasAll(met), Math.floor((ACHIEVEMENT_IDS.filter((id) => met.includes(id)).length / ACHIEVEMENT_IDS.length) * 100))}</div>
+      ${box('🌟', 'Completionist', 'Earn every achievement', badges(['completionist']) + ' tag: rainbow chat, a rainbow trail and 9 extra colors (gold, silver, bronze, black, crimson, navy, lime, magenta, sky)', hasAll(met), Math.floor((ACHIEVEMENT_IDS.filter((id) => met.includes(id)).length / ACHIEVEMENT_IDS.length) * 100))}</div>
       <button class="ui-clickable back-btn" data-act="back">◀ Back</button>`;
     this.focus.achievements.draw();
   }

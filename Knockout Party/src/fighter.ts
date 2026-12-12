@@ -143,7 +143,8 @@ export class Fighter {
   swimming = false; // set by ocean arenas each step
   liftedT = 0;
   speedMul = 1;
-  launchedT = 0;    // flying from a launcher (Moon Crater's jump pads): no walk control braking you in mid-air     // set by the match (Capture the Flag: carrying a flag slows you a little)
+  launchedT = 0;
+  private wasLaunched = false;    // flying from a launcher (Moon Crater's jump pads): no walk control braking you in mid-air     // set by the match (Capture the Flag: carrying a flag slows you a little)
   lastHitBy: Fighter | null = null;
   totalMass = 0;
   private visual!: Visual;
@@ -331,7 +332,11 @@ export class Fighter {
     const rb = this.body.rb;
 
     this.sinceHit += dt;
-    this.jumpCd -= dt; this.headbuttCd -= dt; this.kickCd -= dt; this.slamCd -= dt; this.climbT -= dt; this.sincePunch += dt; this.fallSafeT -= dt; this.caughtT -= dt; this.launchedT -= dt;
+    this.jumpCd -= dt; this.headbuttCd -= dt; this.kickCd -= dt; this.slamCd -= dt; this.climbT -= dt; this.sincePunch += dt; this.fallSafeT -= dt; this.caughtT -= dt;
+    // Launched (jump pad): no air drag either, so the flight follows the arc it was aimed on (it used to fall short).
+    const flying = this.launchedT > 0;
+    if (flying !== this.wasLaunched) { for (const pt of this.parts) pt.rb.setLinearDamping(flying ? 0 : 0.15); this.wasLaunched = flying; }
+    this.launchedT -= dt;
     this.staggerT -= dt; this.liftedT -= dt;
     if (this.koT > 0) {
       this.koT -= dt;

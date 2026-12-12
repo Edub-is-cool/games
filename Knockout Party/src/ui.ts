@@ -618,7 +618,7 @@ export class UI {
   }
 
   private changeMine(p: LobbyPlayer, dir: number) {
-    if (this.cfg.mode === 'brawl' || this.cfg.mode === 'hill') {
+    if (this.cfg.mode === 'brawl' || this.cfg.mode === 'hill' || this.cfg.mode === 'horde') { // (Horde: the team wears the top player's color)
       // Skip colors other players already have: no two players share a color in Brawl (or King of the Hill).
       const taken = new Set(this.players.filter((o) => o !== p).map((o) => o.color));
       let c = p.color;
@@ -819,7 +819,8 @@ export class UI {
     net?.broadcast({ t: 'start' });
     let outs = 0; // times the account owner went out this match (for Untouchable)
     const mode = this.cfg.mode, toWin = this.cfg.roundsToWin;
-    this.match = new Match(this.r, { ...this.cfg }, roster, (res) => { const me = roster.find((e) => !e.isBot && !e.deviceId?.startsWith('net:')); if (me && outs === 0 && toWin >= 3 && (mode === 'brawl' || mode === 'crews') && res.winners?.includes(me.name)) this.earn('untouchable'); net?.broadcast({ t: 'end', title: res.title, lines: res.lines, winners: res.winners, wave: res.wave }); this.recordStats(res.winners, roster.find((e) => !e.isBot && !e.deviceId?.startsWith('net:'))?.name, this.cfg.mode, res.wave); this.showResults(res.title, res.lines); },
+    const look = teamMode(this.cfg.mode) || this.cfg.mode === 'horde' ? this.teamLook() : null;
+    this.match = new Match(this.r, { ...this.cfg, teamColors: look?.colors, teamNames: look?.names }, roster, (res) => { const me = roster.find((e) => !e.isBot && !e.deviceId?.startsWith('net:')); if (me && outs === 0 && toWin >= 3 && (mode === 'brawl' || mode === 'crews') && res.winners?.includes(me.name)) this.earn('untouchable'); net?.broadcast({ t: 'end', title: res.title, lines: res.lines, winners: res.winners, wave: res.wave }); this.recordStats(res.winners, roster.find((e) => !e.isBot && !e.deviceId?.startsWith('net:'))?.name, this.cfg.mode, res.wave); this.showResults(res.title, res.lines); },
       net ? { emit: (ev) => net.broadcast(ev), netInput: (id) => net.inputs.get(id) } : undefined);
     // Knockouts / times out / rounds won count for the account owner (the first player on this computer).
     const owner = roster.find((e) => !e.isBot && !e.deviceId?.startsWith('net:'))?.deviceId;
@@ -878,7 +879,7 @@ export class UI {
     const same = local.length > 0 && local.every((k) => k.hat === local[0].hat && k.face === local[0].face && k.outfit === local[0].outfit);
     const chip = (k: 'hat' | 'face' | 'outfit', what: string) => `<span class="hint-chip">${same ? `<kbd>${local[0][k]}</kbd>` : ''}${what}</span>`; // hat key = change, face key = back, outfit key = next part
     html += `<div class="row me-row" data-row="me"><span class="lbl">Your fighter</span><span class="chips">${
-      this.cfg.mode === 'horde' ? '<span class="hint-chip">Everyone is blue</span>' : `<span class="hint-chip">◀ ▶ ${teamMode(this.cfg.mode) ? 'team' : 'color'}</span>`}${chip('outfit', 'next part')}${chip('hat', 'change')}${chip('face', 'back')}</span><span class="cursors">${cursorsOn('me')}</span></div>`;
+      this.cfg.mode === 'horde' ? '<span class="hint-chip">◀ ▶ color (the team wears the top player\'s)</span>' : `<span class="hint-chip">◀ ▶ ${teamMode(this.cfg.mode) ? 'team' : 'color'}</span>`}${chip('outfit', 'next part')}${chip('hat', 'change')}${chip('face', 'back')}</span><span class="cursors">${cursorsOn('me')}</span></div>`;
     const p1 = this.players.find((x) => !x.remote);
     if (this.players.filter((x) => !x.remote).length > 1 && p1) html += `<div class="mode-desc">Only P${this.players.indexOf(p1) + 1} can change the settings below.</div>`;
     html += setting('mode', 'Mode', { brawl: 'Brawl', crews: 'Crews', ctf: 'Capture the Flag', horde: 'Horde', hill: 'King of the Hill' }[this.cfg.mode]);
@@ -902,8 +903,9 @@ export class UI {
     html += `<div class="problem">${esc(prob)}</div>`;
     html += `</div><div class="cards-col"><div class="cards">`;
     const bt = teamMode(this.cfg.mode) ? this.botTeams() : [];
+    const tl = this.teamLook();
     this.players.forEach((p, i) => {
-      const color = teamMode(this.cfg.mode) ? TEAM_COLORS[this.cfg.mode === 'ctf' ? p.team % 2 : p.team] : this.cfg.mode === 'horde' ? 0x3d8bff : p.color;
+      const color = teamMode(this.cfg.mode) ? tl.colors[this.cfg.mode === 'ctf' ? p.team % 2 : p.team] : this.cfg.mode === 'horde' ? tl.colors[0] : p.color;
       const img = previewImage({ color, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial });
       html += `<div class="card" style="--c:${hex(color)}">
         <img class="avatar ui-clickable" data-act="me" data-dev="${p.deviceId}" src="${img}" alt="" />
@@ -915,8 +917,8 @@ export class UI {
     const usedColors = new Set(this.players.map((p) => p.color));
     const free = PALETTE.filter((c) => !usedColors.has(c));
     for (let i = 0; i < this.bots; i++) {
-      const color = teamMode(this.cfg.mode) ? TEAM_COLORS[bt[i]] : this.cfg.mode === 'horde' ? 0x3d8bff : free[i] ?? PALETTE[i];
-      const teamLine = teamMode(this.cfg.mode) ? `<button class="team tiny ui-clickable" data-act="bot-team" data-i="${i}" style="color:${hex(TEAM_COLORS[bt[i]])}">${TEAM_NAMES[bt[i]]} ${this.cfg.mode === 'ctf' ? 'Team' : 'Crew'} ⟳</button>` : '';
+      const color = teamMode(this.cfg.mode) ? tl.colors[bt[i]] : this.cfg.mode === 'horde' ? tl.colors[0] : free[i] ?? PALETTE[i];
+      const teamLine = teamMode(this.cfg.mode) ? `<button class="team tiny ui-clickable" data-act="bot-team" data-i="${i}" style="color:${hex(tl.colors[bt[i]])}">${tl.names[bt[i]]} ${this.cfg.mode === 'ctf' ? 'Team' : 'Crew'} ⟳</button>` : '';
       const img = previewImage({ color, ...BOT_LOOKS[i] });
       html += `<div class="card bot" style="--c:${hex(color)}"><img class="avatar" src="${img}" alt="" />
         <div class="name">${BOT_NAMES[i]}</div>${teamLine}<div class="dev">Computer · ${this.cfg.difficulty}</div></div>`;
@@ -948,7 +950,7 @@ export class UI {
     if (teamMode(this.cfg.mode)) {
       const mates = this.players.filter((o) => o.team === p.team && !(o.custom && o.name.trim()));
       const i = mates.indexOf(p);
-      return TEAM_NAMES[p.team] + (i > 0 ? ' ' + (i + 1) : '');
+      return this.teamLook().names[this.cfg.mode === 'ctf' ? p.team % 2 : p.team] + (i > 0 ? ' ' + (i + 1) : '');
     }
     return COLOR_NAMES[p.color] ?? 'Player';
   }
@@ -1113,6 +1115,36 @@ export class UI {
 
   // A friend joined while a match is running: show them the current round right away.
   // The developer's players: a joined player who proved the master key, or our own first player if this browser has it.
+  // Team modes (Crews, Capture the Flag, Horde; user request): each team wears the color of its top real player,
+  // ranked developer > host > most tags > best tag > random; an all-bot team gets a random color nobody else has.
+  // The team is named after its color ("Pink Crew"). Random picks are steady for the session (`teamSeed`).
+  private teamSeed = Math.floor(Math.random() * 1e9);
+  private teamLook(): { colors: number[]; names: string[] } {
+    const mode = this.cfg.mode;
+    const teamOf = (p: LobbyPlayer) => (mode === 'horde' ? 0 : mode === 'ctf' ? p.team % 2 : p.team);
+    const teams = mode === 'horde' ? [0] : mode === 'ctf' ? [0, 1] : [...new Set([...this.players.map(teamOf), ...this.botTeams()])].sort();
+    let seed = this.teamSeed;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    const hash = (str: string) => { let h = this.teamSeed; for (const ch of str) h = (h * 31 + ch.charCodeAt(0)) % 1000003; return h; };
+    const rank = (p: LobbyPlayer): number[] => {
+      const tags = this.tagsOf(p);
+      const best = tags.length ? Math.min(...tags.map((t) => TAG_IDS.indexOf(t))) : 99;
+      const host = !p.remote && p.owner ? 1 : 0;
+      return [this.isAdminPlayer(p) ? 1 : 0, host, tags.length, -best, hash(p.deviceId)];
+    };
+    const better = (a: number[], b: number[]) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i]; return false; };
+    // Each team's top player (null for an all-bot team); higher-ranked teams pick first, so they keep their color.
+    const tops = teams.map((t) => ({ t, p: this.players.filter((p) => teamOf(p) === t).reduce<LobbyPlayer | null>((a, p) => (!a || better(rank(p), rank(a)) ? p : a), null) }));
+    tops.sort((a, b) => (a.p && b.p ? (better(rank(a.p), rank(b.p)) ? -1 : 1) : a.p ? -1 : b.p ? 1 : a.t - b.t));
+    const colors: number[] = [...TEAM_COLORS], names: string[] = [...TEAM_NAMES], used = new Set<number>();
+    for (const { t, p } of tops) {
+      let c = p && !used.has(p.color) ? p.color : -1;
+      if (c < 0) { const free = PALETTE.filter((x) => !used.has(x)); c = free[Math.floor(rnd() * free.length)] ?? TEAM_COLORS[t]; }
+      used.add(c); colors[t] = c; names[t] = COLOR_NAMES[c] ?? TEAM_NAMES[t];
+    }
+    return { colors, names };
+  }
+
   private isAdminPlayer(p: LobbyPlayer) {
     if (p.remote) return this.adminPeers.has(p.deviceId.split(':')[1]);
     return this.admin.valid && p === this.players.find((x) => !x.remote);
@@ -1162,7 +1194,7 @@ export class UI {
   private syncLateJoiner(peer: string) {
     const m = this.match!, net = this.net!;
     net.send(peer, { t: 'start' });
-    net.send(peer, { t: 'round', arena: m.arenaDef.id });
+    net.send(peer, { t: 'round', arena: m.arenaDef.id, c: m.cfg.teamColors });
     for (const f of m.fighters) if (!f.removed) net.send(peer, { t: 'spawn', id: f.id, spec: { ...f.spec, deviceId: undefined, color: f.color } });
   }
 
@@ -1217,14 +1249,15 @@ export class UI {
     const bt = teamMode(this.cfg.mode) ? this.botTeams() : [];
     const used = new Set(this.players.map((p) => p.color));
     const free = PALETTE.filter((c) => !used.has(c));
-    const shown = (p: LobbyPlayer) => (teamMode(this.cfg.mode) ? TEAM_COLORS[this.cfg.mode === 'ctf' ? p.team % 2 : p.team] : this.cfg.mode === 'horde' ? 0x3d8bff : p.color);
+    const tl = this.teamLook();
+    const shown = (p: LobbyPlayer) => (teamMode(this.cfg.mode) ? tl.colors[this.cfg.mode === 'ctf' ? p.team % 2 : p.team] : this.cfg.mode === 'horde' ? tl.colors[0] : p.color);
     return {
       code: this.net?.code, mode: this.cfg.mode, rounds: this.cfg.mode === 'ctf' ? this.cfg.ctfCaps ?? 3 : this.cfg.roundsToWin, hillPoints: this.cfg.hillPoints, difficulty: this.cfg.difficulty,
       arena: this.arenaLabel(),
       problem: this.startProblem(),
       players: this.players.map((p) => ({ key: p.deviceId, name: this.nameOf(p), color: shown(p), team: p.team, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial, slot: p.slot, pick: p.color, admin: this.isAdminPlayer(p), tags: this.tagsOf(p), muted: !!p.remote && this.mutedPeers.has(p.deviceId.split(':')[1]),
         label: p.remote ? p.remote.replace(/^Online · /, '') : (allDevices().find((d) => d.id === p.deviceId)?.label ?? 'Host') + ' (host)' })),
-      bots: Array.from({ length: this.bots }, (_, i) => ({ name: BOT_NAMES[i], color: teamMode(this.cfg.mode) ? TEAM_COLORS[bt[i]] : this.cfg.mode === 'horde' ? 0x3d8bff : free[i] ?? PALETTE[i], team: bt[i] ?? 0, ...BOT_LOOKS[i] })),
+      bots: Array.from({ length: this.bots }, (_, i) => ({ name: BOT_NAMES[i], color: teamMode(this.cfg.mode) ? tl.colors[bt[i]] : this.cfg.mode === 'horde' ? tl.colors[0] : free[i] ?? PALETTE[i], team: bt[i] ?? 0, ...BOT_LOOKS[i] })),
     };
   }
 

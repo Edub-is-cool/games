@@ -63,6 +63,11 @@ export interface ArenaDef {
   build(physics: Physics, scene: THREE.Scene): ArenaInstance;
 }
 
+// Capture the Flag maps paint their banners, roofs, sails and statues in the two teams' colors (they follow the
+// teams' colors, which come from their top players: set before the arena is built, by the match and NetView).
+export let teamTint: number[] = [0xff4d4d, 0x3d8bff];
+export function setTeamTint(c?: number[]) { teamTint = c && c.length >= 2 ? [c[0], c[1]] : [0xff4d4d, 0x3d8bff]; }
+
 // ---------------- helpers ----------------
 
 class Builder {
@@ -6201,7 +6206,7 @@ const forts: ArenaDef = {
     const stone = toyMaterial(0xb8b0a4, { roughness: 0.85, clearcoat: 0 });
     const FH = 1.2, FW = 6, FD = 9;
     const bases: THREE.Vector3[] = [];
-    for (const [side, col] of [[-1, 0xff4d4d], [1, 0x3d8bff]] as const) {
+    for (const [side, col] of [[-1, teamTint[0]], [1, teamTint[1]]] as const) {
       const cx = side * (W / 2 - FW / 2);
       b.box(cx, FH / 2, 0, FW, FH, FD, stone, { outline: true });
       // Steps (two 0.4 m steps) down the inside, the full width of the middle.
@@ -6223,7 +6228,7 @@ const forts: ArenaDef = {
       // Low walls out along the sides (walls in the middle stood right in the way between the bridges and the forts'
       // steps, and bots carrying the flag got stuck against them).
       for (const sz of [-1, 1]) b.box(sx * 6.2, 0.45, sz * 7.1, 2.6, 0.9, 0.5, stone, { outline: true });
-      b.crate(sx * 3.6, 0.5, 6.6); b.crate(sx * 3.6, 0.5, -6.6, 0.6); b.barrel(sx * 6, 0.6, 6.5, sx < 0 ? 0xd6372e : 0x3d8bff);
+      b.crate(sx * 3.6, 0.5, 6.6); b.crate(sx * 3.6, 0.5, -6.6, 0.6); b.barrel(sx * 6, 0.6, 6.5, sx < 0 ? 0xd6372e : teamTint[1]);
     }
     for (let i = 0; i < 14; i++) { const a = Math.random() * Math.PI * 2, r = 26 + Math.random() * 20; const tree = new THREE.Mesh(new THREE.ConeGeometry(2, 6, 10), toyMaterial(0x3f8a4a, { clearcoat: 0 })); tree.position.set(Math.cos(a) * r, -2, Math.sin(a) * r * 0.6 - 10); b.add(tree); }
     const spawns: THREE.Vector3[] = [];
@@ -6301,7 +6306,7 @@ const ctfIslands: ArenaDef = {
       for (let k = 0; k < 5; k++) { const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.9, 10, 6), toyMaterial(0x3f9a45)); leaf.scale.set(1.6, 0.25, 0.6); leaf.position.set(x + Math.cos(k * 1.26) * 0.9, 3.3, z + Math.sin(k * 1.26) * 0.9); leaf.rotation.y = -k * 1.26; b.add(leaf); }
     }
     b.crate(-0.8, 0.5, -1.2, 0.8, 0xa8743c); b.ball(1.5, 0.6, -1, 0xff5d73);
-    teamBanner(b, -16.2, 0, 0, 0xff4d4d); teamBanner(b, 16.2, 0, 0, 0x3d8bff);
+    teamBanner(b, -16.2, 0, 0, teamTint[0]); teamBanner(b, 16.2, 0, 0, teamTint[1]);
     return {
       bases: [new THREE.Vector3(-12.6, 0, 0), new THREE.Vector3(12.6, 0, 0)],
       id: 'ctf_islands', name: 'Island Hop', killY: -2.5, center: new THREE.Vector3(0, 0, 0), props: b.props,
@@ -6326,7 +6331,7 @@ const ctfTowers: ArenaDef = {
     b.box(0, -6, 0, W - 0.2, 10, D - 0.2, toyMaterial(0x8a6a4a, { roughness: 1, clearcoat: 0 }), { collide: false });
     const stone = toyMaterial(0xc8c0b4, { roughness: 0.85, clearcoat: 0 });
     const bases: THREE.Vector3[] = [];
-    for (const [side, col] of [[-1, 0xff4d4d], [1, 0x3d8bff]] as const) {
+    for (const [side, col] of [[-1, teamTint[0]], [1, teamTint[1]]] as const) {
       const cx = side * (W / 2 - TS / 2 - 0.6);
       const tw = b.box(cx, TH / 2, 0, TS, TH, TS, stone, { outline: true }); tw.castShadow = true;
       // Battlements round the top.
@@ -6386,7 +6391,7 @@ const ctfSky: ArenaDef = {
     for (let i = 0; i < 30; i++) { const c = new THREE.Mesh(new THREE.SphereGeometry(2.5 + Math.random() * 3, 12, 8), cloud); c.scale.y = 0.5; c.position.set((Math.random() - 0.5) * 70, -12 - Math.random() * 5, (Math.random() - 0.5) * 40 - 6); b.add(c); }
     // Wind socks on the home platforms show which way the gust blows.
     const socks = [-1, 1].map((side) => { const g = new THREE.Group(); g.position.set(side * 14.6, 0, -4); b.add(g); const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3, 8), toyMaterial(0x30343c)); pole.position.y = 1.5; g.add(pole); const sock = new THREE.Mesh(new THREE.ConeGeometry(0.3, 1.4, 10, 1, true), toyMaterial(0xff8a1f, { side: THREE.DoubleSide })); sock.rotation.z = Math.PI / 2; sock.position.set(0.7, 2.8, 0); g.add(sock); return g; });
-    teamBanner(b, -15, 0, 3.5, 0xff4d4d); teamBanner(b, 15, 0, 3.5, 0x3d8bff);
+    teamBanner(b, -15, 0, 3.5, teamTint[0]); teamBanner(b, 15, 0, 3.5, teamTint[1]);
     b.crate(-11, 0.5, -3.5); b.crate(11, 0.5, 3.5, 0.6); b.ball(0, 0.6, 1.5, 0x4dabf7);
     const wind = { timer: 10, t: 0, dir: 1 };
     return {
@@ -6476,7 +6481,7 @@ const ctfTemple: ArenaDef = {
     b.box(-3.2, 0.4, 0, 3, 0.8, 0.8, stone, { rotY: 0.4, outline: true }); b.box(3.2, 0.4, 0, 3, 0.8, 0.8, stone, { rotY: 0.4, outline: true });
     // The altars: a raised square with steps on the inner side, a statue behind each.
     const bases: THREE.Vector3[] = [];
-    for (const [side, col] of [[-1, 0xff4d4d], [1, 0x3d8bff]] as const) {
+    for (const [side, col] of [[-1, teamTint[0]], [1, teamTint[1]]] as const) {
       const cx = side * (W / 2 - 3);
       b.box(cx, AH / 2, 0, 4.4, AH, 5.4, stone, { outline: true });
       for (let k = 0; k < 2; k++) b.box(cx - side * (2.2 + 0.3 + k * 0.6), AH * (2 - k) / 3 / 2, 0, 0.6, AH * (2 - k) / 3, 3.2, stone, { outline: true });
@@ -6524,7 +6529,7 @@ const ctfSnow: ArenaDef = {
     const FX = W / 2 - 3.2, FW = 5.2, FD = 7.2, GAP = 3.0; // fort center x, size, entrance width
     const bases: THREE.Vector3[] = [];
     const catapults: { side: number; pos: THREE.Vector3; arm: THREE.Group }[] = [];
-    for (const [side, col] of [[-1, 0xff4d4d], [1, 0x3d8bff]] as const) {
+    for (const [side, col] of [[-1, teamTint[0]], [1, teamTint[1]]] as const) {
       const cx = side * FX;
       b.box(cx + side * (FW / 2), WALL_H / 2, 0, 0.7, WALL_H, FD, wallMat, { outline: true }); // back wall
       for (const sz of [-1, 1]) {
@@ -6628,7 +6633,7 @@ const ctfPirates: ArenaDef = {
     const sea = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), toyMaterial(0x2f8fd0, { roughness: 0.15, clearcoat: 1 })); sea.rotation.x = -Math.PI / 2; sea.position.y = -0.5; b.add(sea);
     const bases: THREE.Vector3[] = [];
     const decks: Rect[] = [];
-    for (const [side, col] of [[-1, 0xff4d4d], [1, 0x3d8bff]] as const) {
+    for (const [side, col] of [[-1, teamTint[0]], [1, teamTint[1]]] as const) {
       const cx = side * SX;
       b.box(cx, DECK_Y - 0.25, 0, SL, 0.5, SW, wood, { outline: true });
       const hull = new THREE.Mesh(new THREE.CylinderGeometry(SW * 0.55, SW * 0.55, SL + 0.4, 20, 1, false, Math.PI, Math.PI), toyMaterial(0x7a3a24, { side: THREE.DoubleSide })); hull.rotation.z = Math.PI / 2; hull.position.set(cx, DECK_Y - 0.5, 0); b.add(hull);
@@ -6658,7 +6663,7 @@ const ctfPirates: ArenaDef = {
     for (const r of rocks) { const m = b.cylinder(r.x, 0.2, r.z, r.r, 1.4, toyMaterial(0x8a8a92, { roughness: 0.9, clearcoat: 0 }), 12); withOutline(m, 0.03); }
     const chest = b.block(-1.5, 0.4, 1.5, 1.2, 0.8, 0.8, toyMaterial(0x9a6a3a), 3); void chest;
     b.ball(1.5, 0.6, -1.5, 0xff5d73);
-    teamBanner(b, -15.2, DECK_Y, -1.6, 0xff4d4d); teamBanner(b, 15.2, DECK_Y, 1.6, 0x3d8bff);
+    teamBanner(b, -15.2, DECK_Y, -1.6, teamTint[0]); teamBanner(b, 15.2, DECK_Y, 1.6, teamTint[1]);
     const tide = { phase: 0, y: 0 };
     const CYCLE = 22, WARN = 14, FLOOD = 16.5, EBB = 21;
     const onDeck = (p: THREE.Vector3) => Math.abs(p.x) > SX - SL / 2 - 0.2 && Math.abs(p.z) < SW / 2 && p.y > DECK_Y - 0.3;
@@ -6712,7 +6717,7 @@ const ctfMoon: ArenaDef = {
     const earth = new THREE.Mesh(new THREE.SphereGeometry(6, 28, 20), toyMaterial(0x4dabf7, { roughness: 0.6 })); earth.position.set(-25, 18, -45); b.add(earth);
     // Domes over each base (half spheres, looks only) and a lander.
     const bases: THREE.Vector3[] = [];
-    for (const [side, col] of [[-1, 0xff4d4d], [1, 0x3d8bff]] as const) {
+    for (const [side, col] of [[-1, teamTint[0]], [1, teamTint[1]]] as const) {
       const dome = new THREE.Mesh(new THREE.SphereGeometry(3.2, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), toyMaterial(col, { transparent: true, opacity: 0.18, roughness: 0.1, clearcoat: 1, depthWrite: false })); dome.position.set(side * 12, 0, 0); b.add(dome);
       teamBanner(b, side * 14.5, 0, -2.8, col);
       bases.push(new THREE.Vector3(side * 12, 0, 0));
@@ -6783,7 +6788,7 @@ const ctfCandy: ArenaDef = {
     b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.cuboid((RIVER + 1.2) / 2, 0.15, 1.2).setTranslation(0, 0.15, BRIDGE_Z).setCollisionGroups(worldGroups()), physics.ground));
     // Cakes for the bases (raised, with a step), candy canes and lollipops for cover, gumdrops that bounce you.
     const bases: THREE.Vector3[] = [];
-    for (const [side, col] of [[-1, 0xff4d4d], [1, 0x3d8bff]] as const) {
+    for (const [side, col] of [[-1, teamTint[0]], [1, teamTint[1]]] as const) {
       const cx = side * (W / 2 - 3.2);
       const cake = b.cylinder(cx, CAKE_H / 2, 0, 2.8, CAKE_H, toyMaterial(0xfff4e8, { roughness: 0.6 }), 32); withOutline(cake, 0.03);
       const icing = new THREE.Mesh(new THREE.TorusGeometry(2.8, 0.12, 8, 40), toyMaterial(col)); icing.rotation.x = Math.PI / 2; icing.position.set(cx, CAKE_H, 0); b.add(icing);

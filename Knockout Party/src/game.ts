@@ -6,7 +6,7 @@ import { Fighter, FighterContext, FighterSpec } from './fighter';
 import { TagId } from './tags';
 import { AchievementId, isAchievement } from './achievements';
 import type { Hat, Face, Outfit, Bottom, Gloves, Suit, Facial } from './cosmetics';
-import { ARENAS, ArenaDef, ArenaInstance } from './arenas';
+import { ARENAS, ArenaDef, ArenaInstance, setTeamTint } from './arenas';
 import { Bot, Difficulty } from './ai';
 import { Renderer, Particles } from './render';
 import { device, namesHeld, FighterInput } from './input';
@@ -43,6 +43,8 @@ export interface MatchConfig {
   playlist?: string[];  // arena ids picked for 'playlist' (user request: choose several maps to cycle through)
   takeover?: boolean;   // when a person is out, they take over one of the bots still in (user request)
   ctfCaps?: number;     // Capture the Flag: captures to win
+  teamColors?: number[]; // team modes: each team's color (its top real player's color; random for an all-bot team) ...
+  teamNames?: string[];  // ... and the matching name ("Pink")
   hillPoints?: number;  // King of the Hill: points to win (1 point per second alone on the hill)
   demo?: boolean;       // title-screen background match
 }
@@ -241,7 +243,7 @@ export class Match {
     }
     this.bases = bases;
     this.flags = [0, 1].map((t) => {
-      const fm = makeFlag(TEAM_COLORS[t], this.r.scene);
+      const fm = makeFlag(this.tc(t), this.r.scene);
       fm.base.position.copy(bases![t]); fm.group.position.copy(bases![t]);
       return { team: t, pos: bases![t].clone(), state: 'home' as const, carrier: null, droppedT: 0, fm, vy: 0 };
     });
@@ -267,8 +269,8 @@ export class Match {
   private returnFlag(fl: (typeof this.flags)[number], by: Fighter | null, quiet = false) {
     if (fl.carrier) fl.carrier.speedMul = 1;
     fl.state = 'home'; fl.carrier = null; fl.droppedT = 0; fl.pos.copy(this.bases[fl.team]);
-    if (by) { this.log(`🏳️ ${by.name} returned the ${TEAM_NAMES[fl.team]} flag!`); this.snd('beep', true); }
-    else if (!quiet) this.log(`🏳️ The ${TEAM_NAMES[fl.team]} flag went back home`);
+    if (by) { this.log(`🏳️ ${by.name} returned the ${this.tn(fl.team)} flag!`); this.snd('beep', true); }
+    else if (!quiet) this.log(`🏳️ The ${this.tn(fl.team)} flag went back home`);
   }
 
   // The carrier was knocked out or went out: the flag falls where they were (or goes home if that's off the map).
@@ -279,7 +281,7 @@ export class Match {
     const g = c && c.alive && !c.removed ? this.groundBelow(at) : null;
     if (g === null || this.arena.edgeDist(at) < -0.2) { this.returnFlag(fl, null); return; }
     fl.state = 'dropped'; fl.droppedT = 0; fl.pos.set(at.x, g, at.z);
-    this.log(`⚠️ ${c?.name ?? 'Someone'} dropped the ${TEAM_NAMES[fl.team]} flag!`);
+    this.log(`⚠️ ${c?.name ?? 'Someone'} dropped the ${this.tn(fl.team)} flag!`);
   }
 
   private ctfBannerT = 0;
@@ -305,7 +307,7 @@ export class Match {
           if (hd(p, fl.pos) > 1.3 || p.y < fl.pos.y - 0.6 || p.y > fl.pos.y + 2.6) continue;
           if (f.team !== fl.team) {
             fl.state = 'carried'; fl.carrier = f; fl.droppedT = 0; f.speedMul = 0.9;
-            this.alert(`🚩 ${f.name} has the ${TEAM_NAMES[fl.team]} flag!`);
+            this.alert(`🚩 ${f.name} has the ${this.tn(fl.team)} flag!`);
             break;
           } else if (fl.state === 'dropped') { this.returnFlag(fl, f); break; }
         }
@@ -324,15 +326,15 @@ export class Match {
       const team = c.team;
       this.wins[team]++;
       this.returnFlag(fl, null, true);
-      this.log(`🚩 ${c.name} captured the ${TEAM_NAMES[fl.team]} flag!`);
+      this.log(`🚩 ${c.name} captured the ${this.tn(fl.team)} flag!`);
       if (!c.isBot && !c.controlledBy) this.onStat?.('caps', c.spec.deviceId);
       this.snd('win'); this.shake(0.4);
-      this.particles.burst(base.clone().setY(base.y + 1.5), TEAM_COLORS[team], 30, 7);
+      this.particles.burst(base.clone().setY(base.y + 1.5), this.tc(team), 30, 7);
       if (this.wins[team] >= (this.cfg.ctfCaps ?? 3)) {
         this.setPhase('matchEnd');
-        this.setBanner(`${TEAM_NAMES[team]} Team wins!`, 'win');
+        this.setBanner(`${this.tn(team)} Team wins!`, 'win');
         setTimeout(() => this.endMatch(team), 2600);
-      } else { this.setBanner(`🚩 ${TEAM_NAMES[team]} scores! ${this.wins[0]} – ${this.wins[1]}`, 'go'); this.ctfBannerT = 2.2; }
+      } else { this.setBanner(`🚩 ${this.tn(team)} scores! ${this.wins[0]} – ${this.wins[1]}`, 'go'); this.ctfBannerT = 2.2; }
       this.renderHud();
     }
     if (this.ctfBannerT > 0) { this.ctfBannerT -= dt; if (this.ctfBannerT <= 0 && this.phase === 'fight') this.setBanner(''); }
@@ -350,7 +352,7 @@ export class Match {
     this.flagSendT -= dt;
     if (this.flagSendT <= 0) {
       this.flagSendT = 0.1;
-      this.emit?.({ t: 'flags', b: this.bases.flatMap((b) => [b.x, b.y, b.z]), f: this.flags.flatMap((fl) => [fl.pos.x, fl.pos.y, fl.pos.z, fl.state === 'home' ? 0 : fl.state === 'carried' ? 1 : 2, fl.carrier ? Math.atan2(-fl.carrier.facing.x, -fl.carrier.facing.z) + Math.PI / 2 : 0]) });
+      this.emit?.({ t: 'flags', c: [this.tc(0), this.tc(1)], b: this.bases.flatMap((b) => [b.x, b.y, b.z]), f: this.flags.flatMap((fl) => [fl.pos.x, fl.pos.y, fl.pos.z, fl.state === 'home' ? 0 : fl.state === 'carried' ? 1 : 2, fl.carrier ? Math.atan2(-fl.carrier.facing.x, -fl.carrier.facing.z) + Math.PI / 2 : 0]) });
     }
     this.planCtfBots();
   }
@@ -397,7 +399,7 @@ export class Match {
       const spawns = this.arena.spawns.filter((p) => !this.zone || p.distanceTo(this.zone.pos) > 2.5);
       // Capture the Flag: back in near your own base.
       const at = this.cfg.mode === 'ctf' && this.bases.length ? this.nearBase(e.team, Math.floor(Math.random() * 4)) : (spawns.length ? spawns : this.arena.spawns)[Math.floor(Math.random() * (spawns.length ? spawns.length : this.arena.spawns.length))];
-      this.spawn({ name: e.name, color: this.cfg.mode === 'ctf' ? TEAM_COLORS[e.team] : e.color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags, trail: e.trail }, at, rs.i, 2);
+      this.spawn({ name: e.name, color: this.cfg.mode === 'ctf' ? this.tc(e.team) : e.color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags, trail: e.trail }, at, rs.i, 2);
       this.renderHud();
     }
   }
@@ -408,10 +410,11 @@ export class Match {
     this.physics = new Physics();
     this.arenaDef = this.pickArena();
     this.lastArena = this.arenaDef.id;
+    setTeamTint(this.cfg.teamColors);
     this.arena = this.arenaDef.build(this.physics, this.r.scene);
     Fighter.slip = this.arena.slippery ?? 1;
     this.physics.world.gravity = { x: 0, y: this.arenaDef.gravity ?? GRAVITY, z: 0 };
-    this.emit?.({ t: 'round', arena: this.arenaDef.id });
+    this.emit?.({ t: 'round', arena: this.arenaDef.id, c: this.cfg.teamColors });
     this.r.setSky(...this.arenaDef.sky);
     this.r.camDir.copy(this.arena.cameraDir ?? Renderer.DEFAULT_CAM);
     this.r.camMinY = this.arena.camMinY ?? -2;
@@ -420,7 +423,7 @@ export class Match {
     if (this.cfg.mode === 'ctf') this.setupCtf();
     const perTeam = [0, 0];
     this.roster.forEach((e, i) => {
-      const color = teamMode(this.cfg.mode) ? TEAM_COLORS[e.team] : this.cfg.mode === 'horde' ? HORDE_BLUE : e.color;
+      const color = teamMode(this.cfg.mode) ? this.tc(e.team) : this.cfg.mode === 'horde' ? this.tc(0) : e.color;
       const at = this.cfg.mode === 'ctf' ? this.nearBase(e.team, perTeam[e.team]++) : spawns[i % spawns.length]; // Capture the Flag: each team starts at its base
       this.spawn({ name: e.name, color, team: e.team, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags, trail: e.trail }, at, i);
     });
@@ -483,7 +486,7 @@ export class Match {
         const kos = f?.koCount ?? 0; // in Horde, knockouts add up over the whole game, not per wave
         if (f && !f.removed) f.destroy(this.r.scene);
         this.fighters = this.fighters.filter((x) => x !== f);
-        const nf = this.spawn({ name: e.name, color: HORDE_BLUE, team: 0, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags, trail: e.trail }, spawns[i % spawns.length], i, 4);
+        const nf = this.spawn({ name: e.name, color: this.tc(0), team: 0, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags, trail: e.trail }, spawns[i % spawns.length], i, 4);
         if (nf) { nf.koCount = kos; nf.showWear(); }
       }
     });
@@ -768,9 +771,13 @@ export class Match {
     this.setPhase('waveBreak'); this.setBanner(`Wave ${this.wave} cleared!`, 'go'); this.snd('win');
   }
 
+  // A team's color and name for this match (team modes pick them in the lobby; the old fixed ones otherwise).
+  tc(t: number) { return this.cfg.teamColors?.[t] ?? TEAM_COLORS[t]; }
+  tn(t: number) { return this.cfg.teamNames?.[t] ?? TEAM_NAMES[t]; }
+
   private sideName(team: number) {
-    if (this.cfg.mode === 'crews') return `${TEAM_NAMES[team]} Crew`;
-    if (this.cfg.mode === 'ctf') return `${TEAM_NAMES[team]} Team`;
+    if (this.cfg.mode === 'crews') return `${this.tn(team)} Crew`;
+    if (this.cfg.mode === 'ctf') return `${this.tn(team)} Team`;
     const i = this.roster.findIndex((e) => e.team === team);
     return this.roster[i]?.name ?? '?';
   }
@@ -823,9 +830,9 @@ export class Match {
     this.ended = true;
     const lines: string[] = [];
     if (this.cfg.mode === 'crews') {
-      for (let t = 0; t < 4; t++) if (this.roster.some((e) => e.team === t)) lines.push(`${TEAM_NAMES[t]} Crew — ${this.wins[t]}`);
+      for (let t = 0; t < 4; t++) if (this.roster.some((e) => e.team === t)) lines.push(`${this.tn(t)} Crew — ${this.wins[t]}`);
     } else if (this.cfg.mode === 'ctf') {
-      for (let t = 0; t < 2; t++) lines.push(`${TEAM_NAMES[t]} Team — ${this.wins[t]} capture${this.wins[t] === 1 ? '' : 's'}`);
+      for (let t = 0; t < 2; t++) lines.push(`${this.tn(t)} Team — ${this.wins[t]} capture${this.wins[t] === 1 ? '' : 's'}`);
     } else if (this.cfg.mode === 'hill') {
       this.roster.map((e, i) => ({ e, w: Math.floor(this.hillScore[i]) })).sort((a, b) => b.w - a.w).forEach(({ e, w }) => lines.push(`${e.name} — ${w} points`));
     } else {
@@ -868,20 +875,20 @@ export class Match {
     if (this.cfg.mode === 'horde') {
       const enemies = this.fighters.filter((f) => f.alive && f.team === 1).length;
       html = `<div class="hud-title">Horde · Wave ${this.wave} · ${enemies} enemies left</div><div class="chips">` +
-        this.roster.map((e, i) => chip(e.name, HORDE_BLUE, this.rosterFighter.get(i)?.alive ? '' : 'out', !this.rosterFighter.get(i)?.alive, i)).join('') + '</div>';
+        this.roster.map((e, i) => chip(e.name, this.tc(0), this.rosterFighter.get(i)?.alive ? '' : 'out', !this.rosterFighter.get(i)?.alive, i)).join('') + '</div>';
     } else if (this.cfg.mode === 'crews') {
       html = `<div class="hud-title">Crews · Round ${this.round} · first to ${this.cfg.roundsToWin}</div><div class="chips">`;
       for (let t = 0; t < 4; t++) {
         if (!this.roster.some((e) => e.team === t)) continue;
         const alive = this.fighters.filter((f) => f.alive && f.team === t).length;
-        html += chip(`${TEAM_NAMES[t]} (${alive})`, TEAM_COLORS[t], '★'.repeat(this.wins[t]) || '–', alive === 0);
+        html += chip(`${this.tn(t)} (${alive})`, this.tc(t), '★'.repeat(this.wins[t]) || '–', alive === 0);
       }
       html += '</div>';
     } else if (this.cfg.mode === 'ctf') {
       // Scores, and where each team's flag is.
       const where = (t: number) => { const fl = this.flags[t]; return !fl ? '' : fl.state === 'home' ? '🏠 home' : fl.state === 'carried' ? `🏃 ${esc(fl.carrier?.name ?? '?')}` : '⚠️ dropped'; };
       html = `<div class="hud-title">Capture the Flag · first to ${this.cfg.ctfCaps ?? 3}</div><div class="chips">`;
-      for (let t = 0; t < 2; t++) html += `<div class="chip" style="--c:#${TEAM_COLORS[t].toString(16).padStart(6, '0')}"><span class="dot"></span>${TEAM_NAMES[t]} 🚩 ${where(t)}<b>${this.wins[t]}</b></div>`;
+      for (let t = 0; t < 2; t++) html += `<div class="chip" style="--c:#${this.tc(t).toString(16).padStart(6, '0')}"><span class="dot"></span>${this.tn(t)} 🚩 ${where(t)}<b>${this.wins[t]}</b></div>`;
       html += '</div>';
     } else if (this.cfg.mode === 'hill') {
       const goal = this.cfg.hillPoints ?? 60;

@@ -4,7 +4,7 @@ import { KIND_STATS } from './fighter';
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { Physics } from './physics';
-import { ARENAS, ArenaInstance } from './arenas';
+import { ARENAS, ArenaInstance, setTeamTint } from './arenas';
 import { Renderer, Particles } from './render';
 import { buildVisual, setWear, Visual } from './cosmetics';
 import type { FighterSpec } from './fighter';
@@ -134,7 +134,7 @@ export class NetView {
 
   onMessage(m: Msg) {
     switch (m.t) {
-      case 'round': this.buildArena(m.arena); break;
+      case 'round': setTeamTint(m.c); this.buildArena(m.arena); break;
       case 'spawn': {
         this.views.get(m.id)?.dispose(this.r.scene);
         this.views.set(m.id, new FighterView(m.id, m.spec, this.r.scene));
@@ -184,7 +184,7 @@ export class NetView {
   private flagMeshes: FlagMesh[] = [];
   private flagStates = [0, 0];
   private showFlags(m: Msg) {
-    if (!this.flagMeshes.length) this.flagMeshes = [0, 1].map((t) => makeFlag(TEAM_COLORS[t], this.r.scene));
+    if (!this.flagMeshes.length) this.flagMeshes = [0, 1].map((t) => makeFlag(m.c?.[t] ?? TEAM_COLORS[t], this.r.scene));
     this.flagMeshes.forEach((fm, t) => {
       fm.base.position.set(m.b[t * 3], m.b[t * 3 + 1], m.b[t * 3 + 2]);
       const o = t * 5;

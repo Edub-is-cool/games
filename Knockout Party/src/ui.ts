@@ -19,11 +19,15 @@ const COLOR_NAMES: Record<number, string> = {
   0xff5d73: 'Pink', 0xff9f43: 'Orange', 0xffd23f: 'Yellow', 0x7bd389: 'Mint', 0x2ec4b6: 'Teal', 0x4dabf7: 'Blue',
   0x7c6cff: 'Indigo', 0xc77dff: 'Purple', 0xff7eb6: 'Rose', 0xf8f9fa: 'White', 0x8d6e63: 'Brown', 0x37d67a: 'Green',
   0xd4a017: 'Gold', 0xb8c0cc: 'Silver', 0xb06a32: 'Bronze', 0x2b2b36: 'Black', 0xb3122e: 'Crimson', 0x1f3a93: 'Navy', 0xb6ff3b: 'Lime', 0xff2fa3: 'Magenta', 0x9fe7ff: 'Sky',
+  0x6d7d8b: 'Slate', 0xc9a27e: 'Tan', 0x8a9a3a: 'Olive', 0x7a2a5a: 'Plum', 0x2f6f6a: 'Pine', 0xf2b8a0: 'Peach', 0xc4552b: 'Rust', 0x4a6fa5: 'Denim',
 };
 const PALETTE = [0xff5d73, 0xff9f43, 0xffd23f, 0x7bd389, 0x2ec4b6, 0x4dabf7, 0x7c6cff, 0xc77dff, 0xff7eb6, 0xf8f9fa, 0x8d6e63, 0x37d67a];
 // Extra colors for whoever has the Completionist tag (every achievement earned on that computer).
 const EXTRA_COLORS = [0xd4a017, 0xb8c0cc, 0xb06a32, 0x2b2b36, 0xb3122e, 0x1f3a93, 0xb6ff3b, 0xff2fa3, 0x9fe7ff];
 const ALL_COLORS = [...PALETTE, ...EXTRA_COLORS];
+// Bots' own colors (user request): only bots wear these; no player can pick them, not even the developer or a
+// Completionist (they're in neither list above). All-bot teams get one too.
+const BOT_COLORS = [0x6d7d8b, 0xc9a27e, 0x8a9a3a, 0x7a2a5a, 0x2f6f6a, 0xf2b8a0, 0xc4552b, 0x4a6fa5];
 const colorsFor = (complete: boolean) => (complete ? ALL_COLORS : PALETTE); // Completionist's extra colors
 const BOT_NAMES = ['Bonkers', 'Wobbles', 'Noodle', 'Biscuit', 'Pudding', 'Turbo', 'Mochi', 'Gizmo'];
 const MAX = 8;
@@ -267,7 +271,7 @@ export class UI {
 
   private startDemo() {
     if (this.demo) return;
-    const roster: RosterEntry[] = BOT_NAMES.slice(0, 5).map((n, i) => ({ name: n, color: PALETTE[(i * 5) % PALETTE.length], team: i, isBot: true, ...BOT_LOOKS[i] }));
+    const roster: RosterEntry[] = BOT_NAMES.slice(0, 5).map((n, i) => ({ name: n, color: BOT_COLORS[i], team: i, isBot: true, ...BOT_LOOKS[i] }));
     this.demo = new Match(this.r, { mode: 'brawl', roundsToWin: 99, difficulty: 'normal', arena: 'random', demo: true }, roster, () => {});
   }
   private stopDemo() { this.demo?.dispose(); this.demo = null; }
@@ -776,7 +780,7 @@ export class UI {
     const used = new Set(roster.map((e) => e.color));
     const bt = this.botTeams();
     for (let i = 0; i < this.bots; i++) {
-      const color = PALETTE.find((c) => !used.has(c)) ?? PALETTE[i];
+      const color = BOT_COLORS[i % BOT_COLORS.length]; // bots' own colors (user request)
       used.add(color);
       roster.push({ name: BOT_NAMES[i], color, team: bt[i], isBot: true, ...BOT_LOOKS[i] });
     }
@@ -914,10 +918,8 @@ export class UI {
         <button class="tiny ui-clickable" data-act="leave" data-dev="${p.deviceId}">Leave</button>
       </div>`;
     });
-    const usedColors = new Set(this.players.map((p) => p.color));
-    const free = PALETTE.filter((c) => !usedColors.has(c));
     for (let i = 0; i < this.bots; i++) {
-      const color = teamMode(this.cfg.mode) ? tl.colors[bt[i]] : this.cfg.mode === 'horde' ? tl.colors[0] : free[i] ?? PALETTE[i];
+      const color = teamMode(this.cfg.mode) ? tl.colors[bt[i]] : this.cfg.mode === 'horde' ? tl.colors[0] : BOT_COLORS[i % BOT_COLORS.length];
       const teamLine = teamMode(this.cfg.mode) ? `<button class="team tiny ui-clickable" data-act="bot-team" data-i="${i}" style="color:${hex(tl.colors[bt[i]])}">${tl.names[bt[i]]} ${this.cfg.mode === 'ctf' ? 'Team' : 'Crew'} ⟳</button>` : '';
       const img = previewImage({ color, ...BOT_LOOKS[i] });
       html += `<div class="card bot" style="--c:${hex(color)}"><img class="avatar" src="${img}" alt="" />
@@ -1139,7 +1141,7 @@ export class UI {
     const colors: number[] = [...TEAM_COLORS], names: string[] = [...TEAM_NAMES], used = new Set<number>();
     for (const { t, p } of tops) {
       let c = p && !used.has(p.color) ? p.color : -1;
-      if (c < 0) { const free = PALETTE.filter((x) => !used.has(x)); c = free[Math.floor(rnd() * free.length)] ?? TEAM_COLORS[t]; }
+      if (c < 0) { const free = (p ? PALETTE : BOT_COLORS).filter((x) => !used.has(x)); /* an all-bot team wears a bot color */ c = free[Math.floor(rnd() * free.length)] ?? TEAM_COLORS[t]; }
       used.add(c); colors[t] = c; names[t] = COLOR_NAMES[c] ?? TEAM_NAMES[t];
     }
     return { colors, names };
@@ -1247,8 +1249,6 @@ export class UI {
 
   private lobbyState() {
     const bt = teamMode(this.cfg.mode) ? this.botTeams() : [];
-    const used = new Set(this.players.map((p) => p.color));
-    const free = PALETTE.filter((c) => !used.has(c));
     const tl = this.teamLook();
     const shown = (p: LobbyPlayer) => (teamMode(this.cfg.mode) ? tl.colors[this.cfg.mode === 'ctf' ? p.team % 2 : p.team] : this.cfg.mode === 'horde' ? tl.colors[0] : p.color);
     return {
@@ -1257,7 +1257,7 @@ export class UI {
       problem: this.startProblem(),
       players: this.players.map((p) => ({ key: p.deviceId, name: this.nameOf(p), color: shown(p), team: p.team, hat: p.hat, face: p.face, outfit: p.outfit, bottom: p.bottom, gloves: p.gloves, suit: p.suit, facial: p.facial, slot: p.slot, pick: p.color, admin: this.isAdminPlayer(p), tags: this.tagsOf(p), muted: !!p.remote && this.mutedPeers.has(p.deviceId.split(':')[1]),
         label: p.remote ? p.remote.replace(/^Online · /, '') : (allDevices().find((d) => d.id === p.deviceId)?.label ?? 'Host') + ' (host)' })),
-      bots: Array.from({ length: this.bots }, (_, i) => ({ name: BOT_NAMES[i], color: teamMode(this.cfg.mode) ? tl.colors[bt[i]] : this.cfg.mode === 'horde' ? tl.colors[0] : free[i] ?? PALETTE[i], team: bt[i] ?? 0, ...BOT_LOOKS[i] })),
+      bots: Array.from({ length: this.bots }, (_, i) => ({ name: BOT_NAMES[i], color: teamMode(this.cfg.mode) ? tl.colors[bt[i]] : this.cfg.mode === 'horde' ? tl.colors[0] : BOT_COLORS[i % BOT_COLORS.length], team: bt[i] ?? 0, ...BOT_LOOKS[i] })),
     };
   }
 

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { RAPIER, Physics, worldGroups, BodyTag } from './physics';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { patternTexture, toyMaterial, withOutline } from './render';
+import * as PM from './propmodels';
 import type { Fighter } from './fighter';
 
 export interface Prop {
@@ -137,9 +138,7 @@ class Builder {
   }
 
   ball(x: number, y: number, z: number, color = 0xff5d73) {
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.4, 24, 16), toyMaterial(color));
-    mesh.castShadow = true;
-    withOutline(mesh, 0.025);
+    const mesh = PM.beachBall(0.4, color); // a beach ball, not a plain colored ball (user request)
     return this.prop(mesh, RAPIER.ColliderDesc.ball(0.4).setMass(1.2).setRestitution(0.6), x, y, z);
   }
 
@@ -165,6 +164,16 @@ class Builder {
     mesh.castShadow = true;
     withOutline(mesh, 0.025);
     return this.prop(mesh, RAPIER.ColliderDesc.ball(r).setMass(mass).setRestitution(bounce), x, y, z);
+  }
+
+  // Swap a prop's look for a proper model (its collider stays the same).
+  reskin(p: Prop, look: THREE.Object3D) {
+    const t = p.rb.translation();
+    look.position.set(t.x, t.y, t.z);
+    this.scene.remove(p.mesh);
+    this.add(look);
+    p.mesh = look;
+    return p;
   }
 
   private prop(mesh: THREE.Object3D, desc: RAPIER.ColliderDesc, x: number, y: number, z: number) {
@@ -543,7 +552,7 @@ const peak: ArenaDef = {
         rotor.rotation.x += spin * dt;
         if (state === 'blow') {
           pushZone(fighters, b.props, (p) => (p.y > -2 && p.y < 4 ? Math.max(0, 1 - (p.x - fanX) / 34) : 0),
-            () => new THREE.Vector3(14, 0.5, 0), dt);
+            () => new THREE.Vector3(19, 0.7, 0), dt); // a bit more oomph (user request; was 14)
         }
       },
       dispose: () => b.dispose(),
@@ -1704,7 +1713,7 @@ const volcano: ArenaDef = {
       b.colliders.push(physics.world.createCollider(RAPIER.ColliderDesc.ball(r * 0.9).setTranslation(x, y + r * 0.6, z).setCollisionGroups(worldGroups()), physics.ground));
     };
     boulder(-8.6, 3, 0.8); boulder(8.2, -4.5, 0.7); boulder(2, 9.2, 0.6); boulder(-1.2, -1.6, 0.5, 2.1); boulder(4.5, 4.4, 0.5, 0.7);
-    b.ball(-6.5, 0.6, -5.5, 0x3a3030); b.ball(6.5, 0.6, 5.5, 0x3a3030); b.crate(1.5, 2.6, 1); b.barrel(-4.5, 0.6, 7.5, 0xe0533b);
+    b.reskin(b.ball(-6.5, 0.6, -5.5), PM.rock(0.42, 0x3a3030, 2)); b.reskin(b.ball(6.5, 0.6, 5.5), PM.rock(0.42, 0x3a3030, 3)); b.crate(1.5, 2.6, 1); b.barrel(-4.5, 0.6, 7.5, 0xe0533b);
     // The lava sea, with rolling waves.
     const lavaGeo = new THREE.PlaneGeometry(200, 200, 70, 70); lavaGeo.rotateX(-Math.PI / 2);
     const lava = new THREE.Mesh(lavaGeo, new THREE.MeshStandardMaterial({ color: 0xd8440e, emissive: 0xc02a00, emissiveIntensity: 0.55, roughness: 0.6 }));
@@ -1950,7 +1959,7 @@ const moon: ArenaDef = {
     const flagMat = toyMaterial(0xff5d73, { side: THREE.DoubleSide });
     const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.75), flagMat); flag.position.set(-2.4, fy + 2.2, 2); b.add(flag);
     // Moon rocks and a crate (they fly a long way in low gravity, and roll off the curve).
-    b.ball(4, surfY(4, -0.5) + 0.6, -0.5, 0x8a8c94); b.ball(-5.5, surfY(-5.5, 1) + 0.6, 1, 0x8a8c94); b.crate(-1, surfY(-1, 5) + 0.5, 5); b.crate(6, surfY(6, 1.5) + 0.5, 1.5, 0.6);
+    b.reskin(b.ball(4, surfY(4, -0.5) + 0.6, -0.5), PM.rock(0.42, 0x8a8c94, 4)); b.reskin(b.ball(-5.5, surfY(-5.5, 1) + 0.6, 1), PM.rock(0.42, 0x8a8c94, 5)); b.crate(-1, surfY(-1, 5) + 0.5, 5); b.crate(6, surfY(6, 1.5) + 0.5, 1.5, 0.6);
     const R = EDGE;
     // Space: stars and the Earth.
     const starGeo = new THREE.BufferGeometry();
@@ -2505,7 +2514,7 @@ const spleef: ArenaDef = {
       const m = new THREE.Mesh(new THREE.ConeGeometry(9 + (i % 3) * 2, h, 7), rock); m.position.set(Math.cos(a) * r, -20 + h / 2, Math.sin(a) * r * 0.8 - 10); b.add(m);
       const c = new THREE.Mesh(new THREE.ConeGeometry((9 + (i % 3) * 2) * 0.38, h * 0.38, 7), cap); c.position.set(m.position.x, m.position.y + h * 0.31, m.position.z); b.add(c);
     }
-    b.ball(-2, 0.6, 1.5, 0xffffff); b.ball(3, 0.6, -2, 0xffffff);
+    b.reskin(b.ball(-2, 0.6, 1.5), PM.rock(0.41, 0xf4f8ff, 6)); b.reskin(b.ball(3, 0.6, -2), PM.rock(0.41, 0xf4f8ff, 8)); // snowballs
 
     const setState = (t: Tile, s: number) => {
       if (t.state === s) return;
@@ -2930,7 +2939,7 @@ const cheese: ArenaDef = {
     const salsa = b.add(new THREE.Mesh(new THREE.CylinderGeometry(5.6, 5.6, 0.3, 32), toyMaterial(0xc62828))); salsa.position.set(-30, -9.5, -16);
 
     b.crate(-1.5, 0.6, -1.5, 0.8, 0xe0b070); b.crate(1.8, 0.6, 1.6, 0.6, 0xe0b070); // crackers
-    b.ball(0, 0.7, 2.6, 0xd6372e); b.ball(0.4, 0.7, -2.8, 0x6b8e23);                // a tomato and an olive
+    b.reskin(b.ball(0, 0.7, 2.6), PM.tomato(0.4)); b.reskin(b.ball(0.4, 0.7, -2.8), PM.olive(0.4));                // a tomato and an olive
 
     // ---- the mice ----
     const makeMouse = () => {
@@ -3534,7 +3543,7 @@ const seesaw: ArenaDef = {
     }
     // Loose stuff: barrels roll downhill, and a heavy bowling ball whose weight tips the seesaw too.
     b.barrel(-4, 0.7, -1.5); b.barrel(5, 0.7, 1.8, 0xd6372e); b.crate(-8, 0.5, 1.5); b.crate(8.5, 0.5, -1.8, 0.6);
-    const bowl = b.ball(2, 0.7, 0, 0x2b2b3a); bowl.rb.collider(0).setMass(6); bowl.rb.collider(0).setRestitution(0.1);
+    const bowl = b.reskin(b.ball(2, 0.7, 0), PM.bowlingBall(0.4, 0x2b2b3a)); bowl.rb.collider(0).setMass(6); bowl.rb.collider(0).setRestitution(0.1);
     let tilt = 0, wobble = 0, warned = false;
     const q = new THREE.Quaternion(), zAxis = new THREE.Vector3(0, 0, 1), local = new THREE.Vector3();
     // A point in the plank's own frame (x along it, y up from its top).
@@ -3896,7 +3905,11 @@ const pinball: ArenaDef = {
     const tipOf = (f: (typeof flippers)[number]) => f.pivot.clone().add(new THREE.Vector3(-f.side * 3.2, 0, 0).applyQuaternion(flipQ(f)));
     // The steel pinball itself, heavy enough to bowl people over, plus a few other things.
     const steel = toyMaterial(0xe3e6ea, { metalness: 0.95, roughness: 0.12, clearcoat: 1 });
-    const pin = b.sphere(0, 0.8, -9, 0.75, steel, 6, 0.5); pin.sturdy = true;
+    // It starts off to one side (user report: dead center it sat on the middle line and needed a push to get going).
+    const startX = () => (Math.random() < 0.5 ? -1 : 1) * (2 + Math.random() * 2.5);
+    const pin = b.sphere(startX(), 0.8, -9, 0.75, steel, 6, 0.5); pin.sturdy = true;
+    pin.rb.setLinvel({ x: 0, y: 0, z: 2 }, true);
+    const runOver = new Map<number, number>(); // fighter id -> time it can run them over again
     pin.rb.userData = { kind: 'prop', heavy: true } satisfies BodyTag; // too heavy to pick up (user request)
     b.crate(-4.5, 0.5, 2); b.crate(4.5, 0.5, 1, 0.6);
     const segDist = (p: THREE.Vector3, a: THREE.Vector3, c: THREE.Vector3) => {
@@ -3931,6 +3944,23 @@ const pinball: ArenaDef = {
             if (d < 1.75 && tp.y < 2) { const m = pr.rb.mass(); pr.rb.applyImpulse({ x: (dx / (d || 1)) * 9 * m * dt * 8, y: 0, z: (dz / (d || 1)) * 9 * m * dt * 8 }, true); bp.flash = 1; }
           }
         }
+        // The pinball runs over anyone it rolls into (user request): knocked out 2 s and bowled along its way.
+        {
+          const v = pin.rb.linvel(), sp = Math.hypot(v.x, v.z), c = pin.rb.translation();
+          if (sp > 2.2) {
+            for (const f of alive) {
+              if ((runOver.get(f.id) ?? 0) > t) continue;
+              const touch = f.parts.some((pt) => { const q = pt.rb.translation(); return Math.hypot(q.x - c.x, q.y - c.y, q.z - c.z) < 0.75 + pt.radius + 0.12; });
+              if (!touch) continue;
+              runOver.set(f.id, t + 1.5);
+              const wasKO = f.isKO();
+              if (!wasKO) f.knockOut(2); // (already out cold: it just bowls them along)
+              f.applyImpulseAll(tmp.set((v.x / sp) * 6, 3, (v.z / sp) * 6));
+              fx.sound('punch'); fx.burst(new THREE.Vector3(c.x, 1, c.z), 0xe3e6ea, 10);
+              if (!wasKO) fx.feed(`${f.name} got run over by the pinball!`);
+            }
+          }
+        }
         // Flippers: rest, flick up fast (whacking whoever's on them up the table), hold, drop back.
         for (const fl of flippers) {
           fl.t += dt;
@@ -3962,7 +3992,7 @@ const pinball: ArenaDef = {
         }
         // The table leans toward the drain like a real one: loose things slowly roll down to the flippers.
         for (const pr of b.props) { const m = pr.rb.mass(); pr.rb.applyImpulse({ x: 0, y: 0, z: 2.2 * m * dt }, true); }
-        recycleProps(b.props, -7, () => new THREE.Vector3((Math.random() - 0.5) * 6, 3, -9));
+        recycleProps(b.props, -7, () => new THREE.Vector3(startX(), 3, -9));
       },
       dispose: () => b.dispose(),
     };
@@ -4103,7 +4133,7 @@ const kitchen: ArenaDef = {
     const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.3, 20), toyMaterial(0xffffff)); knob.position.set(SX, 0.15, D / 2 - 0.6); b.add(knob);
     // Things to fight with: sugar cubes, soup cans, a meatball and a cherry tomato.
     b.crate(-1.5, 0.5, 3, 0.7, 0xffffff); b.crate(1.5, 0.5, 3.5, 0.6, 0xffffff); b.barrel(0, 0.6, -3.5, 0xd6372e); b.barrel(8.5, 0.6, 3, 0x4dabf7);
-    b.ball(-8.5, 0.6, 3, 0x8a4b2a); b.ball(3, 0.6, 1, 0xff3b3b);
+    b.reskin(b.ball(-8.5, 0.6, 3), PM.meatball(0.4)); b.reskin(b.ball(3, 0.6, 1), PM.tomato(0.4));
     const toast = { state: 'wait' as 'wait' | 'warn' | 'up' | 'down', timer: 8, h: 0, n: 0 };
     const stove = { phase: 0, burned: new Set<number>() };
     const hotCd = new Map<number, number>(); // when each fighter can be burned by the toaster again
@@ -4957,7 +4987,7 @@ const bowling: ArenaDef = {
     }) })); back.position.set(0, 4, -LEN / 2 - 6); b.add(back);
     // A big pin or two to knock about (props).
     const pinMat = toyMaterial(0xffffff, { roughness: 0.2, clearcoat: 1 });
-    for (const [x, z] of [[laneX(0), -5], [laneX(2), -4]]) b.block(x, 1.1, z, 0.7, 2.2, 0.7, pinMat, 3);
+    for (const [x, z] of [[laneX(0), -5], [laneX(2), -4]]) b.reskin(b.block(x, 1.1, z, 0.7, 2.2, 0.7, pinMat, 3), PM.bowlingPin(2.2, 0.7));
     // The ball: rolls from the front of a lane to the back, knocking out everyone in its way.
     const R = 1.3;
     const ball = new THREE.Mesh(new THREE.SphereGeometry(R, 32, 24), toyMaterial(0x7c2bd6, { roughness: 0.15, clearcoat: 1, metalness: 0.2 })); ball.castShadow = true; withOutline(ball, 0.04);
@@ -5115,7 +5145,7 @@ const graveyard: ArenaDef = {
     const moon = new THREE.Mesh(new THREE.SphereGeometry(4, 24, 16), new THREE.MeshBasicMaterial({ color: 0xfff6c8 })); moon.position.set(18, 22, -40); b.add(moon);
     for (let i = 0; i < 12; i++) { const tr = new THREE.Mesh(new THREE.ConeGeometry(0.4, 6 + Math.random() * 3, 5), toyMaterial(0x2a2030, { clearcoat: 0 })); tr.position.set(-25 + i * 4.5, 0, -16 - Math.random() * 6); tr.rotation.z = (Math.random() - 0.5) * 0.5; b.add(tr); }
     const pumpkin = toyMaterial(0xff8a1f, { roughness: 0.6 });
-    b.sphere(-4, 0.7, 6, 0.55, pumpkin, 2.5); b.sphere(5, 0.7, 5.5, 0.5, pumpkin, 2.2); b.crate(0, 0.5, -6, 0.7, 0x6b4a2a);
+    b.reskin(b.sphere(-4, 0.7, 6, 0.55, pumpkin, 2.5), PM.pumpkin(0.55)); b.reskin(b.sphere(5, 0.7, 5.5, 0.5, pumpkin, 2.2), PM.pumpkin(0.5)); b.crate(0, 0.5, -6, 0.7, 0x6b4a2a);
     // Zombie hands: a mound shakes, then a hand bursts up and grabs whoever's on it.
     const handMat = toyMaterial(0x8fbf6a, { roughness: 0.7 });
     const hands = [0, 1, 2].map(() => {
@@ -5233,7 +5263,7 @@ const twister: ArenaDef = {
     const blades = new THREE.Group(); blades.position.set(0, 5, 0.3); mill.add(blades);
     for (let i = 0; i < 6; i++) { const bl = new THREE.Mesh(new THREE.BoxGeometry(0.25, 1.6, 0.05), toyMaterial(0xe0e0e8)); bl.position.y = 0.8; const piv = new THREE.Group(); piv.rotation.z = (i / 6) * Math.PI * 2; piv.add(bl); blades.add(piv); }
     const hay = toyMaterial(0xe8c45a, { roughness: 1, clearcoat: 0 });
-    for (const [x, z] of [[-3, 5], [4, 6], [6, -2], [-6, 1]]) b.block(x, 0.5, z, 1.4, 1, 0.9, hay, 2);
+    for (const [x, z] of [[-3, 5], [4, 6], [6, -2], [-6, 1]]) b.reskin(b.block(x, 0.5, z, 1.4, 1, 0.9, hay, 2), PM.hayBale(1.4, 1, 0.9));
     // The tornado: stacked spinning rings of dust, thin at the bottom, wide at the top.
     const tw = new THREE.Group(); b.add(tw);
     const dustMat = new THREE.MeshBasicMaterial({ color: 0x8a8070, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false });
@@ -5371,7 +5401,7 @@ const popcorn: ArenaDef = {
     // Popped popcorn lying about (looks), and a couple of big popped kernels to throw.
     const pop = toyMaterial(0xfff6dc, { roughness: 0.9, clearcoat: 0 });
     for (let i = 0; i < 30; i++) { const a = Math.random() * Math.PI * 2, r = Math.random() * (R - 1); const c = new THREE.Mesh(new THREE.DodecahedronGeometry(0.25 + Math.random() * 0.15, 0), pop); c.position.set(Math.cos(a) * r, 0.15, Math.sin(a) * r); b.add(c); }
-    b.sphere(3, 0.7, 2, 0.6, pop, 1.2); b.sphere(-4, 0.7, -2, 0.55, pop, 1); b.sphere(1, 0.7, -5, 0.5, pop, 1);
+    b.reskin(b.sphere(3, 0.7, 2, 0.6, pop, 1.2), PM.popcorn(0.6)); b.reskin(b.sphere(-4, 0.7, -2, 0.55, pop, 1), PM.popcorn(0.55)); b.reskin(b.sphere(1, 0.7, -5, 0.5, pop, 1), PM.popcorn(0.5));
     // Pops: a yellow spot shows for 0.6 s, then POP: everyone on it is launched up and sideways.
     const spotMat = new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.85, depthWrite: false });
     const spots = [0, 1, 2, 3, 4, 5].map(() => { const m = new THREE.Mesh(new THREE.CircleGeometry(1.1, 24), spotMat); m.rotation.x = -Math.PI / 2; m.position.set(0, -100, 0); b.add(m); return { m, t: 0, on: false }; });
@@ -5592,7 +5622,7 @@ const bathtub: ArenaDef = {
     const foam = toyMaterial(0xffffff, { transparent: true, opacity: 0.7, roughness: 0.2, clearcoat: 1 });
     for (let i = 0; i < 40; i++) { const bub = new THREE.Mesh(new THREE.SphereGeometry(0.25 + Math.random() * 0.4, 10, 8), foam); const side = i % 4; bub.position.set(side < 2 ? (side ? 1 : -1) * (W / 2 - 0.4) : (Math.random() - 0.5) * W, 0.3, side >= 2 ? (side === 2 ? 1 : -1) * (D / 2 - 0.4) : (Math.random() - 0.5) * D); b.add(bub); }
     const duck = toyMaterial(0xffd23f, { roughness: 0.3, clearcoat: 0.8 });
-    b.sphere(-5, 0.7, 2, 0.6, duck, 1.2); b.sphere(5, 0.7, -2, 0.6, duck, 1.2); b.sphere(3, 0.7, 3, 0.5, duck, 1);
+    b.reskin(b.sphere(-5, 0.7, 2, 0.6, duck, 1.2), PM.rubberDuck(0.6)); b.reskin(b.sphere(5, 0.7, -2, 0.6, duck, 1.2), PM.rubberDuck(0.6)); b.reskin(b.sphere(3, 0.7, 3, 0.5, duck, 1), PM.rubberDuck(0.5));
     // The plug: sits in the drain; when it's pulled it drops away and the whirlpool starts.
     const plug = new THREE.Mesh(new THREE.CylinderGeometry(DR, DR, 0.4, 24), toyMaterial(0x30343c, { roughness: 0.5 })); plug.position.set(0, -0.2, 0);
     const prb = b.kinematic(plug, RAPIER.ColliderDesc.cuboid(DR, 0.2, DR));
@@ -5826,8 +5856,8 @@ const sundae: ArenaDef = {
     const sprinkles: THREE.Mesh[] = [];
     for (let i = 0; i < 80; i++) { const s = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.2, 3, 6), toyMaterial(sprinkle[i % 5])); s.rotation.set(Math.PI / 2, 0, Math.random() * Math.PI); s.userData.r = Math.sqrt(Math.random()); s.userData.a = Math.random() * Math.PI * 2; s.position.y = 0.04; sprinkles.push(s); b.add(s); }
     const cone = new THREE.Mesh(new THREE.ConeGeometry(9, 26, 32), toyMaterial(0xd9a25a, { map: patternTexture('#d9a25a', '#c28c48', 12, 0.03, 'checker') })); cone.rotation.x = Math.PI; cone.position.y = -15; b.add(cone);
-    b.sphere(2, 0.9, -1, 0.8, toyMaterial(0xd61f2e, { roughness: 0.2, clearcoat: 1 }), 2);
-    b.block(-3, 0.3, 2, 2.4, 0.5, 1, toyMaterial(0xe8c07a, { roughness: 0.8 }), 1.5);
+    b.reskin(b.sphere(2, 0.9, -1, 0.8, toyMaterial(0xd61f2e, { roughness: 0.2, clearcoat: 1 }), 2), PM.cherry(0.8));
+    b.reskin(b.block(-3, 0.3, 2, 2.4, 0.5, 1, toyMaterial(0xe8c07a, { roughness: 0.8 }), 1.5), PM.wafer(2.4, 0.5, 1));
     // Hot fudge: a brown ring shows where, then a blob drops and knocks out anyone under it.
     const ringMat = new THREE.MeshBasicMaterial({ color: 0x5a2e14, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false });
     // Each drop: the warning ring, the blob of fudge falling from the sky (you couldn't see it before: user report),
@@ -5921,7 +5951,7 @@ const chess: ArenaDef = {
     const frame = new THREE.Mesh(new RoundedBoxGeometry(N * S + 1, 0.4, N * S + 1, 2, 0.1), toyMaterial(0x2a1a10)); frame.position.y = -0.85; b.add(frame);
     // Giant chess pieces to throw about.
     const white = toyMaterial(0xf8f4ec, { roughness: 0.25, clearcoat: 1 }), black = toyMaterial(0x1a1426, { roughness: 0.25, clearcoat: 1 });
-    b.block(-5, 1.1, -5, 1, 2.2, 1, white, 3); b.block(5, 1.1, 5, 1, 2.2, 1, black, 3); b.sphere(-5, 0.7, 5, 0.6, white, 1.5); b.sphere(5, 0.7, -5, 0.6, black, 1.5);
+    b.reskin(b.block(-5, 1.1, -5, 1, 2.2, 1, white, 3), PM.chessPiece('king', 2.2, true)); b.reskin(b.block(5, 1.1, 5, 1, 2.2, 1, black, 3), PM.chessPiece('rook', 2.2, false)); b.reskin(b.sphere(-5, 0.7, 5, 0.6, white, 1.5), PM.chessPiece('pawn', 1.2, true)); b.reskin(b.sphere(5, 0.7, -5, 0.6, black, 1.5), PM.chessPiece('pawn', 1.2, false));
     const L = { state: 'wait' as 'wait' | 'warn' | 'down', timer: 5, row: true, idx: 0, n: 0 };
     const inLine = (s: Sq) => (L.row ? s.k : s.i) === L.idx;
     const setDown = (down: boolean) => {
@@ -6131,7 +6161,7 @@ const junkyard: ArenaDef = {
     const press = new THREE.Mesh(new RoundedBoxGeometry(PIT.w, 0.6, PIT.d, 2, 0.1), toyMaterial(0x30343c, { metalness: 0.6 })); press.position.set(PIT.x, 4, PIT.z); b.add(press);
     for (let i = 0; i < 14; i++) { const j = new THREE.Mesh(new THREE.DodecahedronGeometry(1 + Math.random() * 1.4, 0), toyMaterial([0x9a5a3a, 0x6a6a72, 0x4a6a8a, 0x8a3a2a][i % 4], { roughness: 0.8 })); j.position.set(-W / 2 - 2 + Math.random() * (W - 4), -0.6, -D / 2 - 2.5 - Math.random() * 3); b.add(j); }
     const carCols = [0xd6372e, 0x4dabf7, 0x7cd67c, 0xffd23f];
-    [[-6, -3], [-3, 4], [3, -4], [6, 3.5]].forEach(([x, z], i) => b.block(x, 0.6, z, 2.4, 1.1, 1.3, toyMaterial(carCols[i], { roughness: 0.4, clearcoat: 0.6 }), 6));
+    [[-6, -3], [-3, 4], [3, -4], [6, 3.5]].forEach(([x, z], i) => b.reskin(b.block(x, 0.6, z, 2.4, 1.1, 1.3, toyMaterial(carCols[i], { roughness: 0.4, clearcoat: 0.6 }), 6), PM.junkCar(2.4, 1.1, 1.3, carCols[i])));
     b.barrel(-8, 0.6, 5, 0x1a1426); b.barrel(0, 0.6, -6, 0x1a1426);
     // The magnet on its cable.
     const mag = new THREE.Group(); b.add(mag);
@@ -6463,7 +6493,7 @@ const mansion: ArenaDef = {
     const chand = new THREE.Group(); chand.position.set(0, 5.2, 0); b.add(chand);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.08, 8, 32), toyMaterial(0xc9a24a, { metalness: 0.6 })); ring.rotation.x = Math.PI / 2; chand.add(ring);
     for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2; const fl = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.22, 8), flameMat); fl.position.set(Math.cos(a) * 1.6, 0.15, Math.sin(a) * 1.6); chand.add(fl); }
-    b.crate(-6, 0.5, 4, 0.7, 0x6a4a3a); b.barrel(6, 0.6, 4.5, 0x4a2a4a); b.ball(3, 0.6, -2, 0xc77dff);
+    b.crate(-6, 0.5, 4, 0.7, 0x6a4a3a); b.barrel(6, 0.6, 4.5, 0x4a2a4a); b.reskin(b.ball(3, 0.6, -2), PM.glowBall(0.4, 0xc77dff));
     // The bride: drifts on a slow figure-eight round the room from 8 s in; her touch turns you.
     const bride = makeSpook(b, 0xffffff);
     const touched = new Map<number, number>();
@@ -6510,7 +6540,7 @@ const pumpkins: ArenaDef = {
       const row = new THREE.Mesh(new THREE.BoxGeometry(W - 4, 0.1, 0.5), vine); row.position.set(0, 0.05, z); b.add(row);
       for (let x = -W / 2 + 3; x < W / 2 - 2; x += 3.1) { const pk = new THREE.Mesh(new THREE.SphereGeometry(0.35, 12, 8), orange); pk.scale.y = 0.75; pk.position.set(x + (z * 7) % 1.4, 0.25, z + 0.35); b.add(pk); mounds.push(new THREE.Vector3(x + 1.5, 0.1, z)); }
     }
-    for (const [x, z] of [[-4, 0], [5, 0.2], [-9, -3.8], [9, 3.8]]) b.sphere(x, 0.7, z, 0.6, toyMaterial(0xff8a1f, { emissive: 0x7a2a00, emissiveIntensity: 0.5 }), 1.6, 0.2);
+    for (const [x, z] of [[-4, 0], [5, 0.2], [-9, -3.8], [9, 3.8]]) b.reskin(b.sphere(x, 0.7, z, 0.6, toyMaterial(0xff8a1f, { emissive: 0x7a2a00, emissiveIntensity: 0.5 }), 1.6, 0.2), PM.pumpkin(0.6, true));
     const scare = new THREE.Group(); scare.position.set(0, 0, -D / 2 + 1); b.add(scare);
     const poleV = b.cylinder(0, 1.4, -D / 2 + 1, 0.1, 2.8, toyMaterial(0x6b4a2a), 8); void poleV;
     const arms = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.4, 6), toyMaterial(0x6b4a2a)); arms.rotation.z = Math.PI / 2; arms.position.y = 2.1; scare.add(arms);
@@ -6587,7 +6617,7 @@ const crypt: ArenaDef = {
     const mistMat = new THREE.MeshBasicMaterial({ color: 0x7cff4a, transparent: true, opacity: 0, depthWrite: false });
     const mist = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1.8, 40, 1, true), mistMat); mist.position.set(0, 0.9, 0); b.add(mist);
     const mistTop = new THREE.Mesh(new THREE.CircleGeometry(1, 40), mistMat); mistTop.rotation.x = -Math.PI / 2; mistTop.position.set(0, 1.8, 0); b.add(mistTop);
-    b.crate(-7, 0.5, -3, 0.6, 0x6a5a4a); b.barrel(7, 0.6, 3, 0x3a5a3a); b.ball(2, 0.6, 2, 0x7cff4a);
+    b.crate(-7, 0.5, -3, 0.6, 0x6a5a4a); b.barrel(7, 0.6, 3, 0x3a5a3a); b.reskin(b.ball(2, 0.6, 2), PM.glowBall(0.4, 0x7cff4a, true));
     const M = { phase: 0, r: 0, inside: new Map<number, number>() };
     const CYCLE = 16, BOIL = 10, SPREAD = 12.5, FADE = 15;
     return {
@@ -6957,7 +6987,7 @@ const ctfSnow: ArenaDef = {
       for (const sx of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 4), coal); e.position.set(x + sx * 0.1, 1.78, z + 0.27); b.add(e); }
       void lo;
     }
-    for (const [x, z] of [[-2, 1.5], [2, -1.5], [-8, 6], [8, -6]]) b.sphere(x, 0.5, z, 0.42, wallMat, 0.8, 0.1);
+    for (const [x, z] of [[-2, 1.5], [2, -1.5], [-8, 6], [8, -6]]) b.reskin(b.sphere(x, 0.5, z, 0.42, wallMat, 0.8, 0.1), PM.rock(0.42, 0xf4f8ff, Math.round(x * 3 + z)));
     for (let i = 0; i < 16; i++) { const a = Math.random() * Math.PI * 2, r = 22 + Math.random() * 20; const tree = new THREE.Mesh(new THREE.ConeGeometry(1.8, 5.5, 10), toyMaterial(0x2f6b45, { clearcoat: 0 })); tree.position.set(Math.cos(a) * r, -1, Math.sin(a) * r * 0.6 - 10); b.add(tree); const cap = new THREE.Mesh(new THREE.ConeGeometry(1.0, 1.8, 10), wallMat); cap.position.set(tree.position.x, tree.position.y + 2.2, tree.position.z); b.add(cap); }
     // Flying snowballs: one per catapult, with a ring where it'll land.
     const ringMat = new THREE.MeshBasicMaterial({ color: 0x4dabf7, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false });
@@ -7061,7 +7091,7 @@ const ctfPirates: ArenaDef = {
     const barRb = b.kinematic(barMesh, RAPIER.ColliderDesc.cuboid(BAR.w / 2, 0.5, BAR.d / 2));
     const rocks = [{ x: 0, z: -5.2, r: 1.5 }, { x: 0, z: 5.2, r: 1.5 }];
     for (const r of rocks) { const m = b.cylinder(r.x, 0.2, r.z, r.r, 1.4, toyMaterial(0x8a8a92, { roughness: 0.9, clearcoat: 0 }), 12); withOutline(m, 0.03); }
-    const chest = b.block(-1.5, 0.4, 1.5, 1.2, 0.8, 0.8, toyMaterial(0x9a6a3a), 3); void chest;
+    b.reskin(b.block(-1.5, 0.4, 1.5, 1.2, 0.8, 0.8, toyMaterial(0x9a6a3a), 3), PM.treasureChest(1.2, 0.8, 0.8));
     b.ball(1.5, 0.6, -1.5, 0xff5d73);
     teamBanner(b, -15.2, DECK_Y, -1.6, teamTint[0]); teamBanner(b, 15.2, DECK_Y, 1.6, teamTint[1]);
     const tide = { phase: 0, y: 0 };
@@ -7233,7 +7263,7 @@ const ctfCandy: ArenaDef = {
       const m = new THREE.Mesh(new THREE.SphereGeometry(1.1, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), toyMaterial(gumCols[i], { roughness: 0.3, clearcoat: 0.8, transparent: true, opacity: 0.9 })); m.scale.y = 0.7; m.position.set(x, 0, z); b.add(m);
       return { x, z };
     });
-    b.sphere(-2, 0.6, -6, 0.5, toyMaterial(0xff9ad5), 1); b.sphere(2, 0.6, 6, 0.5, toyMaterial(0x9fd8ff), 1);
+    b.reskin(b.sphere(-2, 0.6, -6, 0.5, toyMaterial(0xff9ad5), 1), PM.gumball(0.5, 0xff9ad5)); b.reskin(b.sphere(2, 0.6, 6, 0.5, toyMaterial(0x9fd8ff), 1), PM.gumball(0.5, 0x9fd8ff));
     const inRiver = (p: THREE.Vector3) => Math.abs(p.x) < RIVER / 2 && !(Math.abs(p.z - BRIDGE_Z) < 1.2 && p.y > 0.2);
     const onCake = (p: THREE.Vector3) => Math.abs(p.x) > W / 2 - 6 && Math.hypot(Math.abs(p.x) - (W / 2 - 3.2), p.z) < 2.8 && p.y > CAKE_H - 0.3;
     const bounceCd = new Map<number, number>();

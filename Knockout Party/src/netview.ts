@@ -267,6 +267,7 @@ export class NetView {
       props.forEach((pr, i) => {
         const A = a.props[i], B = b.props[i] ?? A;
         if (!A) return;
+        pr.mesh.visible = A[1] < 400; // a broken prop is parked far above by the host
         pr.mesh.position.set(A[0] + (B[0] - A[0]) * k, A[1] + (B[1] - A[1]) * k, A[2] + (B[2] - A[2]) * k);
         this.qa.set(A[3], A[4], A[5], A[6]); this.qb.set(B[3], B[4], B[5], B[6]);
         pr.mesh.quaternion.slerpQuaternions(this.qa, this.qb, k);

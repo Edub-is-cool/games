@@ -5,7 +5,13 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { patternTexture, toyMaterial, withOutline } from './render';
 import type { Fighter } from './fighter';
 
-export interface Prop { rb: RAPIER.RigidBody; mesh: THREE.Object3D; }
+export interface Prop {
+  rb: RAPIER.RigidBody; mesh: THREE.Object3D;
+  // Thrown or swung props hurt whoever they slam into and break after a few hits, gone for the round (user request).
+  // Sturdy ones (the pinball, the puck, the dominoes and their marble, the hot dogs) are part of how a map works:
+  // they never break and this doesn't hurt anyone with them (their maps do their own thing).
+  sturdy?: boolean; broken?: boolean; hits?: number;
+}
 
 export interface ArenaInstance {
   id: string;
@@ -166,7 +172,7 @@ class Builder {
     rb.userData = { kind: 'prop' } satisfies BodyTag;
     this.physics.world.createCollider(desc.setFriction(0.7).setCollisionGroups(worldGroups()), rb);
     this.add(mesh);
-    const p = { rb, mesh };
+    const p: Prop = { rb, mesh };
     this.props.push(p);
     this.bodies.push(rb);
     return p;
@@ -1388,7 +1394,7 @@ const hotdogs: ArenaDef = {
       physics.world.createCollider(RAPIER.ColliderDesc.capsule(1.125, 0.54).setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2)).setMass(2.4).setFriction(0.8).setCollisionGroups(worldGroups()), rb);
       rb.setGravityScale(0, false); rb.sleep();
       b.add(mesh); b.bodies.push(rb);
-      const p = { rb, mesh };
+      const p: Prop = { rb, mesh, sturdy: true };
       b.props.push(p); pool.push(p);
     }
     const idle = [...pool];
@@ -3346,7 +3352,7 @@ const nest: ArenaDef = {
 // Props that fall off a map with no floor come back on top (Record Scratch, Tipping Point).
 function recycleProps(props: Prop[], belowY: number, at: () => THREE.Vector3) {
   for (const pr of props) {
-    if (pr.rb.translation().y > belowY) continue;
+    if (pr.broken || pr.rb.translation().y > belowY) continue; // broken props don't come back (user request)
     const p = at();
     pr.rb.setTranslation({ x: p.x, y: p.y, z: p.z }, true);
     pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); pr.rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
@@ -3890,7 +3896,7 @@ const pinball: ArenaDef = {
     const tipOf = (f: (typeof flippers)[number]) => f.pivot.clone().add(new THREE.Vector3(-f.side * 3.2, 0, 0).applyQuaternion(flipQ(f)));
     // The steel pinball itself, heavy enough to bowl people over, plus a few other things.
     const steel = toyMaterial(0xe3e6ea, { metalness: 0.95, roughness: 0.12, clearcoat: 1 });
-    const pin = b.sphere(0, 0.8, -9, 0.75, steel, 6, 0.5);
+    const pin = b.sphere(0, 0.8, -9, 0.75, steel, 6, 0.5); pin.sturdy = true;
     pin.rb.userData = { kind: 'prop', heavy: true } satisfies BodyTag; // too heavy to pick up (user request)
     b.crate(-4.5, 0.5, 2); b.crate(4.5, 0.5, 1, 0.6);
     const segDist = (p: THREE.Vector3, a: THREE.Vector3, c: THREE.Vector3) => {
@@ -4687,10 +4693,10 @@ const dominoes: ArenaDef = {
       spots.push({ x: p.x, z: p.z, yaw: Math.atan2(-q.z, q.x) });
     }
     const pieces = spots.map((sp) => {
-      const pr = b.block(sp.x, DH / 2, sp.z, DT, DH, DW, [faceMat, faceMat, dMat, dMat, dMat, dMat] as unknown as THREE.Material, 7); // pips on the two big faces (±x)
+      const pr = b.block(sp.x, DH / 2, sp.z, DT, DH, DW, [faceMat, faceMat, dMat, dMat, dMat, dMat] as unknown as THREE.Material, 7); pr.sturdy = true; // pips on the two big faces (±x)
       return { pr, sp };
     });
-    const marble = b.sphere(-11, 0.75, path(0).z, 0.7, toyMaterial(0x4dabf7, { roughness: 0.1, clearcoat: 1, transmission: 0 }), 10, 0.2);
+    const marble = b.sphere(-11, 0.75, path(0).z, 0.7, toyMaterial(0x4dabf7, { roughness: 0.1, clearcoat: 1, transmission: 0 }), 10, 0.2); marble.sturdy = true;
     const reset = (all: boolean) => {
       for (const { pr, sp } of pieces) {
         // Don't drop a domino back on top of someone standing on its spot.
@@ -5151,7 +5157,7 @@ const graveyard: ArenaDef = {
         if (hz.timer <= 0) {
           hz.n++; hz.timer = Math.max(2, 4 - hz.n * 0.12);
           const h = hands.find((x) => x.state === 'idle');
-          const standing = alive.filter((f) => !inGrave(f.pos()) && f.pos().y > -0.3);
+          const standing = alive.filter((f) => !f.grave && !inGrave(f.pos()) && f.pos().y > -0.3); // (never the Grave team: user request)
           if (h && standing.length) {
             const f = standing[Math.floor(Math.random() * standing.length)], p = f.pos();
             h.pos.set(p.x + (Math.random() - 0.5) * 1.2, 0, p.z + (Math.random() - 0.5) * 1.2);
@@ -5166,6 +5172,7 @@ const graveyard: ArenaDef = {
             h.arm.position.y = Math.min(0, h.arm.position.y + dt * 12);
             // Grabs anyone standing right on it and holds them still, then flings them off.
             for (const f of alive) {
+              if (f.grave) continue; // the hands leave the Grave team alone
               const p = f.pos();
               if (Math.hypot(p.x - h.pos.x, p.z - h.pos.z) > 1.1 || p.y > 2) continue;
               if (!h.held.has(f.id)) { h.held.set(f.id, 1); if (!f.isKO()) f.knockOut(2); fx.feed(`🧟 ${f.name} got grabbed by a zombie hand!`); }
@@ -5313,16 +5320,16 @@ const carousel: ArenaDef = {
       const head = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.5, 6, 10), toyMaterial(col)); head.position.set(0.7, 0.45, 0); head.rotation.z = -0.6; horse.add(head);
       horses.push(horse);
     }
-    // The canopy and the center column (looks only, high up), lights round the edge.
+    // The center column.
     const center = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.4, 6, 24), toyMaterial(0xff5d73)); center.position.y = 3; spin.add(center);
     physics.world.createCollider(RAPIER.ColliderDesc.cylinder(3, 1.3).setTranslation(0, 3, 0).setCollisionGroups(worldGroups()), rb);
-    const canopy = new THREE.Mesh(new THREE.ConeGeometry(R + 0.5, 3, 32, 1, true), toyMaterial(0xffffff, { map: deckTex, side: THREE.DoubleSide })); canopy.position.y = 8.5; spin.add(canopy);
+    // (No canopy on top: it was in the way of seeing the fight, user request.)
     b.ball(3, 0.6, 2, 0xff5d73); b.crate(-3, 0.5, -2, 0.6);
     let ang = 0, w = 0.25, stage = 0;
     const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     return {
       movers: [spin],
-      cameraDir: new THREE.Vector3(0, 0.45, 1).normalize(), // lower than usual (user request): about 24°, looking in under the canopy
+      cameraDir: new THREE.Vector3(0, 0.45, 1).normalize(), // lower than usual (user request): about 24°
       id: 'carousel', name: 'Carousel', killY: -6, center: new THREE.Vector3(0, 0, 0), props: b.props,
       spawns: ringSpawns(15, 4.2),
       edgeDist: (p) => R - Math.hypot(p.x, p.z),
@@ -5491,7 +5498,7 @@ const airhockey: ArenaDef = {
     for (const z of [-D / 2 - 0.2, D / 2 + 0.2]) b.box(0, 0.3, z, W + 0.8, 0.6, 0.4, rail, { outline: true });
     for (const x of [-W / 2 - 0.2, W / 2 + 0.2]) for (const sz of [-1, 1]) b.box(x, 0.3, sz * (GOAL / 2 + (D - GOAL) / 4), 0.4, 0.6, (D - GOAL) / 2, rail, { outline: true });
     // The puck: big, heavy and nearly frictionless.
-    const puck = b.disc(0, 0.3, 0, 1.2, 0.4, toyMaterial(0x1a1426, { roughness: 0.3 }), 14);
+    const puck = b.disc(0, 0.3, 0, 1.2, 0.4, toyMaterial(0x1a1426, { roughness: 0.3 }), 14); puck.sturdy = true;
     puck.rb.collider(0).setFriction(0.02); puck.rb.setLinearDamping(0.05);
     // Two robot mallets, one per half: they chase the puck and smash it (and anyone in the way) toward the other goal.
     const mallets = [-1, 1].map((side) => {
@@ -6420,6 +6427,204 @@ const ferris: ArenaDef = {
   },
 };
 
+// ---------------- More Grave team maps (user request: "more grave maps like that") ----------------
+// Like Spooky Graveyard: anyone who goes out climbs back out (of a coffin, a mound, a sarcophagus) as a gray Grave
+// team bot (`riseSpot`), and each map has its own way to turn people on the spot (`fx.toGrave`).
+
+// A floaty white spook (the mansion's bride): looks only, the arena moves it.
+function makeSpook(b: Builder, veil: number) {
+  const g = new THREE.Group(); g.position.set(0, -100, 0); b.add(g);
+  const mat = toyMaterial(0xf4f6ff, { transparent: true, opacity: 0.72, emissive: 0x8899ff, emissiveIntensity: 0.25 });
+  const body = new THREE.Mesh(new THREE.ConeGeometry(1.0, 2.4, 20, 1, true), mat); body.position.y = 1.2; body.rotation.x = Math.PI; g.add(body);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.5, 18, 12), mat); head.position.y = 2.6; g.add(head);
+  const v = new THREE.Mesh(new THREE.ConeGeometry(0.75, 1.6, 16, 1, true), toyMaterial(veil, { transparent: true, opacity: 0.5, side: THREE.DoubleSide })); v.position.set(0, 2.3, -0.1); g.add(v);
+  for (const sx of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), toyMaterial(0x1a1426)); e.position.set(sx * 0.18, 2.65, 0.44); g.add(e); }
+  return g;
+}
+
+// Haunted Mansion: a ballroom with coffins along the back wall and a trapdoor pit; the ghost bride drifts about.
+const mansion: ArenaDef = {
+  id: 'mansion', name: 'Haunted Mansion', hazard: 'A haunted ballroom: the ghost bride drifts about and anyone she touches joins the Grave team, and whoever goes out climbs back out of a coffin',
+  sky: [0x1a1030, 0x4a3060, 0x24183a],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const W = 24, D = 14;
+    const PIT: Rect = { x: 0, z: 1.2, w: 3.2, d: 3.2 };
+    floorWithHoles(b, W, D, [PIT], patternTexture('#5a3a2a', '#4a2e22', 8, 0.04, 'planks'));
+    room(b, W, D, toyMaterial(0x4a2a4a, { roughness: 0.7 }), toyMaterial(0xc9a24a, { metalness: 0.4 }));
+    const pitGlow = new THREE.Mesh(new THREE.PlaneGeometry(PIT.w, PIT.d), new THREE.MeshBasicMaterial({ color: 0x3a1a5a })); pitGlow.rotation.x = -Math.PI / 2; pitGlow.position.set(PIT.x, -3, PIT.z); b.add(pitGlow);
+    // Coffins along the back wall (where the Grave team climbs out), portraits, candelabras and a chandelier.
+    const wood = toyMaterial(0x3a2418, { roughness: 0.6 });
+    const coffins = [-8.5, -4.3, 4.3, 8.5].map((x) => { const c = b.box(x, 0.45, -D / 2 + 0.9, 1.2, 0.9, 2.2, wood, { outline: true }); c.rotation.y = 0; return new THREE.Vector3(x, 0.1, -D / 2 + 2.6); });
+    for (const x of [-6.4, 0, 6.4]) { const fr = new THREE.Mesh(new THREE.PlaneGeometry(2, 2.6), toyMaterial(0x6a4a7a, { emissive: 0x1a0a2a })); fr.position.set(x, 2.6, -D / 2 + 0.02); b.add(fr); const frame = new THREE.Mesh(new THREE.TorusGeometry(1.3, 0.08, 6, 4), toyMaterial(0xc9a24a, { metalness: 0.6 })); frame.rotation.z = Math.PI / 4; frame.position.copy(fr.position).setZ(fr.position.z + 0.03); b.add(frame); }
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0xffc23a });
+    const flames: THREE.Mesh[] = [];
+    for (const [x, z] of [[-10.5, 3], [10.5, 3], [-10.5, -3], [10.5, -3]]) { const p = b.cylinder(x, 0.8, z, 0.12, 1.6, toyMaterial(0xc9a24a, { metalness: 0.6 }), 8); void p; for (const dx of [-0.25, 0, 0.25]) { const fl = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.2, 8), flameMat); fl.position.set(x + dx, 1.75, z); b.add(fl); flames.push(fl); } }
+    const chand = new THREE.Group(); chand.position.set(0, 5.2, 0); b.add(chand);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.08, 8, 32), toyMaterial(0xc9a24a, { metalness: 0.6 })); ring.rotation.x = Math.PI / 2; chand.add(ring);
+    for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2; const fl = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.22, 8), flameMat); fl.position.set(Math.cos(a) * 1.6, 0.15, Math.sin(a) * 1.6); chand.add(fl); }
+    b.crate(-6, 0.5, 4, 0.7, 0x6a4a3a); b.barrel(6, 0.6, 4.5, 0x4a2a4a); b.ball(3, 0.6, -2, 0xc77dff);
+    // The bride: drifts on a slow figure-eight round the room from 8 s in; her touch turns you.
+    const bride = makeSpook(b, 0xffffff);
+    const touched = new Map<number, number>();
+    return {
+      movers: [bride],
+      id: 'mansion', name: 'Haunted Mansion', killY: -5, center: new THREE.Vector3(0, 0, 0), props: b.props, indoor: true,
+      spawns: ringSpawns(30, 5.5, 0.1, 0, 1).filter((p) => rectDist(p, PIT) > 1.2).slice(0, 15),
+      edgeDist: (p) => Math.min(rectDist(p, PIT), bride.position.y > -50 ? Math.hypot(p.x - bride.position.x, p.z - bride.position.z) - 2.2 : 99),
+      outMsg: (v, by) => (by ? `${by} dropped ${v} through the trapdoor!` : `${v} fell through the trapdoor!`),
+      riseSpot: () => coffins[Math.floor(Math.random() * coffins.length)].clone(),
+      update(dt, t, fighters, fx) {
+        flames.forEach((fl, i) => (fl.scale.y = 1 + Math.sin(t * 13 + i) * 0.2));
+        if (!fighters.length) return; // online players: the bride is a mover
+        const rt = fx.roundTime();
+        if (rt < 8) { bride.position.set(0, -100, 0); return; }
+        const k = (rt - 8) * 0.22;
+        bride.position.set(Math.sin(k) * 8, 0.2 + Math.sin(t * 2) * 0.15, Math.sin(k * 2) * 3.2 + 0.5);
+        bride.rotation.y = Math.atan2(Math.cos(k) * 8, Math.cos(k * 2) * 6.4);
+        for (const f of fighters) {
+          if (!f.alive || f.removed || (touched.get(f.id) ?? 0) > t) continue;
+          const p = f.pos();
+          if (Math.hypot(p.x - bride.position.x, p.z - bride.position.z) < 1.2 && p.y < 3) { touched.set(f.id, t + 2); fx.feed(`👰 ${f.name} got caught by the ghost bride!`); fx.sound('beep'); fx.toGrave(f); }
+        }
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// Pumpkin Patch: a farm field at night; the headless horseman charges across, and the grave rises from the patch.
+const pumpkins: ArenaDef = {
+  id: 'pumpkins', name: 'Pumpkin Patch', hazard: 'A pumpkin patch at night: the headless horseman charges across (a red line shows where) and whoever he rides through joins the Grave team',
+  sky: [0x1a1a3a, 0xc0603a, 0x3a2a3a],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const W = 26, D = 16;
+    b.box(0, -0.5, 0, W, 1, D, toyMaterial(0xffffff, { map: (() => { const t = patternTexture('#5a4a2a', '#4a3e24', 8, 0.06, 'planks'); t.repeat.set(4, 3); return t; })(), roughness: 1, clearcoat: 0 }), { square: true });
+    b.box(0, -5, 0, W - 0.2, 8, D - 0.2, toyMaterial(0x5a3a2a, { roughness: 1, clearcoat: 0 }), { collide: false });
+    const moon = new THREE.Mesh(new THREE.SphereGeometry(4, 24, 16), new THREE.MeshBasicMaterial({ color: 0xffe08a })); moon.position.set(-18, 20, -40); b.add(moon);
+    // Rows of vines with pumpkins (looks), a few big jack-o'-lanterns (props), a scarecrow and a fence.
+    const vine = toyMaterial(0x3f7a3a, { roughness: 0.9, clearcoat: 0 }), orange = toyMaterial(0xff8a1f, { roughness: 0.6 });
+    const mounds: THREE.Vector3[] = [];
+    for (const z of [-5.5, -2, 2, 5.5]) {
+      const row = new THREE.Mesh(new THREE.BoxGeometry(W - 4, 0.1, 0.5), vine); row.position.set(0, 0.05, z); b.add(row);
+      for (let x = -W / 2 + 3; x < W / 2 - 2; x += 3.1) { const pk = new THREE.Mesh(new THREE.SphereGeometry(0.35, 12, 8), orange); pk.scale.y = 0.75; pk.position.set(x + (z * 7) % 1.4, 0.25, z + 0.35); b.add(pk); mounds.push(new THREE.Vector3(x + 1.5, 0.1, z)); }
+    }
+    for (const [x, z] of [[-4, 0], [5, 0.2], [-9, -3.8], [9, 3.8]]) b.sphere(x, 0.7, z, 0.6, toyMaterial(0xff8a1f, { emissive: 0x7a2a00, emissiveIntensity: 0.5 }), 1.6, 0.2);
+    const scare = new THREE.Group(); scare.position.set(0, 0, -D / 2 + 1); b.add(scare);
+    const poleV = b.cylinder(0, 1.4, -D / 2 + 1, 0.1, 2.8, toyMaterial(0x6b4a2a), 8); void poleV;
+    const arms = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.4, 6), toyMaterial(0x6b4a2a)); arms.rotation.z = Math.PI / 2; arms.position.y = 2.1; scare.add(arms);
+    const shirt = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.4), toyMaterial(0x4a6aaa)); shirt.position.y = 1.9; scare.add(shirt);
+    const sHead = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), toyMaterial(0xe8d8a0)); sHead.position.y = 2.65; scare.add(sHead);
+    const sHat = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.5, 12), toyMaterial(0x3a2a1a)); sHat.position.y = 3.0; scare.add(sHat);
+    for (let x = -W / 2; x <= W / 2; x += 1) { const pk = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1, 0.08), toyMaterial(0x8a6a4a)); pk.position.set(x, 0.5, -D / 2 + 0.1); b.add(pk); }
+    // The horseman: a dark horse and a headless rider carrying a glowing pumpkin.
+    const rider = new THREE.Group(); rider.position.set(0, -100, 0); b.add(rider);
+    const black = toyMaterial(0x14101a, { roughness: 0.5 });
+    const horse = new THREE.Mesh(new THREE.CapsuleGeometry(0.55, 1.8, 6, 12), black); horse.rotation.z = Math.PI / 2; horse.position.y = 1.3; rider.add(horse);
+    const neck = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 0.9, 6, 10), black); neck.position.set(1.2, 1.9, 0); neck.rotation.z = -0.7; rider.add(neck);
+    for (const [lx, lz] of [[-0.8, -0.3], [-0.8, 0.3], [0.8, -0.3], [0.8, 0.3]]) { const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 1.0, 6), black); leg.position.set(lx, 0.5, lz); rider.add(leg); }
+    const coat = new THREE.Mesh(new THREE.CapsuleGeometry(0.35, 0.8, 6, 10), toyMaterial(0x2a1a3a)); coat.position.set(-0.1, 2.4, 0); rider.add(coat);
+    const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), toyMaterial(0xff8a1f, { emissive: 0xff5a00, emissiveIntensity: 0.9 })); lantern.position.set(0.5, 2.6, 0.45); rider.add(lantern);
+    const lane = new THREE.Mesh(new THREE.PlaneGeometry(W, 0.4), new THREE.MeshBasicMaterial({ color: 0xff3b3b, transparent: true, opacity: 0.7, depthWrite: false })); lane.rotation.x = -Math.PI / 2; lane.position.set(0, -100, 0); b.add(lane);
+    const H = { state: 'wait' as 'wait' | 'warn' | 'ride', timer: 8, z: 0, x: 0, dir: 1, hit: new Set<number>(), n: 0 };
+    return {
+      movers: [rider, lane],
+      id: 'pumpkins', name: 'Pumpkin Patch', killY: -5, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      spawns: ringSpawns(15, 5.5),
+      edgeDist: (p) => Math.min(rectEdgeDist(p, [{ x: 0, z: 0, w: W, d: D }]), H.state !== 'wait' ? Math.abs(p.z - H.z) - 1.8 + (H.state === 'warn' ? 0 : 0) : 99),
+      outMsg: (v, by) => (by ? `${by} knocked ${v} out of the patch!` : `${v} fell out of the patch!`),
+      riseSpot: () => mounds[Math.floor(Math.random() * mounds.length)].clone(),
+      update(dt, t, fighters, fx) {
+        if (!fighters.length) return; // online players: rider and lane are movers
+        H.timer -= dt;
+        if (H.state === 'wait' && H.timer <= 0) {
+          // Ride down a line through somebody (or anywhere).
+          const alive = fighters.filter((f) => f.alive && !f.removed);
+          H.z = THREE.MathUtils.clamp(alive.length ? alive[Math.floor(Math.random() * alive.length)].pos().z : (Math.random() - 0.5) * 10, -D / 2 + 1, D / 2 - 1);
+          H.dir = Math.random() < 0.5 ? -1 : 1; H.state = 'warn'; H.timer = 1.6; lane.position.set(0, 0.03, H.z);
+          fx.announce('🎃 The headless horseman rides!'); fx.sound('horn');
+        } else if (H.state === 'warn' && H.timer <= 0) { H.state = 'ride'; H.x = -H.dir * (W / 2 + 4); H.hit.clear(); }
+        if (H.state === 'ride') {
+          H.x += H.dir * 14 * dt;
+          rider.position.set(H.x, 0, H.z); rider.rotation.y = H.dir > 0 ? 0 : Math.PI;
+          rider.position.y = Math.abs(Math.sin(t * 12)) * 0.15;
+          for (const f of fighters) {
+            if (!f.alive || f.removed || H.hit.has(f.id)) continue;
+            const p = f.pos();
+            if (Math.abs(p.z - H.z) < 1.3 && Math.abs(p.x - H.x) < 1.6 && p.y < 3) { H.hit.add(f.id); fx.feed(`🎃 The headless horseman rode through ${f.name}!`); fx.sound('crush'); fx.toGrave(f); }
+          }
+          for (const pr of b.props) { const q = pr.rb.translation(); if (Math.abs(q.z - H.z) < 1.3 && Math.abs(q.x - H.x) < 1.6) { const m = pr.rb.mass(); pr.rb.applyImpulse({ x: H.dir * 8 * m, y: 4 * m, z: 0 }, true); } }
+          if (Math.abs(H.x) > W / 2 + 5) { H.state = 'wait'; H.n++; H.timer = Math.max(6, 12 - H.n * 0.5); rider.position.set(0, -100, 0); lane.position.y = -100; }
+        }
+        recycleProps(b.props, -6, () => new THREE.Vector3((Math.random() - 0.5) * 8, 2, (Math.random() - 0.5) * 6));
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
+// The Crypt: an underground crypt with slime pools; the witch's cauldron boils over into a green mist that turns you.
+const crypt: ArenaDef = {
+  id: 'crypt', name: 'The Crypt', hazard: 'A crypt with pools of slime: the cauldron boils over into a green mist, and anyone who stays in it joins the Grave team',
+  sky: [0x0a140a, 0x2a4a2a, 0x142014],
+  build(physics, scene) {
+    const b = new Builder(physics, scene);
+    const W = 22, D = 14;
+    const pools: Rect[] = [{ x: -6, z: 2.5, w: 3, d: 2.6 }, { x: 6, z: -2.5, w: 3, d: 2.6 }];
+    floorWithHoles(b, W, D, pools, patternTexture('#5a5a52', '#4e4e48', 8, 0.05, 'tiles'));
+    room(b, W, D, toyMaterial(0x4a4a44, { roughness: 0.9, clearcoat: 0 }), toyMaterial(0x6a6a5a));
+    const slime = new THREE.MeshBasicMaterial({ color: 0x7cff4a });
+    for (const p of pools) { const m = new THREE.Mesh(new THREE.PlaneGeometry(p.w, p.d), slime); m.rotation.x = -Math.PI / 2; m.position.set(p.x, -0.6, p.z); b.add(m); }
+    // Sarcophagi round the walls (the Grave team climbs out of them), cobwebby pillars, the cauldron in the middle.
+    const stone = toyMaterial(0x8a8a7a, { roughness: 0.9, clearcoat: 0 });
+    const sarc = [[-9.6, -4.5], [-9.6, 4.5], [9.6, -4.5], [9.6, 4.5], [0, -5.6]].map(([x, z]) => { b.box(x, 0.5, z, x === 0 ? 2.4 : 1.2, 1, x === 0 ? 1.2 : 2.4, stone, { outline: true }); return new THREE.Vector3(x === 0 ? 0 : x - Math.sign(x) * 1.4, 0.1, x === 0 ? z + 1.4 : z); });
+    for (const [x, z] of [[-3, -4], [3, 4], [-3, 4], [3, -4]]) { const pl = b.cylinder(x, 1.6, z, 0.4, 3.2, stone, 10); withOutline(pl, 0.02); }
+    const caul = b.cylinder(0, 0.6, 0, 1.0, 1.2, toyMaterial(0x22222a, { metalness: 0.5 }), 20); withOutline(caul, 0.03);
+    const brew = new THREE.Mesh(new THREE.CircleGeometry(0.9, 24), slime); brew.rotation.x = -Math.PI / 2; brew.position.set(0, 1.22, 0); b.add(brew);
+    const bubbles: THREE.Mesh[] = [];
+    for (let i = 0; i < 6; i++) { const bub = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), slime); bub.position.set((Math.random() - 0.5) * 1.2, 1.3, (Math.random() - 0.5) * 1.2); b.add(bub); bubbles.push(bub); }
+    const mistMat = new THREE.MeshBasicMaterial({ color: 0x7cff4a, transparent: true, opacity: 0, depthWrite: false });
+    const mist = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1.8, 40, 1, true), mistMat); mist.position.set(0, 0.9, 0); b.add(mist);
+    const mistTop = new THREE.Mesh(new THREE.CircleGeometry(1, 40), mistMat); mistTop.rotation.x = -Math.PI / 2; mistTop.position.set(0, 1.8, 0); b.add(mistTop);
+    b.crate(-7, 0.5, -3, 0.6, 0x6a5a4a); b.barrel(7, 0.6, 3, 0x3a5a3a); b.ball(2, 0.6, 2, 0x7cff4a);
+    const M = { phase: 0, r: 0, inside: new Map<number, number>() };
+    const CYCLE = 16, BOIL = 10, SPREAD = 12.5, FADE = 15;
+    return {
+      movers: [mist, mistTop],
+      id: 'crypt', name: 'The Crypt', killY: -5, center: new THREE.Vector3(0, 0, 0), props: b.props, indoor: true,
+      spawns: ringSpawns(30, 5.2).filter((p) => pools.every((r) => rectDist(p, r) > 1.2) && p.length() > 2.2).slice(0, 15),
+      edgeDist: (p) => Math.min(...pools.map((r) => rectDist(p, r)), M.phase > BOIL - 0.5 && M.phase < FADE ? Math.hypot(p.x, p.z) - Math.max(M.r, 3) - 1 : 99),
+      outMsg: (v, by) => (by ? `${by} dunked ${v} in the slime!` : `${v} fell in the slime!`),
+      riseSpot: () => sarc[Math.floor(Math.random() * sarc.length)].clone(),
+      netState: () => [M.phase],
+      applyNetState: (a) => { M.phase = a[0] ?? 0; },
+      update(dt, t, fighters, fx) {
+        bubbles.forEach((bub, i) => { bub.position.y = 1.25 + ((t * 0.6 + i * 0.17) % 1) * 0.5; });
+        // The mist grows out of the cauldron, hangs about, then fades (everyone draws it from the phase).
+        const before = M.phase;
+        if (fighters.length) M.phase = (M.phase + dt) % CYCLE;
+        M.r = M.phase < BOIL ? 0 : M.phase < SPREAD ? 6 * (M.phase - BOIL) / (SPREAD - BOIL) : M.phase < FADE ? 6 : 0;
+        mistMat.opacity = M.phase < BOIL ? 0 : M.phase < FADE ? 0.32 : 0;
+        mist.scale.set(Math.max(0.01, M.r), 1, Math.max(0.01, M.r)); mistTop.scale.set(Math.max(0.01, M.r), Math.max(0.01, M.r), 1);
+        if (!fighters.length) return;
+        if (before < BOIL - 1.5 && M.phase >= BOIL - 1.5) { fx.announce('🧪 The cauldron is boiling over!'); fx.sound('horn'); }
+        // Stay in the mist for more than a second and you're one of the Grave team.
+        for (const f of fighters) {
+          if (!f.alive || f.removed) continue;
+          const p = f.pos();
+          if (M.r > 0.5 && Math.hypot(p.x, p.z) < M.r && p.y < 2.2) {
+            const tin = (M.inside.get(f.id) ?? 0) + dt; M.inside.set(f.id, tin);
+            if (tin > 1.1) { M.inside.delete(f.id); fx.feed(`🧪 ${f.name} breathed in the cauldron's mist!`); fx.toGrave(f); }
+          } else M.inside.delete(f.id);
+        }
+        recycleProps(b.props, -5, () => new THREE.Vector3((Math.random() - 0.5) * 8, 2, (Math.random() - 0.5) * 4));
+      },
+      dispose: () => b.dispose(),
+    };
+  },
+};
+
 // ---------------- Capture the Flag maps (only used in Capture the Flag; user request) ----------------
 
 // Spawn spots for one side of a CTF map: `pts` are [x, y, z] with x for the Red (left) side; Blue gets them mirrored.
@@ -6823,7 +7028,8 @@ const ctfPirates: ArenaDef = {
     const b = new Builder(physics, scene);
     const DECK_Y = 1.0, SX = 11.5, SL = 8, SW = 4.8; // ship center x, deck length (x) and width
     const wood = toyMaterial(0xa8743c, { roughness: 0.8, clearcoat: 0 }), dark = toyMaterial(0x6b4a2a, { roughness: 0.8, clearcoat: 0 });
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), toyMaterial(0x2f8fd0, { roughness: 0.15, clearcoat: 1 })); sea.rotation.x = -Math.PI / 2; sea.position.y = -0.5; b.add(sea);
+    // A real ocean you can swim in for a few seconds (user report: you died the moment you hit the water).
+    const WATER_Y = -0.5, ocean = makeOcean(b, WATER_Y);
     const bases: THREE.Vector3[] = [];
     const decks: Rect[] = [];
     for (const [side, col] of [[-1, teamTint[0]], [1, teamTint[1]]] as const) {
@@ -6864,13 +7070,13 @@ const ctfPirates: ArenaDef = {
     return {
       bases,
       movers: [barMesh],
-      id: 'ctf_pirates', name: 'Pirate Cove', killY: -1.6, center: new THREE.Vector3(0, 0, 0), props: b.props,
+      id: 'ctf_pirates', name: 'Pirate Cove', killY: WATER_Y - 3, center: new THREE.Vector3(0, 0, 0), props: b.props,
       spawns: [...ctfSpawns([[SX + 1, DECK_Y + 0.1, -1.4], [SX + 1, DECK_Y + 0.1, 1.4], [SX - 1.5, DECK_Y + 0.1, -1.4], [SX - 1.5, DECK_Y + 0.1, 1.4], [SX + 2.8, DECK_Y + 0.1, -0.6], [3.5, 0.1, -2.4], [3.5, 0.1, 2.4]]), new THREE.Vector3(0, 1.0, 5.2)],
       edgeDist: (p) => {
         const flooding = tide.phase > WARN && tide.phase < EBB - 0.5; // only once the warning's gone (bots used to stay off it far too long)
         return Math.max(rectEdgeDist(p, decks), flooding ? -9 : rectEdgeDist(p, [BAR]), ...rocks.map((r) => r.r - 0.2 - Math.hypot(p.x - r.x, p.z - r.z)));
       },
-      outMsg: (v, by) => (by ? `${by} made ${v} walk the plank!` : `${v} got swept out to sea!`),
+      outMsg: (v, by) => (by ? `${by} made ${v} walk the plank!` : `${v} got swept out to sea and drowned!`),
       // Up onto a ship by its gangplank.
       waypoint: (from, to) => {
         if (!onDeck(to) || onDeck(from)) return null;
@@ -6881,15 +7087,15 @@ const ctfPirates: ArenaDef = {
       netState: () => [tide.phase],
       applyNetState: (a) => { tide.phase = a[0] ?? 0; },
       update(dt, t, fighters, fx) {
-        sea.position.y = -0.5 + Math.sin(t * 0.8) * 0.05;
+        ocean.update(dt, t, fighters, b.props, fx);
         if (!fighters.length) return; // online players: the sandbar is a mover
         const before = tide.phase;
         tide.phase = (tide.phase + dt) % CYCLE;
         if (before < WARN && tide.phase >= WARN) { fx.announce('🌊 The tide is coming in: get off the sandbar!'); fx.sound('horn'); }
-        const want = tide.phase >= FLOOD && tide.phase < EBB ? -2.6 : 0;
-        tide.y += THREE.MathUtils.clamp(want - tide.y, -dt * 1.6, dt * 1.2);
+        const want = tide.phase >= FLOOD && tide.phase < EBB ? -4.2 : 0; // sinks below where drowning swimmers are counted out
+        tide.y += THREE.MathUtils.clamp(want - tide.y, -dt * 2.2, dt * 2);
         barMesh.position.y = -0.5 + tide.y; barRb.setNextKinematicTranslation({ x: 0, y: barMesh.position.y, z: 0 });
-        recycleProps(b.props, -3, () => new THREE.Vector3((Math.random() < 0.5 ? -1 : 1) * SX, DECK_Y + 1.5, 0));
+        recycleProps(b.props, -4, () => new THREE.Vector3((Math.random() < 0.5 ? -1 : 1) * SX, DECK_Y + 1.5, 0));
       },
       dispose: () => b.dispose(),
     };
@@ -7067,6 +7273,6 @@ const ctfCandy: ArenaDef = {
   },
 };
 
-export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, highway, spleef, cheese, nest, junk, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring, vinyl, seesaw, clawgame, pinball, bouncy, kitchen, rink, wrecking, balloons, pond, airlock, dominoes, desert, lasers, bowling, elevator, graveyard, twister, carousel, popcorn, sprinkler, airhockey, bathtub, bridge, swingship, trampoline, sundae, chess, clock, piano, junkyard, ferris,
+export const ARENAS: ArenaDef[] = [rooftop, conveyor, peak, volcano, moon, jungle, highway, spleef, cheese, nest, junk, pier, rafts, boat, recycler, furnace, hotdogs, subway, ring, vinyl, seesaw, clawgame, pinball, bouncy, kitchen, rink, wrecking, balloons, pond, airlock, dominoes, desert, lasers, bowling, elevator, graveyard, twister, carousel, popcorn, sprinkler, airhockey, bathtub, bridge, swingship, trampoline, sundae, chess, clock, piano, junkyard, ferris, mansion, pumpkins, crypt,
   // Capture the Flag maps (Capture the Flag only uses these; every other mode can play them too):
   forts, ctfIslands, ctfTowers, ctfSky, ctfFactory, ctfTemple, ctfSnow, ctfPirates, ctfMoon, ctfCandy];

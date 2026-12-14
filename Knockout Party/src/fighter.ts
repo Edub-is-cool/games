@@ -888,7 +888,8 @@ export class Fighter {
 
   // "Take over a bot" (lobby setting, user request): a person who's out drives this bot. It stays the bot: its name,
   // side, strength and wins (user request: the win counts for the bot, you just happen to be controlling it).
-  controlledBy: string | null = null; // the device driving this bot, if a person took it over
+  controlledBy: string | null = null;
+  grave = false; // on Spooky Graveyard's Grave team (and the other Grave maps) // the device driving this bot, if a person took it over
   takeOver(from: Fighter) {
     this.isBot = false;
     this.controlledBy = from.spec.deviceId ?? null;
@@ -897,7 +898,7 @@ export class Fighter {
   }
   // Spooky Graveyard (user request): touched by the ghost, this fighter joins the Grave team: gray, a bot drives it.
   toGrave(team: number, color: number, keepControl = false) {
-    this.isBot = !keepControl; this.controlledBy = null; this.team = team; this.color = color;
+    this.isBot = !keepControl; this.controlledBy = null; this.team = team; this.color = color; this.grave = true;
     this.name = `Grave ${this.name}`;
     this.spec = { ...this.spec, isBot: !keepControl, deviceId: keepControl ? this.spec.deviceId : undefined, team, color, name: this.name };
     this.visual.main.color.setHex(color); this.visual.light.color.setHex(0xb8bcc4);

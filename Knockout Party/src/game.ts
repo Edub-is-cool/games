@@ -1,12 +1,12 @@
 // Match flow: rounds for Brawl and Crews, waves for Horde, captures for Capture the Flag.
 import * as THREE from 'three';
-import { Physics, STEP, MAX_FIGHTERS, GRAVITY, RAPIER, worldGroups } from './physics';
+import { Physics, STEP, MAX_FIGHTERS, GRAVITY, RAPIER, worldGroups, tag } from './physics';
 import { makeFlag, waveFlag, pulseBase, disposeFlag, FlagMesh } from './ctf';
 import { Fighter, FighterContext, FighterSpec } from './fighter';
 import { TagId } from './tags';
 import { AchievementId, isAchievement } from './achievements';
 import type { Hat, Face, Outfit, Bottom, Gloves, Suit, Facial } from './cosmetics';
-import { ARENAS, ArenaDef, ArenaInstance, setTeamTint } from './arenas';
+import { ARENAS, ArenaDef, ArenaInstance, setTeamTint, Prop } from './arenas';
 import { Bot, Difficulty } from './ai';
 import { Renderer, Particles } from './render';
 import { device, namesHeld, FighterInput } from './input';
@@ -152,7 +152,7 @@ export class Match {
     this.physics?.free();
     this.particles.clear();
     if (this.zoneMesh) { this.r.scene.remove(this.zoneMesh); this.zoneMesh.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } }); }
-    this.zoneMesh = null; this.zone = null; this.respawns = [];
+    this.zoneMesh = null; this.zone = null; this.respawns = []; this.graveWas.clear();
     for (const fl of this.flags) disposeFlag(fl.fm, this.r.scene);
     this.flags = []; this.bases = [];
   }
@@ -605,10 +605,81 @@ export class Match {
     this.unstepped = steps === 0;
 
     this.vipSparkles(dt);
+    if (!this.cfg.demo) this.propHits(dt);
     this.checkOuts(dt);
     if (this.phase === 'fight' || this.phase === 'countdown') this.roundT += dt;
     this.runPhase(dt);
     this.render(dt);
+  }
+
+  // ---------------- props as weapons (user request) ----------------
+  // Boxes, balls, barrels and the rest hurt whoever they slam into, swung or thrown, harder the faster and heavier
+  // they are; each hit wears the prop down, and after PROP_HITS hits it breaks and is gone for the round.
+  private propSize = new WeakMap<Prop, number>();
+  private propHeld = new WeakMap<Prop, { by: Fighter; t: number }>();
+  private propCd = new Map<string, number>(); // "prop index:fighter id" -> time left before it can hit them again
+  private propHits(dt: number) {
+    if (this.phase !== 'fight') return;
+    const PROP_HITS = 4;
+    for (const [k, t] of this.propCd) { if (t - dt <= 0) this.propCd.delete(k); else this.propCd.set(k, t - dt); }
+    const props = this.arena.props;
+    props.forEach((pr, idx) => {
+      if (pr.sturdy || pr.broken || (tag(pr.rb)?.heavy)) return;
+      // Who has it (or last had it): they get the credit, and it never hurts them while they hold it.
+      let holder: Fighter | null = null;
+      for (const f of this.fighters) if (f.alive && !f.removed && f.arms.some((a) => a.grabbed === pr.rb)) { holder = f; break; }
+      if (holder) this.propHeld.set(pr, { by: holder, t: this.roundT });
+      const v = pr.rb.linvel(), speed = Math.hypot(v.x, v.y, v.z);
+      if (speed < 4.5) return;
+      let r = this.propSize.get(pr);
+      if (r === undefined) { const bs = new THREE.Box3().setFromObject(pr.mesh).getBoundingSphere(new THREE.Sphere()); r = Math.min(1.6, bs.radius * 0.8); this.propSize.set(pr, r); }
+      const t = pr.rb.translation(), pp = new THREE.Vector3(t.x, t.y, t.z);
+      const last = this.propHeld.get(pr), by = last && this.roundT - last.t < 4 ? last.by : null;
+      for (const f of this.fighters) {
+        if (!f.alive || f.removed || f === holder) continue;
+        if (f === by && this.roundT - last!.t < 0.6) continue; // not your own throw as it leaves your hands
+        const key = `${idx}:${f.id}`;
+        if (this.propCd.has(key)) continue;
+        let hit: { part: (typeof f.parts)[number]; d: number } | null = null;
+        for (const part of f.parts) {
+          const q = part.rb.translation(), d = Math.hypot(q.x - pp.x, q.y - pp.y, q.z - pp.z);
+          if (d < r + part.radius + 0.12 && (!hit || d < hit.d)) hit = { part, d };
+        }
+        if (!hit) continue;
+        const q = hit.part.rb.translation(), pv = hit.part.rb.linvel();
+        const nx = q.x - pp.x, ny = q.y - pp.y, nz = q.z - pp.z, nl = Math.hypot(nx, ny, nz) || 1;
+        const closing = ((v.x - pv.x) * nx + (v.y - pv.y) * ny + (v.z - pv.z) * nz) / nl; // how fast it's coming at them
+        if (closing < 4) continue;
+        this.propCd.set(key, 0.6);
+        const mass = pr.rb.mass();
+        const dmg = Math.min(80, (closing - 3) * 9 * Math.sqrt(Math.max(0.4, mass)) * (hit.part.name === 'head' ? 1.5 : 1));
+        const ko = f.takeHit(dmg, by && by !== f ? by : null);
+        const at = new THREE.Vector3(q.x, q.y, q.z);
+        this.particles.burst(at, ko ? 0xffe14d : 0xffffff, ko ? 16 : 8, ko ? 6 : 4);
+        this.snd('punch', Math.min(1.2, dmg / 35));
+        if (ko) {
+          this.snd('ko'); this.shake(0.4);
+          if (by && by !== f) { this.log(`${by.name} knocked out ${f.name} with a flying object!`); this.onStat?.('kos', by.spec.deviceId); }
+        }
+        pr.hits = (pr.hits ?? 0) + 1;
+        if (pr.hits >= PROP_HITS) { this.breakProp(pr); return; }
+      }
+    });
+  }
+  // A worn-out prop smashes to bits and is gone for the rest of the round (user request: it doesn't come back).
+  // It stays in the props list (online snapshots go by index), parked far ABOVE with its body switched off (maps send
+  // props that fall too low back up top, which would bring it back).
+  private breakProp(pr: Prop) {
+    pr.broken = true;
+    for (const f of this.fighters) f.dropBody((b) => b === pr.rb);
+    const t = pr.rb.translation();
+    this.particles.burst(new THREE.Vector3(t.x, t.y, t.z), 0xc98a4b, 22, 5);
+    this.particles.burst(new THREE.Vector3(t.x, t.y, t.z), 0xffffff, 10, 3, 'puff');
+    this.snd('crush');
+    pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, false); pr.rb.setAngvel({ x: 0, y: 0, z: 0 }, false);
+    pr.rb.setTranslation({ x: 0, y: 500, z: 0 }, false);
+    pr.rb.setEnabled(false);
+    pr.mesh.visible = false;
   }
 
   private ctx(): FighterContext {
@@ -705,7 +776,7 @@ export class Match {
     this.renderHud();
     // Spooky Graveyard: anyone who goes out climbs back out of a grave as a Grave team bot, and the Grave team itself
     // keeps coming back (not in Horde, where it fights for the goons: a wave would never end).
-    const wasGrave = f.spec.name.startsWith('Grave ');
+    const wasGrave = f.grave;
     if (this.arena.riseSpot && !this.cfg.demo && this.phase === 'fight' && (!wasGrave || this.cfg.mode !== 'horde') && (f.team !== this.graveTeam() || wasGrave)) this.riseFromGrave(f);
     if (this.cfg.takeover && !this.cfg.demo && !f.isBot && f.spec.deviceId && this.phase === 'fight' && this.cfg.mode !== 'hill' && this.cfg.mode !== 'ctf') this.takeOverBot(f);
   }
@@ -714,11 +785,28 @@ export class Match {
   private isDev(f: Fighter) { return !!f.spec.deviceId && this.roster.some((e) => e.dev && e.deviceId === f.spec.deviceId); }
   private graveTeam() { return this.cfg.mode === 'horde' ? 1 : GRAVE_TEAM; }
   // Whoever goes out climbs back out of a grave as a gray Grave team bot (it isn't them: a bot). No cap (user request).
+  // What each Grave team member was before (its fighter spec and roster slot), for the 1-in-20 comeback.
+  private graveWas = new Map<Fighter, { spec: FighterSpec; i: number }>();
+  private wasBefore(f: Fighter) {
+    if (f.grave) return this.graveWas.get(f);
+    return { spec: f.controlledBy ? { ...f.spec, deviceId: undefined } : f.spec, i: this.rosterIndexOf(f) };
+  }
   private riseFromGrave(f: Fighter) {
     const at = this.arena.riseSpot!();
+    const was = this.wasBefore(f);
+    // 1 time in 20 a Grave team member who goes out comes back as whatever they were before (user request): their own
+    // color, side and name, and a person gets control back. Not if their slot is already back in some other way.
+    if (f.grave && was && Math.random() < 1 / 20) {
+      const live = was.i >= 0 ? this.rosterFighter.get(was.i) : undefined;
+      const pending = this.respawns.some((r) => r.i === was.i);
+      if ((!live || live === f || !live.alive) && !pending) {
+        const back = this.spawn(was.spec, at, was.i, 1.5);
+        if (back) { this.log(`✨ ${back.name} broke free of the graveyard!`); this.particles.burst(at.clone().setY(0.4), 0xfff1a8, 18, 4, 'puff'); return; }
+      }
+    }
     const dev = this.isDev(f); // the developer climbs out still in control of it (user request)
     const g = this.spawn({ ...f.spec, name: `Grave ${f.spec.name.replace(/^Grave /, '')}`, color: GRAVE_COLOR, team: this.graveTeam(), isBot: !dev, deviceId: dev ? f.spec.deviceId : undefined, kind: f.kind === 'boss' ? 'goon' : f.kind, royal: false, strongGrip: false, tags: [], trail: null }, at, -1, 1.5);
-    if (g) { this.log(`🪦 ${g.name} climbed out of a grave!`); this.particles.burst(at.clone().setY(0.4), 0x6b5a4a, 14, 4, 'puff'); }
+    if (g) { g.grave = true; if (was) this.graveWas.set(g, was); this.log(`🪦 ${g.name} climbed out of a grave!`); this.particles.burst(at.clone().setY(0.4), 0x6b5a4a, 14, 4, 'puff'); }
   }
   // Touched by the ghost: this fighter turns into one of the Grave team right where it stands (a bot drives it now;
   // the person who was playing it is out).
@@ -732,6 +820,7 @@ export class Match {
     this.bots.delete(f);
     // The developer keeps control of their (now gray) fighter (user request); anyone else's is driven by a bot.
     const dev = this.isDev(f);
+    this.graveWas.set(f, { spec: f.controlledBy ? { ...f.spec, deviceId: undefined } : f.spec, i });
     f.toGrave(this.graveTeam(), GRAVE_COLOR, dev);
     if (!dev) { const bot = new Bot(f, this.cfg.difficulty); bot.winsOf = (x) => this.winsFor(x); this.bots.set(f, bot); }
     this.emit?.({ t: 'grave', id: f.id, color: GRAVE_COLOR });

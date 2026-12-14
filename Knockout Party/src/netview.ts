@@ -6,7 +6,7 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { Physics } from './physics';
 import { ARENAS, ArenaInstance, setTeamTint } from './arenas';
 import { Renderer, Particles } from './render';
-import { buildVisual, setWear, Visual } from './cosmetics';
+import { buildVisual, setWear, graveTint, Visual } from './cosmetics';
 import type { FighterSpec } from './fighter';
 import type { Match } from './game';
 import { showBanner, feedLog, showAlert, TEAM_COLORS } from './game';
@@ -141,7 +141,7 @@ export class NetView {
         break;
       }
       case 'grave': { // someone joined the Grave team (Spooky Graveyard): gray now
-        const v = this.views.get(m.id); if (v) { v.visual.main.color.setHex(m.color); v.visual.light.color.setHex(0xb8bcc4); }
+        const v = this.views.get(m.id); if (v) graveTint(v.visual, m.color);
         break;
       }
       case 'rename': { // someone took over a bot: its name tag shows their name and color now

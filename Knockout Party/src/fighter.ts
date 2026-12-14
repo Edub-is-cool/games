@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { RAPIER, Physics, fighterGroups, GRAVITY, tag, BodyTag } from './physics';
 import { FighterInput, emptyInput } from './input';
-import { P, buildVisual, setWear, Hat, Face, Outfit, Bottom, Gloves, Suit, Facial, Visual } from './cosmetics';
+import { P, buildVisual, setWear, graveTint, Hat, Face, Outfit, Bottom, Gloves, Suit, Facial, Visual } from './cosmetics';
 
 export type FighterKind = 'normal' | 'goon' | 'boss' | 'baby' | 'bigman';
 // Size, hitting power, daze resistance and walking speed of each kind (Horde has babies and big men too, user request).
@@ -901,10 +901,13 @@ export class Fighter {
     this.isBot = !keepControl; this.controlledBy = null; this.team = team; this.color = color; this.grave = true;
     this.name = `Grave ${this.name}`;
     this.spec = { ...this.spec, isBot: !keepControl, deviceId: keepControl ? this.spec.deviceId : undefined, team, color, name: this.name };
-    this.visual.main.color.setHex(color); this.visual.light.color.setHex(0xb8bcc4);
+    graveTint(this.visual, color);
     this.labelEl.querySelector('.nt-name')!.textContent = this.name;
     this.labelEl.style.setProperty('--c', '#' + color.toString(16).padStart(6, '0'));
   }
+
+  // Gray all over (a Grave team member who climbed out of a grave).
+  tintGrave(color: number) { graveTint(this.visual, color); }
 
   // Back to being a plain bot (its driver came back in the next Horde wave).
   giveBack() {

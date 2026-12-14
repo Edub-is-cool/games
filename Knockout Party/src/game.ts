@@ -806,7 +806,7 @@ export class Match {
     }
     const dev = this.isDev(f); // the developer climbs out still in control of it (user request)
     const g = this.spawn({ ...f.spec, name: `Grave ${f.spec.name.replace(/^Grave /, '')}`, color: GRAVE_COLOR, team: this.graveTeam(), isBot: !dev, deviceId: dev ? f.spec.deviceId : undefined, kind: f.kind === 'boss' ? 'goon' : f.kind, royal: false, strongGrip: false, tags: [], trail: null }, at, -1, 1.5);
-    if (g) { g.grave = true; if (was) this.graveWas.set(g, was); this.log(`🪦 ${g.name} climbed out of a grave!`); this.particles.burst(at.clone().setY(0.4), 0x6b5a4a, 14, 4, 'puff'); }
+    if (g) { g.grave = true; g.tintGrave(GRAVE_COLOR); this.emit?.({ t: 'grave', id: g.id, color: GRAVE_COLOR }); if (was) this.graveWas.set(g, was); this.log(`🪦 ${g.name} climbed out of a grave!`); this.particles.burst(at.clone().setY(0.4), 0x6b5a4a, 14, 4, 'puff'); }
   }
   // Touched by the ghost: this fighter turns into one of the Grave team right where it stands (a bot drives it now;
   // the person who was playing it is out).

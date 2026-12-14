@@ -65,6 +65,7 @@ export interface Visual {
   body: THREE.Group; head: THREE.Group;
   arms: [THREE.Group, THREE.Group]; legs: [THREE.Group, THREE.Group];
   main: THREE.MeshPhysicalMaterial; light: THREE.MeshPhysicalMaterial; hand: THREE.MeshPhysicalMaterial;
+  skin: THREE.MeshPhysicalMaterial; // the head (in a suit the face is its own color; otherwise the same as main)
   spin?: THREE.Object3D; // propeller
   wear?: THREE.Object3D[]; // knockout damage marks currently shown (see setWear)
   wearLevel?: number;
@@ -210,7 +211,7 @@ export function buildVisual(look: Look, s = 1): Visual {
   const v: Visual = {
     body: new THREE.Group(), head: new THREE.Group(),
     arms: [new THREE.Group(), new THREE.Group()], legs: [new THREE.Group(), new THREE.Group()],
-    main, light, hand: light.clone(), scale: s,
+    main, light, hand: light.clone(), skin: headMat as THREE.MeshPhysicalMaterial, scale: s,
   };
   const bodyH = (P.body.half + P.body.r) * s; // half height of the bean
   const br = P.body.r * s;
@@ -1082,6 +1083,14 @@ function plaidTexture() {
 
 // ---------- animal suits ----------
 // A hood over the back of the head (the face stays open), plus each animal's ears, fins, comb or eyes, and a tail.
+// Turn a fighter Grave-team gray all over: face, body or suit, belly and hands (a suit used to stay half colored:
+// user report, Biscuit's shark suit went gray while his face stayed plum).
+export function graveTint(v: Visual, color: number) {
+  for (const m of [v.main, v.skin]) { m.color.setHex(color); m.metalness = 0; m.emissive?.setHex(0); }
+  v.light.color.setHex(0xb8bcc4); v.light.metalness = 0;
+  v.hand.color.setHex(0xb8bcc4); v.hand.metalness = 0;
+}
+
 function addSuit(v: Visual, suit: AnimalSuit, sd: { main: number; belly: number; detail: number }, s: number, r: number, bodyH: number, br: number) {
   const ol = 0.018 * s;
   const mat = softMat(sd.main), det = softMat(sd.detail), belly = softMat(sd.belly);

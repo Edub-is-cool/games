@@ -454,6 +454,23 @@
   }
   const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
+  const SET_SIZE = 5;
+  const pickSome = (arr, n) => shuffle(arr).slice(0, n);
+  // Draw the questions for one level: never-seen ones first; once the pool runs out, start the cycle over.
+  // Reading levels draw a whole passage (with its 5 questions) at a time.
+  function drawSet(subject, L) {
+    const seen = store.get('seen', {}); const key = `${subject}:${L.id}`;
+    const pool = L.passage ? [{ passage: L.passage, qs: L.qs }, ...(L.more || [])] : L.qs;
+    const need = L.passage ? 1 : Math.min(SET_SIZE, pool.length);
+    const all = pool.map((_, i) => i); let used = (seen[key] || []).filter(i => i < pool.length);
+    let fresh = all.filter(i => !used.includes(i)); let picks;
+    if (fresh.length >= need) { picks = pickSome(fresh, need); used = [...used, ...picks]; }
+    else { const extra = pickSome(all.filter(i => !fresh.includes(i)), need - fresh.length); picks = shuffle([...fresh, ...extra]); used = picks.slice(); }
+    seen[key] = used; store.set('seen', seen);
+    if (L.passage) { const set = pool[picks[0]]; return { passage: set.passage, qs: shuffle(set.qs) }; }
+    return { passage: null, qs: picks.map(i => pool[i]) };
+  }
+
   async function viewLevelHub() {
     setNav('home'); await loadIndex();
     const s = settings() || { grade: 6, state: 'both' }; const res = store.get('levels', {});
@@ -475,22 +492,24 @@
     setNav('home');
     const S = LV()[subject]; if (!S) { location.hash = '#/level'; return; }
     const s = settings() || { grade: 6 };
-    const st = { li: startIndex(S.levels, s.grade), qi: 0, correct: 0, dir: 'up', passed: [], missed: [], order: null };
+    const st = { li: startIndex(S.levels, s.grade), qi: 0, correct: 0, dir: 'up', passed: [], missed: [], set: null };
     const intro = () => {
       app.innerHTML = `<section class="hero"><h1>${S.emoji} ${S.name} Level Check</h1><p>About ${S.minutes} minutes.</p></section>
         <div class="card accent"><p>${esc(S.intro)}</p>
+        <p style="margin-top:.6rem">You'll get new questions each time you take it, until you've seen them all.</p>
         <p style="margin-top:.6rem">You start at <strong>${esc(S.levels[st.li].name)}</strong>. Get 4 of 5 right to move up a level.</p>
         <div class="row" style="margin-top:1rem"><button class="btn" id="go">Start</button><a class="btn ghost" href="#/level">Back</a></div></div>`;
-      $('#go').onclick = question;
+      $('#go').onclick = startLevel;
     };
+    const startLevel = () => { st.set = drawSet(subject, S.levels[st.li]); question(); };
     const question = () => {
-      const L = S.levels[st.li]; const item = L.qs[st.qi];
+      const L = S.levels[st.li]; const item = st.set.qs[st.qi];
       const choices = shuffle(item.c);
       app.innerHTML = `<div class="doc-toolbar"><div class="row"><strong>${S.emoji} ${esc(L.name)}</strong>
-          <span class="pct">Question ${st.qi + 1} of ${L.qs.length}</span><span class="spacer"></span>
+          <span class="pct">Question ${st.qi + 1} of ${st.set.qs.length}</span><span class="spacer"></span>
           <button class="btn ghost small" id="quit">Quit</button></div>
-          <div class="bar"><i style="width:${st.qi / L.qs.length * 100}%"></i></div></div>
-        ${L.passage ? `<div class="card passage"><p>${esc(L.passage)}</p></div>` : ''}
+          <div class="bar"><i style="width:${st.qi / st.set.qs.length * 100}%"></i></div></div>
+        ${st.set.passage ? `<div class="card passage"><p>${esc(st.set.passage)}</p></div>` : ''}
         <h2 class="qtext">${esc(item.q)}</h2>
         <div class="choices">${choices.map((c, i) => `<button class="choice" data-i="${i}"><span class="letter">${'ABCD'[i]}</span>${esc(c)}</button>`).join('')}
           <button class="choice idk" data-i="-1">I don't know</button></div>`;
@@ -505,7 +524,7 @@
     };
     const next = () => {
       const L = S.levels[st.li];
-      if (st.qi + 1 < L.qs.length) { st.qi++; question(); return; }
+      if (st.qi + 1 < st.set.qs.length) { st.qi++; question(); return; }
       const passed = st.correct >= 4; const score = st.correct;
       st.qi = 0; st.correct = 0;
       if (passed) {
@@ -524,7 +543,7 @@
     const between = (title, msg) => {
       app.innerHTML = `<div class="card accent center" style="margin-top:2rem"><h2 style="justify-content:center">${title}</h2><p>${msg}</p>
         <div class="row" style="justify-content:center;margin-top:1rem"><button class="btn" id="cont">Continue</button></div></div>`;
-      $('#cont').onclick = question;
+      $('#cont').onclick = startLevel;
     };
     const finish = async () => {
       await loadIndex();
@@ -588,7 +607,7 @@
         On iPhone/iPad: tap <strong>Share</strong> → <strong>Add to Home Screen</strong>. Once installed, Summit works offline.</p></div>`;
     bindSetup(viewSettings);
     $('#exp').onclick = () => {
-      const data = {}; for (const k of ['settings', 'checks', 'weeks', 'current', 'levels']) data[k] = store.get(k, null);
+      const data = {}; for (const k of ['settings', 'checks', 'weeks', 'current', 'levels', 'seen']) data[k] = store.get(k, null);
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
       a.download = 'summit-progress-' + new Date().toISOString().slice(0, 10) + '.json'; a.click();
@@ -596,13 +615,13 @@
     $('#imp').onchange = async e => {
       try {
         const data = JSON.parse(await e.target.files[0].text());
-        for (const k of ['settings', 'checks', 'weeks', 'current', 'levels']) if (data[k] != null) store.set(k, data[k]);
+        for (const k of ['settings', 'checks', 'weeks', 'current', 'levels', 'seen']) if (data[k] != null) store.set(k, data[k]);
         toast('Backup restored'); viewSettings();
       } catch (err) { toast('That file didn\'t work'); }
     };
     $('#reset').onclick = () => {
       if (!confirm('Clear all your progress on this device?')) return;
-      for (const k of ['checks', 'weeks', 'current', 'levels']) localStorage.removeItem('summit:' + k);
+      for (const k of ['checks', 'weeks', 'current', 'levels', 'seen']) localStorage.removeItem('summit:' + k);
       toast('Progress cleared'); viewSettings();
     };
   }

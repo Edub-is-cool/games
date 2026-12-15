@@ -36,7 +36,7 @@ It never copies `CLAUDE.md`, `PROGRESS.md` or `tools/`. **The site is public**, 
 - **Me:** grade, state, backup and restore, reset
 
 ## Progress
-Progress is saved in `localStorage` under keys starting `summit:` (`settings`, `checks`, `weeks`, `current`). Nothing is sent to a server.
+Progress is saved in `localStorage` under keys starting `summit:` (`settings`, `checks`, `weeks`, `current`, `levels`, `seen`). Nothing is sent to a server.
 - A unit's lesson checklist comes from the table under the heading that contains "learning sequence".
 - Each lesson's check is keyed `<doc path>#<row index>`.
 - Reordering rows in a unit file moves the checkmarks onto different lessons.
@@ -52,5 +52,6 @@ Progress is saved in `localStorage` under keys starting `summit:` (`settings`, `
 Routes: `#/level` (hub), `#/level/<math|ela|science>` (test), `#/level/<subject>/result`.
 - **Ladder rule:** start one level below the student's grade. Pass a level with **4 of 5** to move up. The first failed level is the student's level. If they fail the very first level, step down one level at a time until they pass one.
 - **Saved results:** `summit:levels`. The result picks a unit (`unitFor`) and, for math, a pathway (`pathwayFor`: years ahead = level number − grade). These match `program/03-acceleration-pathways.md`.
-- **Answer key:** all 80 answers were independently checked on 2026-12-14. When adding questions, keep 5 per level, put the correct choice first, and make sure no distractor is also correct.
+- **Question pools:** 10 per level (160 total). `drawSet` in `app.js` gives 5 per level, unseen ones first, and restarts the cycle when the pool runs out. Reading levels draw a whole passage set (main passage or `more`). What's been seen is saved in `summit:seen` by position, so add new questions at the END of a pool.
+- **Answer key:** put the correct choice first (the app shuffles), and make sure no distractor is also correct. Have new questions solved independently without the key before shipping.
 - **Not an official placement:** the UI says so.

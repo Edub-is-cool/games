@@ -2,10 +2,10 @@
 // CONTENT_VERSION is rewritten by the program's sync script whenever the docs change.
 // Bump SHELL_VERSION when index.html / app.js / style.css change in a way that must reach installed apps right away.
 const CONTENT_VERSION = '7cf04d396e';
-const SHELL_VERSION = '1';
+const SHELL_VERSION = '2';
 const CACHE = `summit-${SHELL_VERSION}-${CONTENT_VERSION}`;
 const SHELL = [
-  './', 'index.html', 'style.css', 'app.js', 'bgm.js', 'manifest.webmanifest',
+  './', 'index.html', 'style.css', 'app.js', 'questions.js', 'bgm.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png',
   'content/index.json',
 ];

@@ -171,6 +171,21 @@ h2.section { margin: 2rem 0 .25rem; font-size: 1.25rem; }
 .badge.tn { background: color-mix(in srgb, var(--tn) 25%, transparent); color: #ffb48a; }
 .md .task { margin-right: .3rem; }
 
+/* level check */
+.passage { font-size: 1.02rem; line-height: 1.7; border-left: 4px solid var(--accent); }
+.qtext { font-size: 1.3rem; margin: 1.2rem 0 1rem; line-height: 1.4; }
+.choices { display: grid; gap: .6rem; }
+.choice {
+  display: flex; align-items: center; gap: .8rem; text-align: left; cursor: pointer;
+  background: var(--surface); border: 2px solid var(--border); border-radius: 14px;
+  padding: .85rem 1rem; font-size: 1.05rem;
+}
+.choice:hover:not(:disabled) { border-color: var(--accent); }
+.choice .letter { flex: none; width: 2rem; height: 2rem; border-radius: 50%; display: grid; place-items: center; background: var(--surface2); font-weight: 800; color: var(--accent); }
+.choice.idk { color: var(--muted); justify-content: center; font-size: .95rem; border-style: dashed; }
+.choice.picked { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--surface)); }
+.choice:disabled { cursor: default; }
+
 /* search */
 .results { list-style: none; display: grid; gap: .6rem; margin-top: 1rem; }
 .results a { display: block; text-decoration: none; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: .75rem 1rem; }

@@ -25,6 +25,7 @@ It never copies `CLAUDE.md`, `PROGRESS.md` or `tools/`. **The site is public**, 
 | `sw.js` | Service worker: precaches the shell plus every doc from `content/index.json`, then serves stale-while-revalidate. Scope is `/summit/` only |
 | `manifest.webmanifest` | PWA manifest |
 | `icons/` | PNG icons, generated with PIL (a mountain with a flag) |
+| `questions.js` | Level Check question bank (`window.SUMMIT_LEVELS`). The first choice in each `c` array is the correct one; the app shuffles them |
 | `bgm.js` | Shared music script, `lofi` style, off by default |
 
 ### Views in `app.js`
@@ -46,3 +47,10 @@ Progress is saved in `localStorage` under keys starting `summit:` (`settings`, `
 ## Shipping changes
 - Shell changes (`app.js`, `style.css`, `index.html`) reach installed apps on their second load (stale-while-revalidate).
 - To force an update sooner, bump `SHELL_VERSION` in `sw.js`.
+
+## Level Check (placement test)
+Routes: `#/level` (hub), `#/level/<math|ela|science>` (test), `#/level/<subject>/result`.
+- **Ladder rule:** start one level below the student's grade. Pass a level with **4 of 5** to move up. The first failed level is the student's level. If they fail the very first level, step down one level at a time until they pass one.
+- **Saved results:** `summit:levels`. The result picks a unit (`unitFor`) and, for math, a pathway (`pathwayFor`: years ahead = level number − grade). These match `program/03-acceleration-pathways.md`.
+- **Answer key:** all 80 answers were independently checked on 2026-12-14. When adding questions, keep 5 per level, put the correct choice first, and make sure no distractor is also correct.
+- **Not an official placement:** the UI says so.

@@ -52,7 +52,7 @@
     if (/research/.test(path)) return ['research', 'Research'];
     return ['', 'Unit'];
   }
-  const cleanTitle = t => t.replace(/^Unit Plan\s*[—–-]\s*/i, '').replace(/^Grade \d+\s+/i, '');
+  const cleanTitle = t => t.replace(/^(Summit\s+)?Unit Plan\s*[—–-]\s*/i, '').replace(/^Grade \d+\s+/i, '');
   function toast(msg) {
     const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
     document.body.appendChild(t); setTimeout(() => t.remove(), 2200);
@@ -265,6 +265,7 @@
     app.innerHTML = `<section class="hero"><h1>${greeting()} 👋</h1>
       <p>Grade ${s.grade} · ${s.state === 'both' ? 'Kentucky & Tennessee' : s.state === 'KY' ? 'Kentucky' : 'Tennessee'} · <a href="#/settings">change</a></p></section>
       ${curHtml}
+      ${levelsCard()}
       <div class="card"><h2>📅 This week <span class="spacer"></span>${streak ? `<span class="streak">🔥 ${streak} week streak</span>` : ''}</h2>
         <p class="muted">About 3 hours on top of school. Check things off as you go; it resets every Monday.</p>
         <ul class="checks">${WEEK.map(w => `<li><label class="${thisWeek[w.id] ? 'done' : ''}"><input type="checkbox" data-week="${w.id}"${thisWeek[w.id] ? ' checked' : ''}>
@@ -283,6 +284,16 @@
       if (WEEK.every(x => w[wk][x.id])) { toast('🔥 Week complete!'); viewHome(); }
     });
   }
+  function levelsCard() {
+    const res = store.get('levels', {}); const L = window.SUMMIT_LEVELS || {};
+    const taken = SUBJECTS.filter(k => res[k]);
+    if (!taken.length) return `<div class="card accent"><h2>📊 Find your level</h2>
+      <p>Take the <strong>Level Check</strong>, a placement test in math, reading and science (about 40 minutes total, one subject at a time). It sets your level and picks your units.</p>
+      <div class="row" style="margin-top:.8rem"><a class="btn" href="#/level">Start Level Check</a></div></div>`;
+    return `<div class="card"><h2>📊 Your levels</h2><ul class="doclist">${SUBJECTS.map(k => res[k]
+      ? `<li><a href="#/level/${k}/result"><span>${L[k].emoji}</span><span style="flex:1">${L[k].name}</span><strong>${esc(res[k].name)}</strong></a></li>`
+      : `<li><a href="#/level/${k}"><span>${L[k].emoji}</span><span style="flex:1">${L[k].name}</span><span class="chip you">take it</span></a></li>`).join('')}</ul></div>`;
+  }
   function greeting() { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; }
 
   async function viewUnits() {
@@ -293,13 +304,22 @@
     const myG = Math.min(s.grade, 9);
     groups.sort((a, b) => (b[0] === myG) - (a[0] === myG));
     let html = `<section class="hero"><h1>📚 Units</h1><p>Full unit plans. Open one, take the pretest, then check off lessons as you go.</p></section>`;
+    const rec = recommendedUnits();
+    if (Object.keys(rec).length) {
+      html += `<h2 class="section">⭐ Recommended from your Level Check</h2><ul class="doclist">${units.filter(u => rec[u.path]).map(u => {
+        const [cls, label] = subjectOf(u.path);
+        return `<li><a href="#/doc/${u.path}"><span class="chip ${cls}">${label}</span><span style="flex:1">${esc(cleanTitle(u.title))}</span></a></li>`;
+      }).join('')}</ul>`;
+    } else {
+      html += `<div class="card"><p>Not sure where to start? <a href="#/level">Take the Level Check</a> and it picks units for you.</p></div>`;
+    }
     for (const [g, name] of groups) {
       const list = units.filter(u => (u.grade || 9) === g);
       if (!list.length) continue;
       const items = await Promise.all(list.map(async u => {
         const p = await unitProgress(u.path); const [cls, label] = subjectOf(u.path);
         return `<li><a href="#/doc/${u.path}"><span class="chip ${cls}">${label}</span>
-          <span style="flex:1">${esc(cleanTitle(u.title))}${u.path === cur ? ' <span class="chip you">current</span>' : ''}</span>
+          <span style="flex:1">${esc(cleanTitle(u.title))}${u.path === cur ? ' <span class="chip you">current</span>' : ''}${rec[u.path] ? ' <span class="chip you">⭐</span>' : ''}</span>
           <span class="mini"><div class="bar"><i style="width:${p.pct}%"></i></div><div class="pct">${p.pct}%</div></span></a></li>`;
       }));
       html += `<h2 class="section">${name}${g === myG ? ' <span class="chip you">your grade</span>' : ''}</h2><ul class="doclist">${items.join('')}</ul>`;
@@ -398,23 +418,177 @@
     if (q) run();
   }
 
+  // ---------- Level Check (placement test) ----------
+  const LV = () => window.SUMMIT_LEVELS;
+  const SUBJECTS = ['math', 'ela', 'science'];
+  const UNIT_KEY = { math: 'math', ela: 'ela', science: 'science' };
+  function unitFor(subject, num) {
+    const units = INDEX.docs.filter(d => d.section === 'units');
+    let g = num <= 6 ? 6 : num === 7 ? 7 : 8;
+    if (subject === 'math') g = num <= 6 ? 6 : num <= 8 ? 7 : 8;
+    if (subject !== 'math' && num >= 9) return units.find(u => u.path.includes('/hs-'));
+    return units.find(u => u.path.startsWith(`curriculum/units/grade-${g}-${UNIT_KEY[subject]}`));
+  }
+  const NUM_NAME = { 5: 'Grade 5', 6: 'Grade 6', 7: 'Grade 7', 8: 'Grade 8', 9: 'Algebra I', 10: 'Geometry', 11: 'Algebra II', 12: 'Precalculus' };
+  function pathwayFor(ahead) {
+    if (ahead <= -1) return ['Build foundations', 'Grade-level math with extra practice, then retake the Level Check.'];
+    if (ahead === 0) return ['Standard pathway', 'Grade-level math, with depth and extension work.'];
+    if (ahead === 1) return ['Accelerated pathway', 'About 1 year ahead, on track for Calculus by grade 12.'];
+    if (ahead === 2) return ['Double-accelerated pathway', 'About 2 years ahead, on track for Calculus BC by grade 11.'];
+    return ['Beyond double-accelerated', 'More than 2 years ahead. Ask a teacher about an official math placement test.'];
+  }
+  function summarize(subject, passedIds) {
+    const S = LV()[subject]; const levels = S.levels;
+    const passedIdx = levels.map((l, i) => passedIds.includes(l.id) ? i : -1).filter(i => i >= 0);
+    const hi = passedIdx.length ? Math.max(...passedIdx) : -1;
+    let num, name;
+    if (hi < 0) { num = levels[0].num; name = levels[0].name + ' (start here)'; }
+    else if (hi + 1 < levels.length) { num = levels[hi + 1].num; name = levels[hi + 1].name; }
+    else { num = levels[hi].num + 1; name = subject === 'math' ? NUM_NAME[num] || 'Precalculus' : subject === 'ela' ? 'Grade 11+' : 'High school+'; }
+    if (subject === 'math') name = NUM_NAME[num] || name;
+    return { num, name, mastered: hi >= 0 ? levels[hi].name : null };
+  }
+  function startIndex(levels, grade) {
+    const i = levels.findIndex(l => l.num >= grade - 1);
+    return i < 0 ? levels.length - 1 : i;
+  }
+  const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+  async function viewLevelHub() {
+    setNav('home'); await loadIndex();
+    const s = settings() || { grade: 6, state: 'both' }; const res = store.get('levels', {});
+    app.innerHTML = `<section class="hero"><h1>📊 Level Check</h1>
+      <p>A placement test that finds your level in each subject. It starts easy and moves up a level each time you get 4 of 5 right. It stops at the first level you don't pass. That's your level.</p></section>
+      <div class="card"><p class="muted">This is a guide for your own learning, not an official school placement. Your school decides your official classes.</p></div>
+      <div class="grid" style="margin-top:1rem">${SUBJECTS.map(k => {
+        const S = LV()[k]; const r = res[k];
+        return `<div class="card ${r ? '' : 'accent'}"><h2>${S.emoji} ${S.name}</h2>
+          ${r ? `<p>Your level: <strong>${esc(r.name)}</strong></p><p class="pct">Taken ${new Date(r.date).toLocaleDateString()}</p>`
+              : `<p class="muted">About ${S.minutes} minutes</p>`}
+          <div class="row" style="margin-top:.8rem"><a class="btn${r ? ' ghost' : ''}" href="#/level/${k}">${r ? 'Retake' : 'Start'}</a>
+          ${r ? `<a class="btn" href="#/level/${k}/result">Results</a>` : ''}</div></div>`;
+      }).join('')}</div>
+      <p class="muted" style="margin-top:1rem">Social studies doesn't have a level test. Use your grade's social studies unit.</p>`;
+  }
+
+  function viewLevelTest(subject) {
+    setNav('home');
+    const S = LV()[subject]; if (!S) { location.hash = '#/level'; return; }
+    const s = settings() || { grade: 6 };
+    const st = { li: startIndex(S.levels, s.grade), qi: 0, correct: 0, dir: 'up', passed: [], missed: [], order: null };
+    const intro = () => {
+      app.innerHTML = `<section class="hero"><h1>${S.emoji} ${S.name} Level Check</h1><p>About ${S.minutes} minutes.</p></section>
+        <div class="card accent"><p>${esc(S.intro)}</p>
+        <p style="margin-top:.6rem">You start at <strong>${esc(S.levels[st.li].name)}</strong>. Get 4 of 5 right to move up a level.</p>
+        <div class="row" style="margin-top:1rem"><button class="btn" id="go">Start</button><a class="btn ghost" href="#/level">Back</a></div></div>`;
+      $('#go').onclick = question;
+    };
+    const question = () => {
+      const L = S.levels[st.li]; const item = L.qs[st.qi];
+      const choices = shuffle(item.c);
+      app.innerHTML = `<div class="doc-toolbar"><div class="row"><strong>${S.emoji} ${esc(L.name)}</strong>
+          <span class="pct">Question ${st.qi + 1} of ${L.qs.length}</span><span class="spacer"></span>
+          <button class="btn ghost small" id="quit">Quit</button></div>
+          <div class="bar"><i style="width:${st.qi / L.qs.length * 100}%"></i></div></div>
+        ${L.passage ? `<div class="card passage"><p>${esc(L.passage)}</p></div>` : ''}
+        <h2 class="qtext">${esc(item.q)}</h2>
+        <div class="choices">${choices.map((c, i) => `<button class="choice" data-i="${i}"><span class="letter">${'ABCD'[i]}</span>${esc(c)}</button>`).join('')}
+          <button class="choice idk" data-i="-1">I don't know</button></div>`;
+      $('#quit').onclick = () => { if (confirm('Quit the Level Check? Your answers won\'t be saved.')) location.hash = '#/level'; };
+      $$('.choice', app).forEach(b => b.onclick = () => {
+        $$('.choice', app).forEach(x => x.disabled = true); b.classList.add('picked');
+        const pick = +b.dataset.i; const ok = pick >= 0 && choices[pick] === item.c[0];
+        if (ok) st.correct++; else st.missed.push({ level: L.name, q: item.q, yours: pick >= 0 ? choices[pick] : 'I don\'t know', right: item.c[0] });
+        setTimeout(next, 220);
+      });
+      window.scrollTo(0, 0);
+    };
+    const next = () => {
+      const L = S.levels[st.li];
+      if (st.qi + 1 < L.qs.length) { st.qi++; question(); return; }
+      const passed = st.correct >= 4; const score = st.correct;
+      st.qi = 0; st.correct = 0;
+      if (passed) {
+        st.passed.push(L.id);
+        if (st.dir === 'up' && st.li + 1 < S.levels.length) {
+          st.li++; return between(`⬆️ Level up!`, `You got ${score} of 5 on ${L.name}. Next: <strong>${esc(S.levels[st.li].name)}</strong>.`);
+        }
+        return finish();
+      }
+      if (!st.passed.length && st.li > 0) {
+        st.dir = 'down'; st.li--;
+        return between('Let\'s check one level down', `You got ${score} of 5 on ${L.name}. Now try <strong>${esc(S.levels[st.li].name)}</strong> so we know where to start you.`);
+      }
+      finish();
+    };
+    const between = (title, msg) => {
+      app.innerHTML = `<div class="card accent center" style="margin-top:2rem"><h2 style="justify-content:center">${title}</h2><p>${msg}</p>
+        <div class="row" style="justify-content:center;margin-top:1rem"><button class="btn" id="cont">Continue</button></div></div>`;
+      $('#cont').onclick = question;
+    };
+    const finish = async () => {
+      await loadIndex();
+      const sum = summarize(subject, st.passed);
+      const all = store.get('levels', {});
+      all[subject] = { ...sum, passed: st.passed, missed: st.missed, date: Date.now(), grade: s.grade };
+      store.set('levels', all);
+      location.hash = `#/level/${subject}/result`;
+    };
+    intro();
+  }
+
+  async function viewLevelResult(subject) {
+    setNav('home'); await loadIndex();
+    const S = LV()[subject]; const r = (store.get('levels', {}))[subject];
+    if (!S || !r) { location.hash = '#/level'; return; }
+    const s = settings() || { grade: r.grade || 6 };
+    const unit = unitFor(subject, r.num);
+    let path = '';
+    if (subject === 'math') {
+      const ahead = r.num - s.grade; const [pw, desc] = pathwayFor(ahead);
+      path = `<div class="card"><h2>🛤️ ${pw}</h2><p>${desc}</p>
+        <p class="muted" style="margin-top:.4rem">${ahead > 0 ? `You're about ${ahead} year${ahead > 1 ? 's' : ''} ahead of grade ${s.grade}.` : ahead === 0 ? `Right at grade ${s.grade}, ready to go deeper.` : ''}</p>
+        <a href="#/doc/program/03-acceleration-pathways.md">See all math pathways →</a></div>`;
+    }
+    const cur = store.get('current', null);
+    app.innerHTML = `<section class="hero"><h1>${S.emoji} Your ${S.name} level</h1></section>
+      <div class="card accent center"><p class="muted">You're ready to learn</p><p style="font-size:2rem;font-weight:800">${esc(r.name)}</p>
+        ${r.mastered ? `<p class="muted">You showed you know <strong>${esc(r.mastered)}</strong> material.</p>` : `<p class="muted">Start here and build up. You can retake this any time.</p>`}</div>
+      ${path}
+      ${unit ? `<div class="card"><h2>🎯 Start with this unit</h2><h3>${esc(cleanTitle(unit.title))}</h3>
+        <p class="muted">Take its pretest first. Your Level Check means you'll probably get to skip parts of it.</p>
+        <div class="row" style="margin-top:.8rem">${cur === unit.path ? '<span class="chip you">current unit</span>' : '<button class="btn" id="setUnit">Make this my unit</button>'}
+        <a class="btn ghost" href="#/doc/${unit.path}">Open</a></div></div>` : ''}
+      ${r.missed && r.missed.length ? `<div class="card"><h2>🧐 Ones to review</h2><ul class="dl">${r.missed.map(m =>
+        `<li style="border-left-color:var(--accent)"><div class="note">${esc(m.level)}</div><strong>${esc(m.q)}</strong>
+         <div class="note">You said: ${esc(m.yours)}</div><div class="when" style="color:var(--good)">Answer: ${esc(m.right)}</div></li>`).join('')}</ul></div>` : ''}
+      <div class="row" style="margin-top:1rem"><a class="btn ghost" href="#/level">All subjects</a><a class="btn ghost" href="#/level/${subject}">Retake</a></div>`;
+    const b = $('#setUnit'); if (b) b.onclick = () => { store.set('current', unit.path); toast('Set as your current unit'); viewLevelResult(subject); };
+  }
+  function recommendedUnits() {
+    const res = store.get('levels', {}); const out = {};
+    for (const k of SUBJECTS) if (res[k]) { const u = unitFor(k, res[k].num); if (u) out[u.path] = true; }
+    return out;
+  }
+
   function viewSettings() {
     setNav('settings');
     const c = checks();
     app.innerHTML = `<section class="hero"><h1>⚙️ Me</h1><p>Your settings and progress. Everything stays on this device.</p></section>
       <div class="card"><h2>Grade & state</h2>${setupForm(settings())}</div>
+      <div class="card"><h2>📊 Level Check</h2><p class="muted">Find or retake your level in math, reading and science.</p><div class="row" style="margin-top:.6rem"><a class="btn" href="#/level">Open Level Check</a></div></div>
       <div class="card"><h2>Back up your progress</h2>
         <p class="muted">Progress is saved in this browser only. Download a backup to move it to another device.</p>
         <p style="margin:.5rem 0">${Object.keys(c).length} lessons checked off.</p>
         <div class="row"><button class="btn" id="exp">Download backup</button>
         <label class="btn ghost">Restore backup<input type="file" id="imp" accept=".json,application/json" hidden></label></div></div>
-      <div class="card"><h2>Start over</h2><p class="muted">Clears all checkmarks, weeks and your current unit on this device.</p>
+      <div class="card"><h2>Start over</h2><p class="muted">Clears all checkmarks, weeks, Level Check results and your current unit on this device.</p>
         <div class="row" style="margin-top:.6rem"><button class="btn ghost" id="reset">Reset progress</button></div></div>
       <div class="card"><h2>Install</h2><p class="muted">On a computer or Android: use the <strong>Install app</strong> button (or the install icon in the address bar).
         On iPhone/iPad: tap <strong>Share</strong> → <strong>Add to Home Screen</strong>. Once installed, Summit works offline.</p></div>`;
     bindSetup(viewSettings);
     $('#exp').onclick = () => {
-      const data = {}; for (const k of ['settings', 'checks', 'weeks', 'current']) data[k] = store.get(k, null);
+      const data = {}; for (const k of ['settings', 'checks', 'weeks', 'current', 'levels']) data[k] = store.get(k, null);
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
       a.download = 'summit-progress-' + new Date().toISOString().slice(0, 10) + '.json'; a.click();
@@ -422,13 +596,13 @@
     $('#imp').onchange = async e => {
       try {
         const data = JSON.parse(await e.target.files[0].text());
-        for (const k of ['settings', 'checks', 'weeks', 'current']) if (data[k] != null) store.set(k, data[k]);
+        for (const k of ['settings', 'checks', 'weeks', 'current', 'levels']) if (data[k] != null) store.set(k, data[k]);
         toast('Backup restored'); viewSettings();
       } catch (err) { toast('That file didn\'t work'); }
     };
     $('#reset').onclick = () => {
       if (!confirm('Clear all your progress on this device?')) return;
-      for (const k of ['checks', 'weeks', 'current']) localStorage.removeItem('summit:' + k);
+      for (const k of ['checks', 'weeks', 'current', 'levels']) localStorage.removeItem('summit:' + k);
       toast('Progress cleared'); viewSettings();
     };
   }
@@ -442,6 +616,9 @@
       else if (h.startsWith('/library')) await viewLibrary();
       else if (h.startsWith('/search')) await viewSearch(new URLSearchParams(h.split('?')[1] || '').get('q'));
       else if (h.startsWith('/settings')) viewSettings();
+      else if (/^\/level\/\w+\/result/.test(h)) await viewLevelResult(h.split('/')[2]);
+      else if (/^\/level\/\w+/.test(h)) { await loadIndex(); viewLevelTest(h.split('/')[2]); }
+      else if (h.startsWith('/level')) await viewLevelHub();
       else await viewHome();
     } catch (e) {
       console.error(e);

@@ -26,6 +26,7 @@ export interface FighterSpec {
   isBot: boolean;
   deviceId?: string;
   kind?: FighterKind;
+  size?: FighterKind; // Random sizes (lobby setting): a baby's, big man's or boss's size and stats, keeping your own look
   hat?: Hat;
   face?: Face;
   outfit?: Outfit;
@@ -94,6 +95,7 @@ export class Fighter {
   color: number;
   isBot: boolean;
   kind: FighterKind;
+  speedKind = 1;
   s: number;              // size scale
   power: number;          // damage multiplier
   toughness: number;      // daze resistance
@@ -158,7 +160,8 @@ export class Fighter {
     this.color = spec.color;
     this.isBot = spec.isBot;
     this.kind = spec.kind ?? 'normal';
-    const ks = KIND_STATS[this.kind];
+    const ks = KIND_STATS[spec.size ?? this.kind];
+    this.speedKind = KIND_STATS[spec.size ?? this.kind].speed;
     this.s = ks.s; this.power = ks.power; this.toughness = ks.toughness;
     // Easter egg: a player named "Da (fake) Queen" has a super headbutt.
     // (Forgiving: only the letters count, so capitals, spaces and brackets don't matter.)
@@ -322,6 +325,23 @@ export class Fighter {
     for (const p of this.parts) p.rb.applyImpulse({ x: v.x * p.mass, y: v.y * p.mass, z: v.z * p.mass }, true);
   }
 
+  // Launched through the air (a jump pad): everything moves off at exactly this speed, along with whatever
+  // we're holding (its weight would drag us down), and nothing slows us for `time` seconds.
+  launch(v: THREE.Vector3, time: number) {
+    const go = { x: v.x, y: v.y, z: v.z };
+    for (const p of this.parts) p.rb.setLinvel(go, true);
+    const held = this.isHolding();
+    if (held) { for (const p of held.parts) p.rb.setLinvel(go, true); held.launchedT = time; held.fallSafeT = time + 0.6; }
+    for (const a of this.arms) if (a.grabbed?.isDynamic() && tag(a.grabbed)?.kind !== 'fighter') a.grabbed.setLinvel(go, true);
+    this.launchedT = time; this.fallSafeT = time + 0.6; // landing from a jump pad doesn't knock you out
+  }
+  // Moving our own arms and legs. In a launch the body gets the equal and opposite push, or swinging limbs
+  // act like a brake in mid-air (user reports: jump pads too weak).
+  private pushLimb(part: Part, f: THREE.Vector3, dt: number, at: THREE.Vector3) {
+    this.push(part, f, dt, at);
+    if (this.launchedT > 0) this.push(this.body, f.clone().negate(), dt);
+  }
+
   // ---------------- per-step control ----------------
 
   update(dt: number, ctx: FighterContext) {
@@ -410,7 +430,7 @@ export class Fighter {
     const moving = move.lengthSq() > 0.02 && strength > 0;
     if (moving) this.facing.copy(move).normalize();
     const carrying = this.isHolding() ? 0.8 : 1;
-    const speed = (lying ? 1.0 : inp.sprint ? 4.3 : 3.0) * Math.sqrt(s) * KIND_STATS[this.kind].speed * carrying * this.speedMul * (this.hbT >= HB_WIND + HB_STRIKE ? 0.45 : 1);
+    const speed = (lying ? 1.0 : inp.sprint ? 4.3 : 3.0) * Math.sqrt(s) * this.speedKind * carrying * this.speedMul * (this.hbT >= HB_WIND + HB_STRIKE ? 0.45 : 1);
     if (strength > 0 && !slamming && this.launchedT <= 0) {
       const want = moving ? move.clone().multiplyScalar(speed) : new THREE.Vector3();
       // Standing on something that moves by itself (a truck, a raft): move along with it.
@@ -502,9 +522,10 @@ export class Fighter {
           .addScaledVector(this.facing, Math.sin(ph) * stride);
       }
       const fv = this.pointVel(leg, foot);
+      if (this.launchedT > 0) fv.sub(v); // flying: steady the leg against the body, not the ground
       const f = target.sub(foot).multiplyScalar(k * leg.mass).sub(fv.multiplyScalar(c * leg.mass));
       f.clampLength(0, leg.mass * 500);
-      this.push(leg, f.multiplyScalar(strength), dt, foot);
+      this.pushLimb(leg, f.multiplyScalar(strength), dt, foot);
       if (side === 1 && this.kickT > 0) this.checkHits(ctx, foot, 0.16 * s, fv, this.kickHits, 18, 'kick');
     });
 
@@ -628,9 +649,9 @@ export class Fighter {
       }
       else if (inp.lift) target = shoulder.clone().addScaledVector(UP, 0.56 * s).addScaledVector(this.facing, 0.12 * s); // lift with empty hands: arms up
       if (target && strength > 0) {
-        const f = target.sub(hand).multiplyScalar(k * a.part.mass).sub(hvel.clone().multiplyScalar(c * a.part.mass));
+        const f = target.sub(hand).multiplyScalar(k * a.part.mass).sub((this.launchedT > 0 ? hvel.clone().sub(v) : hvel.clone()).multiplyScalar(c * a.part.mass));
         f.clampLength(0, a.part.mass * 650);
-        this.push(a.part, f.multiplyScalar(Math.max(strength, 0.3)), dt, hand);
+        this.pushLimb(a.part, f.multiplyScalar(Math.max(strength, 0.3)), dt, hand);
       }
       if (a.punchT > 0 && strength > 0) this.checkHits(ctx, hand, 0.12 * s, hvel, a.hitIds, a.spam ? 2 : 9, 'punch');
 

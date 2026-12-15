@@ -98,6 +98,7 @@ export class UI {
     hillPoints: Number(localStorage.getItem('kp-hill') || 60),
     ctfCaps: Number(localStorage.getItem('kp-ctf') || 3),
     takeover: localStorage.getItem('kp-takeover') === '1',
+    randomSize: localStorage.getItem('kp-size') === '1',
   };
   bots = Number(localStorage.getItem('kp-bots') ?? 3);
   crewTeams = Number(localStorage.getItem('kp-crewteams') || 2);
@@ -552,6 +553,7 @@ export class UI {
     // Same order as the rows on screen, so up / down on a controller visits every one of them.
     r.push('bots', 'difficulty');
     if (this.cfg.mode !== 'hill' && this.cfg.mode !== 'ctf') r.push('takeover');
+    r.push('size');
     if (this.cfg.mode === 'crews') r.push('teams');
     r.push('arena');
     if (this.net) r.push('public');
@@ -738,6 +740,7 @@ export class UI {
       this.publicBusy = true;
       this.net.setPublic(on).then((ok) => { this.publicBusy = false; this.renderLobby(ok ? '' : 'All public spots are taken right now. Try again later, or share the code.'); });
     }
+    if (key === 'size') { this.cfg.randomSize = !this.cfg.randomSize; localStorage.setItem('kp-size', this.cfg.randomSize ? '1' : '0'); }
     if (key === 'takeover') { this.cfg.takeover = !this.cfg.takeover; localStorage.setItem('kp-takeover', this.cfg.takeover ? '1' : '0'); }
     if (key === 'teams') { this.crewTeams = Math.max(2, Math.min(4, ((this.crewTeams - 2 + dir + 3) % 3) + 2)); this.botTeamOverride = []; }
     localStorage.setItem('kp-mode', this.cfg.mode);
@@ -895,6 +898,8 @@ export class UI {
     html += setting('difficulty', 'Bot difficulty', this.cfg.difficulty[0].toUpperCase() + this.cfg.difficulty.slice(1));
     if (this.cfg.mode !== 'hill' && this.cfg.mode !== 'ctf') html += setting('takeover', 'Take over a bot', this.cfg.takeover ? '🎮 On' : 'Off');
     if (this.cfg.mode !== 'hill' && this.cfg.mode !== 'ctf' && this.cfg.takeover) html += `<div class="mode-desc">When you're out, you take over a bot that's still in${this.cfg.mode === 'brawl' ? '' : ' on your side'}.</div>`;
+    html += setting('size', 'Random sizes', this.cfg.randomSize ? '🎲 On' : 'Off');
+    if (this.cfg.randomSize) html += `<div class="mode-desc">Everyone is a random size each time they spawn: regular, baby, big man, or now and then boss-sized.</div>`;
     if (this.cfg.mode === 'crews') html += setting('teams', 'Bot teams', `${this.crewTeams}`);
     html += setting('arena', 'Arena', arenaName ?? 'Random');
     if (this.cfg.arena === 'playlist') {

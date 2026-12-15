@@ -42,6 +42,7 @@ export interface MatchConfig {
   difficulty: Difficulty;
   arena: string;        // arena id, 'random', or 'playlist' (cycle through the maps picked in `playlist`)
   playlist?: string[];  // arena ids picked for 'playlist' (user request: choose several maps to cycle through)
+  randomSize?: boolean; // every fighter (people and bots, not goons) is a random size each time they spawn (user request)
   takeover?: boolean;   // when a person is out, they take over one of the bots still in (user request)
   ctfCaps?: number;     // Capture the Flag: captures to win
   teamColors?: number[]; // team modes: each team's color (its top real player's color; random for an all-bot team) ...
@@ -459,6 +460,14 @@ export class Match {
   private spawn(spec: FighterSpec, at: THREE.Vector3, rosterIndex = -1, drop = 0): Fighter | null {
     const slot = this.freeSlot();
     if (slot < 0) return null;
+    // Random sizes (lobby setting, user request): regular about half the time, a baby or a big man a quarter each,
+    // and now and then (1 in 20) boss-sized. Your own costume stays; only the size and its strengths change.
+    if (this.cfg.randomSize && !this.cfg.demo && rosterIndex >= 0 && (spec.kind ?? 'normal') === 'normal') {
+      const r = Math.random();
+      const size = r < 0.05 ? 'boss' : r < 0.3 ? 'baby' : r < 0.55 ? 'bigman' : undefined;
+      spec = { ...spec, size };
+      if (size === 'boss') this.log(`👑 ${spec.name} is BOSS-sized!`);
+    }
     // Never spawn anyone over a hazard (the middle of Moon Crater is a crater): take the nearest safe spawn spot instead.
     if (this.arena.edgeDist(at.clone().setY(at.y + 0.5)) < 0.4) {
       const ok = this.arena.spawns.filter((p) => this.arena.edgeDist(p.clone().setY(p.y + 0.5)) >= 0.4);
@@ -493,12 +502,27 @@ export class Match {
 
   private nextWave(first = false) {
     this.wave++;
+    // Anyone driving a bot (Take over a bot) gets their own fighter back this wave: the bot gets its brain back first,
+    // whatever happens below (user report: people stayed stuck in the bot).
+    if (!first) for (const o of this.fighters) if (o.controlledBy) {
+      o.giveBack();
+      if (o.alive && !o.removed) { const bot = new Bot(o, this.cfg.difficulty, true); bot.winsOf = (x) => this.winsFor(x); this.bots.set(o, bot); }
+      this.emit?.({ t: 'rename', id: o.id, name: o.name, color: o.color });
+    }
+    // Clear out everyone who went out last wave (goons too) before bringing players back: they still held their
+    // places, and with a full party plus goons there was no room left, so fallen players never came back.
+    const kosOf = new Map<number, number>(); // in Horde, knockouts add up over the whole game, not per wave
+    if (!first) {
+      this.roster.forEach((_, i) => { const f = this.rosterFighter.get(i); if (f) kosOf.set(i, f.koCount); });
+      for (const f of this.fighters) if (!f.alive && !f.removed) { this.bots.delete(f); f.destroy(this.r.scene); }
+      this.fighters = this.fighters.filter((f) => !f.removed);
+    }
     // Bring back everyone on the player team who fell out.
     const spawns = [...this.arena.spawns].sort(() => Math.random() - 0.5);
     this.roster.forEach((e, i) => {
       const f = this.rosterFighter.get(i);
       if (!first && (!f || !f.alive)) {
-        const kos = f?.koCount ?? 0; // in Horde, knockouts add up over the whole game, not per wave
+        const kos = kosOf.get(i) ?? 0;
         if (f && !f.removed) f.destroy(this.r.scene);
         this.fighters = this.fighters.filter((x) => x !== f);
         const nf = this.spawn({ name: e.name, color: this.tc(0), team: 0, isBot: e.isBot, deviceId: e.deviceId, hat: e.hat, face: e.face, outfit: e.outfit, bottom: e.bottom, gloves: e.gloves, suit: e.suit, facial: e.facial, royal: e.royal, strongGrip: e.strongGrip, tags: e.tags, trail: e.trail }, spawns[i % spawns.length], i, 4);

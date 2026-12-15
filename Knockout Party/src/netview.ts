@@ -88,7 +88,7 @@ class FighterView {
   pos = new THREE.Vector3();
   dazeBar: HTMLElement;
   constructor(public id: number, public spec: FighterSpec, scene: THREE.Scene) {
-    const s = KIND_STATS[spec.kind ?? 'normal'].s;
+    const s = KIND_STATS[spec.size ?? spec.kind ?? 'normal'].s;
     this.visual = buildVisual({ color: spec.color, hat: spec.hat ?? 'none', face: spec.face ?? 'happy', outfit: spec.outfit ?? 'none', bottom: spec.bottom, gloves: spec.gloves, suit: spec.suit, facial: spec.facial, kind: spec.kind }, s);
     const v = this.visual;
     this.parts = [v.body, v.head, v.arms[0], v.arms[1], v.legs[0], v.legs[1]];

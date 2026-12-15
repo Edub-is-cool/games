@@ -4266,6 +4266,10 @@ const rink: ArenaDef = {
     const RX = 7.5, RZ = 5;
     let ang = 0;
     const hitCd = new Map<number, number>();
+    // Driving over an open hole crashes it through the ice (user request): it tips and sinks, stays gone a while, then
+    // comes back, with an announcement each time.
+    const pol = { mode: 'drive' as 'drive' | 'sink' | 'gone', t: 0, y: 0, tilt: 0 };
+    const holeAt = (x: number, z: number) => tiles.some((tl) => tl.state === 2 && Math.abs(tl.x - x) < TILE / 2 && Math.abs(tl.z - z) < TILE / 2);
     b.ball(-3, 0.6, 2, 0xff5d73); b.ball(3, 0.6, -2, 0x4dabf7); b.crate(0, 0.5, 3, 0.7, 0xffffff);
     const holes = { timer: 7, n: 0 };
     return {
@@ -4300,13 +4304,26 @@ const rink: ArenaDef = {
           else setState(tl, 0);
         }
         // The polisher drives round its oval, a bit faster as the round goes on.
-        ang += dt * Math.min(0.6, 0.3 + fx.roundTime() * 0.003);
+        if (pol.mode === 'drive') ang += dt * Math.min(0.6, 0.3 + fx.roundTime() * 0.003);
         const x = Math.cos(ang) * RX, z = Math.sin(ang) * RZ;
         const vx = -Math.sin(ang) * RX, vz = Math.cos(ang) * RZ, yaw = Math.atan2(-vz, vx);
-        machine.position.set(x, 0, z); machine.rotation.y = yaw;
-        mrb.setNextKinematicTranslation({ x, y: 0, z }); mrb.setNextKinematicRotation(machine.quaternion);
         const fwd = new THREE.Vector3(vx, 0, vz).normalize();
-        for (const f of fighters) {
+        pol.t -= dt;
+        if (pol.mode === 'drive' && holeAt(x, z)) {
+          pol.mode = 'sink'; pol.t = 1.6; pol.y = 0; pol.tilt = 0;
+          fx.announce('🧊 The ice polisher crashed through the ice!'); fx.sound('crush'); fx.shake(0.4);
+          fx.splash(new THREE.Vector3(x, 0, z), true);
+        } else if (pol.mode === 'sink') {
+          pol.y -= dt * 2.2; pol.tilt = Math.min(0.7, pol.tilt + dt * 0.8);
+          if (pol.t <= 0) { pol.mode = 'gone'; pol.t = 12; pol.y = -30; }
+        } else if (pol.mode === 'gone' && pol.t <= 0 && !holeAt(x, z)) {
+          pol.mode = 'drive'; pol.y = 0; pol.tilt = 0;
+          fx.announce('🧊 The ice polisher is back!'); fx.sound('horn');
+          fx.burst(new THREE.Vector3(x, 1, z), 0xffffff, 16);
+        }
+        machine.position.set(x, pol.y, z); machine.rotation.set(0, yaw, 0); machine.rotateZ(-pol.tilt);
+        mrb.setNextKinematicTranslation({ x, y: pol.y, z }); mrb.setNextKinematicRotation(machine.quaternion);
+        if (pol.mode === 'drive') for (const f of fighters) {
           if (!f.alive || f.removed || (hitCd.get(f.id) ?? 0) > t) continue;
           const p = f.pos(), rel = p.clone().sub(machine.position);
           const along = rel.dot(fwd), side = rel.clone().sub(fwd.clone().multiplyScalar(along)).setY(0).length();
@@ -7216,7 +7233,7 @@ const ctfMoon: ArenaDef = {
     for (const [x, z] of [[-9.5, -6.5], [9.5, 6.5], [-7, 9.5], [7, -9.5]]) { const r = b.cylinder(x, 0.5, z, 0.9, 1, toyMaterial(0x9a9aa4, { roughness: 1, clearcoat: 0 }), 9); withOutline(r, 0.03); }
     b.crate(-10, 0.5, 3.2); b.crate(10, 0.5, -3.2, 0.6);
     const cd = new Map<number, number>();
-    const FLIGHT = 1.7, G = 7;
+    const FLIGHT = 2.0, G = 7; // a big, high arc (about 3.5 m up)
     // How close the straight line from a to c passes to the crater's middle.
     const lineGap = (a: THREE.Vector3, c: THREE.Vector3) => {
       const ab = new THREE.Vector2(c.x - a.x, c.z - a.z), ao = new THREE.Vector2(-a.x, -a.z);
@@ -7249,12 +7266,9 @@ const ctfMoon: ArenaDef = {
             const p = f.pos();
             if (Math.hypot(p.x - pd.pos.x, p.z - pd.pos.z) > 1.0 || p.y > 1.6) continue;
             // Launch toward the pad straight across, on a curve that lands a little past it (on the far side).
-            const to = new THREE.Vector3(-pd.pos.x - pd.side * 3.2, 0, pd.pos.z), d = to.clone().sub(p); // well past the far pad
+            const to = new THREE.Vector3(-pd.pos.x - pd.side * 3.6, 0, pd.pos.z), d = to.clone().sub(p); // well past the far pad
             const v = new THREE.Vector3(d.x / FLIGHT, (0.6 - p.y + 0.5 * G * FLIGHT * FLIGHT) / FLIGHT, d.z / FLIGHT);
-            const cur = f.vel();
-            f.applyImpulseAll(v.sub(cur));
-            f.fallSafeT = FLIGHT + 0.6; // landing from a jump pad doesn't knock you out
-            f.launchedT = FLIGHT; // and nothing slows you down on the way (it used to fall short: user report)
+            f.launch(v, FLIGHT); // nothing slows you down on the way (it used to fall short: user reports)
             cd.set(f.id, t + FLIGHT + 0.4);
             fx.sound('whoosh'); fx.burst(pd.pos.clone().setY(0.3), 0x40e0ff, 10);
           }
@@ -7476,7 +7490,7 @@ const tunnel: ArenaDef = {
   sky: [0x20242e, 0x4a5262, 0x2a303c],
   build(physics, scene) {
     const b = new Builder(physics, scene);
-    const W = 20, D = 14, H = 10, FAN_R = 5.5, VENT_Y = 9.2, VENT_R = 1.2;
+    const W = 20, D = 14, H = 10, FAN_R = 5.5, VENT_Y = 7.6, VENT_R = 1.2;
     // Floor, tall walls (the front one low, with an invisible tall collider so the camera sees in) and an invisible lid.
     const floorTex = patternTexture('#5a6070', '#525868', 10, 0.02, 'tiles'); floorTex.repeat.set(2, 1.4);
     b.box(0, -0.25, 0, W, 0.5, D, toyMaterial(0xffffff, { map: floorTex, roughness: 0.6 }));
@@ -7497,38 +7511,37 @@ const tunnel: ArenaDef = {
       for (const sx of [-1, 1]) b.box(sx * (W / 2 - 0.25), y, 0, 0.14, 0.14, D - 1, railMat, { outline: true });
     }
     for (const [x, z] of [[-7.5, -4], [7.5, -4], [-7.5, 4], [7.5, 4]]) b.cylinder(x, 2, z, 0.14, 4, railMat, 12);
-    // The giant fan under a grate in the floor.
-    const grate = canvasTex(256, 256, (g) => {
-      g.clearRect(0, 0, 256, 256);
-      g.strokeStyle = '#2a2e38'; g.lineWidth = 6;
-      for (let r = 20; r < 128; r += 22) { g.beginPath(); g.arc(128, 128, r, 0, Math.PI * 2); g.stroke(); }
-      for (let a = 0; a < 12; a++) { g.beginPath(); g.moveTo(128, 128); g.lineTo(128 + Math.cos((a * Math.PI) / 6) * 128, 128 + Math.sin((a * Math.PI) / 6) * 128); g.stroke(); }
-      g.strokeStyle = '#ffc93c'; g.lineWidth = 8; g.beginPath(); g.arc(128, 128, 124, 0, Math.PI * 2); g.stroke();
-    });
+    // The giant fan, right out in the open in the floor (no grate: user request). Stopped, you can walk across it;
+    // spinning, it's deadly.
     const pit = new THREE.Mesh(new THREE.CircleGeometry(FAN_R, 48), new THREE.MeshBasicMaterial({ color: 0x0c0e14 })); pit.rotation.x = -Math.PI / 2; pit.position.y = 0.01; b.add(pit);
     const blades = new THREE.Group(); blades.position.y = 0.025; b.add(blades);
     const bladeMat = toyMaterial(0xb8c0cc, { metalness: 0.7, roughness: 0.3 });
-    for (let i = 0; i < 6; i++) { const bl = new THREE.Mesh(new THREE.BoxGeometry(FAN_R * 0.9, 0.02, 1.1), bladeMat); bl.position.x = FAN_R * 0.45; const arm = new THREE.Group(); arm.rotation.y = (i / 6) * Math.PI * 2; arm.add(bl); bl.rotation.x = 0.35; blades.add(arm); }
+    for (let i = 0; i < 6; i++) { const bl = new THREE.Mesh(new THREE.BoxGeometry(FAN_R * 0.9, 0.04, 1.2), bladeMat); withOutline(bl, 0.02); bl.position.x = FAN_R * 0.45; const arm = new THREE.Group(); arm.rotation.y = (i / 6) * Math.PI * 2; arm.add(bl); bl.rotation.x = 0.35; blades.add(arm); }
     const hubMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.05, 24), toyMaterial(0x30343c)); hubMesh.position.y = 0.03; b.add(hubMesh);
-    const grateMesh = new THREE.Mesh(new THREE.CircleGeometry(FAN_R, 48), new THREE.MeshBasicMaterial({ map: grate, transparent: true })); grateMesh.rotation.x = -Math.PI / 2; grateMesh.position.y = 0.05; b.add(grateMesh);
+    const fanRim = new THREE.Mesh(new THREE.TorusGeometry(FAN_R, 0.12, 8, 64), toyMaterial(0xffc93c)); fanRim.rotation.x = Math.PI / 2; fanRim.position.y = 0.05; b.add(fanRim);
     const glowMat = new THREE.MeshBasicMaterial({ color: 0x7ae8ff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
     const column = new THREE.Mesh(new THREE.CylinderGeometry(FAN_R, FAN_R, H, 40, 1, true), glowMat); column.position.y = H / 2; b.add(column);
-    // The vents in the ceiling: a housing and spinning blades in each, looking down.
-    const vents = [[-5.5, -3], [5.5, -3], [-5.5, 3], [5.5, 3], [0, 0]].map(([x, z]) => {
-      const g = new THREE.Group(); g.position.set(x, VENT_Y, z); b.add(g);
+    // The killer vents, high up on the walls (user request: on the walls, not the ceiling): three on the back wall, one
+    // on each side wall, each a housing with spinning blades facing into the room (n = which way it faces).
+    const vents = ([[-6, -D / 2 + 0.3, 0, 1], [0, -D / 2 + 0.3, 0, 1], [6, -D / 2 + 0.3, 0, 1], [-W / 2 + 0.3, 0, 1, 0], [W / 2 - 0.3, 0, -1, 0]] as const).map(([x, z, nx, nz]) => {
+      const n = new THREE.Vector3(nx, 0, nz);
+      const g = new THREE.Group(); g.position.set(x, VENT_Y, z); g.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), n); b.add(g);
       const housing = new THREE.Mesh(new THREE.CylinderGeometry(VENT_R + 0.25, VENT_R + 0.25, 0.6, 28, 1, true), toyMaterial(0x30343c, { side: THREE.DoubleSide, metalness: 0.5 })); g.add(housing);
       const back = new THREE.Mesh(new THREE.CircleGeometry(VENT_R + 0.25, 28), new THREE.MeshBasicMaterial({ color: 0x08090c })); back.rotation.x = Math.PI / 2; back.position.y = 0.3; g.add(back);
       const spin = new THREE.Group(); g.add(spin);
       for (let i = 0; i < 4; i++) { const bl = new THREE.Mesh(new THREE.BoxGeometry(VENT_R * 0.95, 0.03, 0.35), toyMaterial(0xff3b3b, { metalness: 0.5 })); bl.position.x = VENT_R * 0.48; bl.rotation.x = 0.4; const arm = new THREE.Group(); arm.rotation.y = (i / 4) * Math.PI * 2; arm.add(bl); spin.add(arm); }
       const ring = new THREE.Mesh(new THREE.TorusGeometry(VENT_R + 0.25, 0.08, 8, 28), new THREE.MeshBasicMaterial({ color: 0x401010 })); ring.rotation.x = Math.PI / 2; ring.position.y = -0.3; g.add(ring);
-      // A girder up to the lid so it doesn't float in mid-air.
-      const strut = new THREE.Mesh(new THREE.BoxGeometry(0.3, H - VENT_Y, 0.3), toyMaterial(0x4a5060)); strut.position.y = (H - VENT_Y) / 2 + 0.3; g.add(strut);
-      return { x, z, spin, ring };
+      return { x, z, n, c: new THREE.Vector3(x, VENT_Y, z), spin, ring };
     });
-    // Ceiling girders (looks only) so the vents hang from something.
+    // Is a point in a vent's mouth (within its radius, and right up against it)?
+    const inVent = (q: { x: number; y: number; z: number }, v: (typeof vents)[number], extra: number) => {
+      const d = new THREE.Vector3(q.x, q.y, q.z).sub(v.c), along = d.dot(v.n);
+      return along < 0.9 && along > -0.6 && d.addScaledVector(v.n, -along).length() < VENT_R + extra;
+    };
+    // Ceiling girders (looks only).
     for (const z of [-3, 0, 3]) { const gd = new THREE.Mesh(new THREE.BoxGeometry(W, 0.35, 0.35), toyMaterial(0x4a5060)); gd.position.set(0, H - 0.1, z); b.add(gd); }
-    const warnLamp = new THREE.Mesh(new THREE.SphereGeometry(0.35, 16, 12), new THREE.MeshBasicMaterial({ color: 0x401010 })); warnLamp.position.set(0, 6, -D / 2 + 0.3); b.add(warnLamp);
-    b.crate(-3, 0.5, 4, 0.6); b.crate(3.5, 0.5, -4.5); b.ball(4, 0.6, 3.5, 0x4dabf7); b.barrel(-4, 0.6, -4.5, 0xff8a1f);
+    const warnLamp = new THREE.Mesh(new THREE.SphereGeometry(0.35, 16, 12), new THREE.MeshBasicMaterial({ color: 0x401010 })); warnLamp.position.set(-3, 4.6, -D / 2 + 0.3); b.add(warnLamp);
+    b.crate(-8.5, 0.5, 1, 0.6); b.crate(4, 0.5, -5.2); b.ball(8.5, 0.6, -1.5, 0x4dabf7); b.barrel(-4.5, 0.6, -5, 0xff8a1f); // off the fan
     // The cycle: 11 s off, 2.5 s spinning up (warning), 6 s on (everyone floats, the vents pull), then it winds down.
     const CYCLE = 20, WARN = 11, ON = 13.5, OFF = 19.5;
     let phase = 0;
@@ -7537,7 +7550,7 @@ const tunnel: ArenaDef = {
     const killed = new Set<number>();
     const looks = (t: number) => {
       const warn = phase >= WARN && phase < ON, on = isOn();
-      const target = on ? 28 : warn ? 10 : 0.6;
+      const target = on ? 28 : warn ? 10 : 0; // stopped when it's off
       bladeSpin += (target - bladeSpin) * 0.05; blades.rotation.y += bladeSpin * 0.016;
       ventSpin += ((on ? 30 : warn ? 8 : 0) - ventSpin) * 0.05;
       for (const v of vents) { v.spin.rotation.y -= ventSpin * 0.016; (v.ring.material as THREE.MeshBasicMaterial).color.setHex(on ? 0xff2a2a : warn && Math.sin(t * 20) > 0 ? 0xff2a2a : 0x401010); }
@@ -7546,13 +7559,14 @@ const tunnel: ArenaDef = {
     };
     return {
       id: 'tunnel', name: 'Wind Tunnel', killY: -5, center: new THREE.Vector3(0, 0, 0), props: b.props,
-      spawns: ringSpawns(15, 4.5),
+      spawns: ringSpawns(15, 6.3), // round the fan, not on it
       // Indoors: nowhere to fall. The danger is the vents while the fan's on, so bots keep out from under them.
       edgeDist: (p) => {
         if (phase < WARN || phase >= OFF) return 9;
-        return Math.min(9, ...vents.map((v) => Math.hypot(p.x - v.x, p.z - v.z) - 2.2));
+        if (Math.hypot(p.x, p.z) < FAN_R + 1 && p.y < 1.5) return Math.hypot(p.x, p.z) - FAN_R - 1; // get off the fan
+        return Math.min(9, ...vents.map((v) => Math.hypot(p.x - v.x, p.z - v.z) - 2.6));
       },
-      outMsg: (v, by) => (by ? `${by} fed ${v} to the vent!` : `${v} got sucked into a vent!`),
+      outMsg: (v, by, how) => how === 'fan' ? (by ? `${by} threw ${v} into the big fan!` : `${v} got chopped up by the big fan!`) : by ? `${by} fed ${v} to the vent!` : `${v} got sucked into a vent!`,
       netState: () => [phase],
       applyNetState: (a) => { phase = a[0] ?? 0; },
       update(dt, t, fighters, fx) {
@@ -7560,33 +7574,52 @@ const tunnel: ArenaDef = {
         if (!fighters.length) return; // online players: the cycle comes from netState
         const before = phase;
         phase = (phase + dt) % CYCLE;
-        if (before < WARN && phase >= WARN) { fx.announce('🌀 The big fan is spinning up: hold on to something!'); fx.sound('horn'); }
+        if (before < WARN && phase >= WARN) { fx.announce('🌀 The big fan is spinning up: get off it and hold on to something!'); fx.sound('horn'); }
+        // The floor fan kills anyone touching it while it spins (user request): from the warning until it stops.
+        if (phase >= WARN && phase < OFF) {
+          for (const f of fighters) {
+            if (!f.alive || f.removed || killed.has(f.id)) continue;
+            const touching = f.parts.some((pt) => { const q = pt.rb.translation(); return q.y < 0.7 && Math.hypot(q.x, q.z) < FAN_R - 0.15; });
+            if (!touching) continue;
+            killed.add(f.id);
+            const q = f.pos();
+            fx.burst(new THREE.Vector3(q.x, 0.3, q.z), 0xff3b3b, 18); fx.sound('crush');
+            fx.eliminate(f, 'fan');
+          }
+          for (const pr of b.props) {
+            const q = pr.rb.translation();
+            if (q.y < 0.9 && Math.hypot(q.x, q.z) < FAN_R - 0.15) {
+              fx.burst(new THREE.Vector3(q.x, 0.3, q.z), 0xc98a4b, 10);
+              pr.rb.setTranslation({ x: (Math.random() < 0.5 ? -1 : 1) * 8, y: 1, z: (Math.random() - 0.5) * 8 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
+            }
+          }
+        }
         if (!isOn()) { killed.clear(); return; }
         const ramp = Math.min(1, (phase - ON) / 0.8);
         // Everyone (and everything) floats up toward the ceiling: a bit more than gravity, rising gently.
         pushZone(fighters, b.props, (p) => (Math.abs(p.x) < W / 2 + 1 && Math.abs(p.z) < D / 2 + 1 ? ramp : 0),
           (p, v) => {
             const up = 20 + (2.6 - v.y) * 3;
-            // Near the top, the vents suck you sideways into the nearest one.
-            const near = vents.reduce((a, c) => (Math.hypot(p.x - c.x, p.z - c.z) < Math.hypot(p.x - a.x, p.z - a.z) ? c : a));
-            const dx = near.x - p.x, dz = near.z - p.z, d = Math.hypot(dx, dz) || 1;
-            const pull = p.y > 4 ? Math.min(1, (p.y - 4) / 4) * 9 / Math.max(1, d * 0.6) : 0;
-            return new THREE.Vector3((dx / d) * pull, up, (dz / d) * pull);
+            // Up high, the wall vents suck you toward the nearest one (harder the closer you are).
+            const near = vents.reduce((a, c) => (p.distanceTo(c.c) < p.distanceTo(a.c) ? c : a));
+            const to = near.c.clone().sub(p), d = to.length() || 1;
+            const pull = p.y > 3.5 ? Math.min(1, (p.y - 3.5) / 3.5) * 11 / Math.max(1, d * 0.5) : 0;
+            return to.multiplyScalar(pull / d).add(new THREE.Vector3(0, up, 0));
           }, dt);
         // Touch a spinning vent: out.
         for (const f of fighters) {
           if (!f.alive || f.removed || killed.has(f.id)) continue;
-          const hitVent = vents.find((v) => f.parts.some((pt) => { const q = pt.rb.translation(); return Math.hypot(q.x - v.x, q.z - v.z) < VENT_R + 0.2 && q.y > VENT_Y - 0.9; }));
+          const hitVent = vents.find((v) => f.parts.some((pt) => inVent(pt.rb.translation(), v, 0.2)));
           if (!hitVent) continue;
           killed.add(f.id);
-          fx.burst(new THREE.Vector3(hitVent.x, VENT_Y - 0.4, hitVent.z), 0xff3b3b, 18); fx.sound('crush');
+          fx.burst(hitVent.c.clone().addScaledVector(hitVent.n, 0.5), 0xff3b3b, 18); fx.sound('crush');
           fx.eliminate(f, 'vent');
         }
         // Props that reach a vent get chewed up and drop back in from the side.
         for (const pr of b.props) {
           const q = pr.rb.translation();
-          if (q.y > VENT_Y - 1 && vents.some((v) => Math.hypot(q.x - v.x, q.z - v.z) < VENT_R + 0.3)) {
-            fx.burst(new THREE.Vector3(q.x, VENT_Y - 0.4, q.z), 0xc98a4b, 10);
+          if (vents.some((v) => inVent(q, v, 0.3))) {
+            fx.burst(new THREE.Vector3(q.x, q.y, q.z), 0xc98a4b, 10);
             pr.rb.setTranslation({ x: (Math.random() < 0.5 ? -1 : 1) * 8, y: 1, z: (Math.random() - 0.5) * 8 }, true); pr.rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
           }
         }

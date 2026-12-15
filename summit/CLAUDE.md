@@ -1,0 +1,48 @@
+# Summit (app)
+
+A browser app and installable PWA for the Summit advanced-learners program (grades 6–12, Kentucky & Tennessee). Vanilla HTML/CSS/JS, no build step, no dependencies.
+
+## Where the content comes from
+`content/` is **generated**. Don't edit it here. The source of truth is the program folder (`~/School Program`). After changing program files, run:
+
+```
+python3 ~/"School Program"/tools/sync_to_app.py
+```
+
+That command does three things:
+- copies the public docs (README, program, curriculum, rubrics, state-alignment, templates)
+- writes `content/index.json`
+- bumps `CONTENT_VERSION` in `sw.js` so installed apps refresh
+
+It never copies `CLAUDE.md`, `PROGRESS.md` or `tools/`. **The site is public**, so personal details stay out of the app and content.
+
+## Files
+| File | What it does |
+|---|---|
+| `index.html` | App shell: top bar, nav (it becomes a bottom tab bar on phones), `#app` mount |
+| `app.js` | Hash router, Markdown renderer, views, progress |
+| `style.css` | Dark theme that matches the games landing page |
+| `sw.js` | Service worker: precaches the shell plus every doc from `content/index.json`, then serves stale-while-revalidate. Scope is `/summit/` only |
+| `manifest.webmanifest` | PWA manifest |
+| `icons/` | PNG icons, generated with PIL (a mountain with a flag) |
+| `bgm.js` | Shared music script, `lofi` style, off by default |
+
+### Views in `app.js`
+- **Today:** current unit and next lesson, the weekly checklist with a streak, and deadlines filtered by grade and state
+- **Units:** all unit plans grouped by grade
+- **Library:** every other doc
+- **Search**
+- **Me:** grade, state, backup and restore, reset
+
+## Progress
+Progress is saved in `localStorage` under keys starting `summit:` (`settings`, `checks`, `weeks`, `current`). Nothing is sent to a server.
+- A unit's lesson checklist comes from the table under the heading that contains "learning sequence".
+- Each lesson's check is keyed `<doc path>#<row index>`.
+- Reordering rows in a unit file moves the checkmarks onto different lessons.
+
+## Deadlines
+`DEADLINES` in `app.js` is a hand-kept list of public programs, taken from the state-alignment docs. Update it when those docs change.
+
+## Shipping changes
+- Shell changes (`app.js`, `style.css`, `index.html`) reach installed apps on their second load (stale-while-revalidate).
+- To force an update sooner, bump `SHELL_VERSION` in `sw.js`.

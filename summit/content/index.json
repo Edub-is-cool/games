@@ -1,0 +1,215 @@
+{
+ "version": "7cf04d396e",
+ "docs": [
+  {
+   "path": "README.md",
+   "title": "Summit Advanced Learners Program",
+   "section": "start",
+   "grade": null
+  },
+  {
+   "path": "program/01-philosophy-and-goals.md",
+   "title": "01 \u2014 Philosophy & Goals",
+   "section": "program",
+   "grade": null
+  },
+  {
+   "path": "program/02-identification-and-services.md",
+   "title": "02 \u2014 Identification & Services",
+   "section": "program",
+   "grade": null
+  },
+  {
+   "path": "program/03-acceleration-pathways.md",
+   "title": "03 \u2014 Acceleration Pathways",
+   "section": "program",
+   "grade": null
+  },
+  {
+   "path": "program/04-assessment-and-progress.md",
+   "title": "04 \u2014 Assessment & Progress Monitoring",
+   "section": "program",
+   "grade": null
+  },
+  {
+   "path": "curriculum/grade-6.md",
+   "title": "Grade 6 \u2014 Summit Curriculum",
+   "section": "grades",
+   "grade": null
+  },
+  {
+   "path": "curriculum/grade-7.md",
+   "title": "Grade 7 \u2014 Summit Curriculum",
+   "section": "grades",
+   "grade": null
+  },
+  {
+   "path": "curriculum/grade-8.md",
+   "title": "Grade 8 \u2014 Summit Curriculum",
+   "section": "grades",
+   "grade": null
+  },
+  {
+   "path": "curriculum/high-school-9-12.md",
+   "title": "Grades 9\u201312 \u2014 Summit Curriculum",
+   "section": "grades",
+   "grade": null
+  },
+  {
+   "path": "curriculum/units/grade-6-ela-myths-heros-journey.md",
+   "title": "Grade 6 ELA Unit \u2014 Myths & the Hero's Journey",
+   "section": "units",
+   "grade": 6
+  },
+  {
+   "path": "curriculum/units/grade-6-math-ratios-and-rates.md",
+   "title": "Grade 6 Math Unit 2 \u2014 Ratios & Rates",
+   "section": "units",
+   "grade": 6
+  },
+  {
+   "path": "curriculum/units/grade-6-science-ecosystems-watershed.md",
+   "title": "Grade 6 Science Unit \u2014 Ecosystems & Energy Flow: The Watershed Next Door",
+   "section": "units",
+   "grade": 6
+  },
+  {
+   "path": "curriculum/units/grade-6-social-studies-early-civilizations.md",
+   "title": "Grade 6 Social Studies Unit \u2014 River Valley Civilizations: Why Civilizations Rise and Fall",
+   "section": "units",
+   "grade": 6
+  },
+  {
+   "path": "curriculum/units/grade-7-ela-persuasion-rhetoric.md",
+   "title": "Summit Unit Plan \u2014 Persuasion & Rhetoric",
+   "section": "units",
+   "grade": 7
+  },
+  {
+   "path": "curriculum/units/grade-7-math-geometry.md",
+   "title": "Summit Unit Plan \u2014 Geometry: Transformations, Similarity & the Pythagorean Theorem",
+   "section": "units",
+   "grade": 7
+  },
+  {
+   "path": "curriculum/units/grade-7-science-cells-body-systems.md",
+   "title": "Summit Unit Plan \u2014 Cells & Body Systems",
+   "section": "units",
+   "grade": 7
+  },
+  {
+   "path": "curriculum/units/grade-7-social-studies-trade-networks.md",
+   "title": "Summit Unit Plan \u2014 Trade Networks as Systems",
+   "section": "units",
+   "grade": 7
+  },
+  {
+   "path": "curriculum/units/grade-8-ela-voices-of-change.md",
+   "title": "Grade 8 ELA \u2014 Advanced ELA 8: Voices of Change",
+   "section": "units",
+   "grade": 8
+  },
+  {
+   "path": "curriculum/units/grade-8-math-quadratics.md",
+   "title": "Grade 8 Math \u2014 Algebra I (HS credit), Unit 6: Quadratics",
+   "section": "units",
+   "grade": 8
+  },
+  {
+   "path": "curriculum/units/grade-8-science-forces-and-motion.md",
+   "title": "Grade 8 Science \u2014 Advanced Science 8: Forces & Motion",
+   "section": "units",
+   "grade": 8
+  },
+  {
+   "path": "curriculum/units/grade-8-social-studies-founding-documents.md",
+   "title": "Grade 8 Social Studies \u2014 Advanced U.S. History: Founding Documents & the Constitution",
+   "section": "units",
+   "grade": 8
+  },
+  {
+   "path": "curriculum/units/hs-research-seminar-1-literature-review.md",
+   "title": "Unit Plan \u2014 Research Seminar I: \"From Curiosity to Question\" (Literature Review)",
+   "section": "units",
+   "grade": 9
+  },
+  {
+   "path": "rubrics/README.md",
+   "title": "Summit Rubric Bank",
+   "section": "rubrics",
+   "grade": null
+  },
+  {
+   "path": "rubrics/argument-writing.md",
+   "title": "Rubric \u2014 Argument Writing",
+   "section": "rubrics",
+   "grade": null
+  },
+  {
+   "path": "rubrics/design-project.md",
+   "title": "Rubric \u2014 Design & Engineering Project",
+   "section": "rubrics",
+   "grade": null
+  },
+  {
+   "path": "rubrics/independent-study.md",
+   "title": "Rubric \u2014 Independent Study & Self-Direction",
+   "section": "rubrics",
+   "grade": null
+  },
+  {
+   "path": "rubrics/math-problem-solving.md",
+   "title": "Rubric \u2014 Math Problem-Solving Write-Up",
+   "section": "rubrics",
+   "grade": null
+  },
+  {
+   "path": "rubrics/presentation.md",
+   "title": "Rubric \u2014 Presentation & Defense",
+   "section": "rubrics",
+   "grade": null
+  },
+  {
+   "path": "rubrics/research-paper.md",
+   "title": "Rubric \u2014 Research Paper",
+   "section": "rubrics",
+   "grade": null
+  },
+  {
+   "path": "rubrics/socratic-seminar.md",
+   "title": "Rubric \u2014 Socratic Seminar & Discussion",
+   "section": "rubrics",
+   "grade": null
+  },
+  {
+   "path": "state-alignment/kentucky.md",
+   "title": "Kentucky Alignment",
+   "section": "state-alignment",
+   "grade": null
+  },
+  {
+   "path": "state-alignment/tennessee.md",
+   "title": "Tennessee Alignment",
+   "section": "state-alignment",
+   "grade": null
+  },
+  {
+   "path": "templates/family-letter-template.md",
+   "title": "Family Letter \u2014 Welcome to Summit",
+   "section": "templates",
+   "grade": null
+  },
+  {
+   "path": "templates/student-learning-plan-template.md",
+   "title": "Summit Student Learning Plan",
+   "section": "templates",
+   "grade": null
+  },
+  {
+   "path": "templates/unit-plan-template.md",
+   "title": "Summit Unit Plan Template",
+   "section": "templates",
+   "grade": null
+  }
+ ]
+}

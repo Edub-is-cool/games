@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Summit: Advanced Learning</title>
+  <meta name="description" content="A self-paced advanced learning program for grades 6–12: unit plans, progress tracking, rubrics, and Kentucky & Tennessee guides. Works offline.">
+  <meta name="theme-color" content="#0a0a0f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Summit">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/"><img src="icons/icon-192.png" alt=""><span>Summit</span></a>
+    <nav class="nav" id="nav">
+      <a href="#/" data-nav="home"><span class="ni">🏠</span><span>Today</span></a>
+      <a href="#/units" data-nav="units"><span class="ni">📚</span><span>Units</span></a>
+      <a href="#/library" data-nav="library"><span class="ni">🗂️</span><span>Library</span></a>
+      <a href="#/search" data-nav="search"><span class="ni">🔍</span><span>Search</span></a>
+      <a href="#/settings" data-nav="settings"><span class="ni">⚙️</span><span>Me</span></a>
+    </nav>
+    <button class="install" id="installBtn" hidden>Install app</button>
+  </header>
+
+  <main id="app" tabindex="-1"><p class="muted center pad">Loading…</p></main>
+
+  <script src="app.js"></script>
+  <script src="bgm.js" data-style="lofi" data-default="off" data-pos="br"></script>
+</body>
+</html>

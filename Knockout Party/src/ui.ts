@@ -19,7 +19,7 @@ const COLOR_NAMES: Record<number, string> = {
   0xff5d73: 'Pink', 0xff9f43: 'Orange', 0xffd23f: 'Yellow', 0x7bd389: 'Mint', 0x2ec4b6: 'Teal', 0x4dabf7: 'Blue',
   0x7c6cff: 'Indigo', 0xc77dff: 'Purple', 0xff7eb6: 'Rose', 0xf8f9fa: 'White', 0x8d6e63: 'Brown', 0x37d67a: 'Green',
   0xd4a017: 'Gold', 0xb8c0cc: 'Silver', 0xb06a32: 'Bronze', 0x2b2b36: 'Black', 0xb3122e: 'Crimson', 0x1f3a93: 'Navy', 0xb6ff3b: 'Lime', 0xff2fa3: 'Magenta', 0x9fe7ff: 'Sky',
-  0x6d7d8b: 'Slate', 0xc9a27e: 'Tan', 0x8a9a3a: 'Olive', 0x7a2a5a: 'Plum', 0x2f6f6a: 'Pine', 0xf2b8a0: 'Peach', 0xc4552b: 'Rust', 0x4a6fa5: 'Denim',
+  0x6d7d8b: 'Slate', 0xc98840: 'Tan', 0x8a9a3a: 'Olive', 0x7a2a5a: 'Plum', 0x2f6f6a: 'Pine', 0xf2b8a0: 'Peach', 0xc4552b: 'Rust', 0x2360b8: 'Denim',
 };
 const PALETTE = [0xff5d73, 0xff9f43, 0xffd23f, 0x7bd389, 0x2ec4b6, 0x4dabf7, 0x7c6cff, 0xc77dff, 0xff7eb6, 0xf8f9fa, 0x8d6e63, 0x37d67a];
 // Extra colors for whoever has the Completionist tag (every achievement earned on that computer).
@@ -27,7 +27,7 @@ const EXTRA_COLORS = [0xd4a017, 0xb8c0cc, 0xb06a32, 0x2b2b36, 0xb3122e, 0x1f3a93
 const ALL_COLORS = [...PALETTE, ...EXTRA_COLORS];
 // Bots' own colors (user request): only bots wear these; no player can pick them, not even the developer or a
 // Completionist (they're in neither list above). All-bot teams get one too.
-const BOT_COLORS = [0x6d7d8b, 0xc9a27e, 0x8a9a3a, 0x7a2a5a, 0x2f6f6a, 0xf2b8a0, 0xc4552b, 0x4a6fa5];
+const BOT_COLORS = [0x6d7d8b, 0xc98840, 0x8a9a3a, 0x7a2a5a, 0x2f6f6a, 0xf2b8a0, 0xc4552b, 0x2360b8];
 const colorsFor = (complete: boolean) => (complete ? ALL_COLORS : PALETTE); // Completionist's extra colors
 const BOT_NAMES = ['Bonkers', 'Wobbles', 'Noodle', 'Biscuit', 'Pudding', 'Turbo', 'Mochi', 'Gizmo'];
 const MAX = 8;
@@ -552,8 +552,7 @@ export class UI {
     if (this.cfg.mode !== 'horde') r.push('rounds');
     // Same order as the rows on screen, so up / down on a controller visits every one of them.
     r.push('bots', 'difficulty');
-    if (this.cfg.mode !== 'hill' && this.cfg.mode !== 'ctf') r.push('takeover');
-    r.push('size');
+    r.push('takeover', 'size');
     if (this.cfg.mode === 'crews') r.push('teams');
     r.push('arena');
     if (this.net) r.push('public');
@@ -741,7 +740,7 @@ export class UI {
       this.net.setPublic(on).then((ok) => { this.publicBusy = false; this.renderLobby(ok ? '' : 'All public spots are taken right now. Try again later, or share the code.'); });
     }
     if (key === 'size') { this.cfg.randomSize = !this.cfg.randomSize; localStorage.setItem('kp-size', this.cfg.randomSize ? '1' : '0'); }
-    if (key === 'takeover') { this.cfg.takeover = !this.cfg.takeover; localStorage.setItem('kp-takeover', this.cfg.takeover ? '1' : '0'); }
+    if (key === 'takeover' && this.cfg.mode !== 'hill' && this.cfg.mode !== 'ctf') { this.cfg.takeover = !this.cfg.takeover; localStorage.setItem('kp-takeover', this.cfg.takeover ? '1' : '0'); }
     if (key === 'teams') { this.crewTeams = Math.max(2, Math.min(4, ((this.crewTeams - 2 + dir + 3) % 3) + 2)); this.botTeamOverride = []; }
     localStorage.setItem('kp-mode', this.cfg.mode);
     localStorage.setItem('kp-rounds', String(this.cfg.roundsToWin));
@@ -896,10 +895,11 @@ export class UI {
     else if (this.cfg.mode !== 'horde') html += setting('rounds', 'Rounds to win', String(this.cfg.roundsToWin));
     html += setting('bots', 'Bots', `${this.bots}`);
     html += setting('difficulty', 'Bot difficulty', this.cfg.difficulty[0].toUpperCase() + this.cfg.difficulty.slice(1));
-    if (this.cfg.mode !== 'hill' && this.cfg.mode !== 'ctf') html += setting('takeover', 'Take over a bot', this.cfg.takeover ? '🎮 On' : 'Off');
+    // Always listed (user report: it looked like Random sizes had replaced it), but people come back in Hill and CTF, so it isn't used there.
+    html += setting('takeover', 'Take over a bot', this.cfg.mode === 'hill' || this.cfg.mode === 'ctf' ? 'Not in this mode' : this.cfg.takeover ? '🎮 On' : 'Off');
     if (this.cfg.mode !== 'hill' && this.cfg.mode !== 'ctf' && this.cfg.takeover) html += `<div class="mode-desc">When you're out, you take over a bot that's still in${this.cfg.mode === 'brawl' ? '' : ' on your side'}.</div>`;
     html += setting('size', 'Random sizes', this.cfg.randomSize ? '🎲 On' : 'Off');
-    if (this.cfg.randomSize) html += `<div class="mode-desc">Everyone is a random size each time they spawn: regular, baby, big man, or now and then boss-sized.</div>`;
+    if (this.cfg.randomSize) html += `<div class="mode-desc">Everyone is a random size each time they spawn: regular, baby, big man, or very rarely boss-sized.</div>`;
     if (this.cfg.mode === 'crews') html += setting('teams', 'Bot teams', `${this.crewTeams}`);
     html += setting('arena', 'Arena', arenaName ?? 'Random');
     if (this.cfg.arena === 'playlist') {

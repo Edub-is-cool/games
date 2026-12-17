@@ -461,10 +461,12 @@ export class Match {
     const slot = this.freeSlot();
     if (slot < 0) return null;
     // Random sizes (lobby setting, user request): regular about half the time, a baby or a big man a quarter each,
-    // and now and then (1 in 20) boss-sized. Your own costume stays; only the size and its strengths change.
+    // and very rarely (1 in 100) boss-sized, never two at once. It's rolled for every fighter, so with 8 of them
+    // 1 in 20 meant a boss in a third of all rounds (user report: too common). Your own costume stays; only the size and its strengths change.
     if (this.cfg.randomSize && !this.cfg.demo && rosterIndex >= 0 && (spec.kind ?? 'normal') === 'normal') {
       const r = Math.random();
-      const size = r < 0.05 ? 'boss' : r < 0.3 ? 'baby' : r < 0.55 ? 'bigman' : undefined;
+      const bossIn = this.fighters.some((f) => f.alive && !f.removed && f.spec.size === 'boss');
+      const size = r < 0.01 && !bossIn ? 'boss' : r < 0.26 ? 'baby' : r < 0.51 ? 'bigman' : undefined;
       spec = { ...spec, size };
       if (size === 'boss') this.log(`👑 ${spec.name} is BOSS-sized!`);
     }

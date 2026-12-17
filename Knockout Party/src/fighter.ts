@@ -14,8 +14,8 @@ export const KIND_STATS: Record<FighterKind, { s: number; power: number; toughne
   normal: { s: 1, power: 1, toughness: 1, speed: 1 },
   goon: { s: 0.95, power: 0.8, toughness: 0.9, speed: 1 },
   boss: { s: 1.55, power: 1.8, toughness: 3, speed: 1 },
-  baby: { s: 0.6, power: 0.45, toughness: 0.55, speed: 1.45 },   // tiny, quick, weak and easy to throw
-  bigman: { s: 1.3, power: 1.4, toughness: 1.9, speed: 0.85 },  // big, slow, hits hard and takes a beating
+  baby: { s: 0.6, power: 0.3, toughness: 0.4, speed: 1.45 },   // tiny, quick, weak and easy to throw
+  bigman: { s: 1.3, power: 1.75, toughness: 2.6, speed: 0.85 },  // big, slow, hits hard and takes a beating
 };
 export type { Hat, Face, Outfit };
 
@@ -726,7 +726,7 @@ export class Fighter {
     // Swapping hands doesn't reset it: grip only comes back once both hands have been off for a moment.
     if (this.arms.some((a) => a.joint)) {
       this.freeT = 0;
-      if (!this.spec.strongGrip) this.grip -= dt * (inp.lift ? 22 : 16);
+      if (!this.spec.strongGrip) this.grip -= dt * (inp.lift ? 22 / this.s : 16); // bigger fighters can hold things up for longer
       if (this.grip <= 0) {
         this.grip = 0;
         for (const a of this.arms) { this.release(a, false); a.grabCd = 1.1; }
@@ -901,7 +901,10 @@ export class Fighter {
     const stillHolding = this.arms.some((b) => b.grabbed === other || (f && b.grabbed && tag(b.grabbed)?.fighterId === f.id));
     if (throwIt && !stillHolding && other.isDynamic() && !t?.heavy) {
       const dir = this.facing.clone().applyAxisAngle(UP, (Math.random() - 0.5) * 2 * this.throwAim);
-      const vel = dir.multiplyScalar(10 * this.power ** 0.5 * this.throwPower).add(new THREE.Vector3(0, 5.5 * Math.sqrt(this.throwPower), 0));
+      // Size counts (user request): big fighters throw harder, babies barely, and it depends on how heavy whoever you throw
+      // is next to you. Objects go by your own size only. Regular throwing regular (or an object) = 1.
+      const size = Math.min(1.7, this.power ** 0.5 * (f ? (this.totalMass / f.totalMass) ** 0.25 : this.s ** 0.75));
+      const vel = dir.multiplyScalar(10 * size * this.throwPower).add(new THREE.Vector3(0, 5.5 * Math.sqrt(size * this.throwPower), 0));
       if (f) f.applyImpulseAll(vel);
       else other.applyImpulse({ x: vel.x * other.mass(), y: vel.y * other.mass(), z: vel.z * other.mass() }, true);
     }

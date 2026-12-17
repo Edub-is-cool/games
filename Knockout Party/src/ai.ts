@@ -1,6 +1,6 @@
 // Computer players. Each bot fills in a FighterInput, just like a controller would.
 import * as THREE from 'three';
-import type { Fighter } from './fighter';
+import { KIND_STATS, type Fighter } from './fighter';
 import type { ArenaInstance } from './arenas';
 import { RAPIER } from './physics';
 
@@ -423,7 +423,8 @@ export class Bot {
   setBoost(b: number) {
     const f = this.f, base = TUNING[this.diff];
     this.boost = b;
-    f.power = (f.kind === 'normal' ? base.power : f.power) * b;
+    // (a random size keeps its own strength: this used to reset a baby or big man bot to a regular one's)
+    f.power = (f.kind === 'normal' ? base.power * KIND_STATS[f.spec.size ?? 'normal'].power : f.power) * b;
     f.throwPower = base.throwPower * b;
   }
 
